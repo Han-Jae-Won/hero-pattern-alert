@@ -3,6 +3,8 @@
   python autostart.py setup     로그인 정보 저장 (Windows 자격 증명 관리자에 암호화 저장, 파일에 안 남음)
   python autostart.py windows   지금 떠 있는 창 제목 보기 (로그인 창 제목 확인용)
   python autostart.py login     영웅문 실행·로그인만 시험
+  python autostart.py check     아침 점검: 영웅문이 안 떠 있거나 접속이 끊겼으면 다시 실행·로그인,
+                                알림(alert)이 안 돌고 있으면 시작 (작업 스케줄러가 평일 08:30에 실행)
   python autostart.py           전부 (작업 스케줄러가 부팅 후 이걸 실행)
 
 작업 스케줄러 등록/해제: autostart_on.bat / autostart_off.bat (관리자 권한으로 실행)
@@ -27,7 +29,11 @@ def acfg(cfg: dict) -> dict:
     d = {"hero_exe": r"C:\KiwoomHero4\bin\nkministarter.exe",
          "login_window_keyword": "영웅문",
          "login_keys": ["{id}", "{tab}", "{pw}", "{tab}", "{cert}", "{enter}"],
-         "wait_login_window": 120, "wait_after_login": 240, "boot_delay": 30}
+         "wait_login_window": 120, "wait_after_login": 240, "boot_delay": 30,
+         # 접속이 끊겼을 때 영웅문이 띄우는 안내 창 속 글자
+         "disconnect_keywords": ["접속이 종료", "접속종료", "접속이 끊", "연결이 끊", "재접속", "통신이 끊"],
+         # 다시 시작할 때 강제로 끝낼 영웅문 프로그램 이름
+         "hero_process_names": ["nkmini.exe", "nkministarter.exe", "nkstarter.exe"]}
     d.update(cfg.get("autostart") or {})
     return d
 
@@ -102,6 +108,62 @@ def hero_running(cfg: dict) -> bool:
     return bool(win.find_chart_window(cfg["window_keyword"]))
 
 
+def _dialog_texts(h) -> str:
+    import win32gui
+    out = [win32gui.GetWindowText(h)]
+    try:
+        win32gui.EnumChildWindows(h, lambda c, _: out.append(win32gui.GetWindowText(c)), None)
+    except Exception:
+        pass
+    return " ".join(t for t in out if t)
+
+
+def disconnected(cfg: dict) -> str:
+    """영웅문이 '접속이 종료되었습니다' 같은 안내 창을 띄웠으면 그 글을, 아니면 '' 를 돌려준다."""
+    import win32gui
+    keys = [k for k in acfg(cfg)["disconnect_keywords"] if k]
+    tops = []
+    win32gui.EnumWindows(lambda h, _: tops.append(h), None)
+    for h in tops:
+        try:
+            if not win32gui.IsWindowVisible(h) or win32gui.GetClassName(h) != "#32770":
+                continue                    # 메시지 상자(대화상자)만 본다
+            text = _dialog_texts(h)
+        except Exception:
+            continue
+        if any(k in text for k in keys):
+            return " ".join(text.split())[:120]
+    return ""
+
+
+def kill_hero(cfg: dict):
+    """영웅문을 강제로 끝낸다 (접속이 끊긴 채 남아 있을 때)."""
+    for name in acfg(cfg)["hero_process_names"]:
+        r = subprocess.run(["taskkill", "/IM", name, "/F", "/T"], capture_output=True)
+        if r.returncode == 0:
+            log.info("영웅문 프로그램 종료: %s", name)
+    time.sleep(5)
+
+
+def ensure_login(cfg: dict, why: str = "") -> bool:
+    """영웅문이 정상(차트 창 있음, 끊김 안내 없음)이면 그대로, 아니면 끄고 다시 실행·로그인."""
+    msg = disconnected(cfg)
+    if hero_running(cfg) and not msg:
+        log.info("영웅문 정상 (차트 창 있음)")
+        return True
+    log.warning("영웅문 다시 시작: %s", msg or why or "차트 창 없음")
+    kill_hero(cfg)
+    for i in range(3):
+        try:
+            if login(cfg):
+                return True
+        except Exception as e:
+            log.exception("로그인 중 오류: %s", e)
+        log.warning("로그인 재시도 %d/2 (1분 뒤)", i + 1)
+        time.sleep(60)
+    return False
+
+
 def login(cfg: dict) -> bool:
     import win
     a = acfg(cfg)
@@ -136,6 +198,15 @@ def login(cfg: dict) -> bool:
               "'종료시 모든 가상화면상의 화면 저장하기'를 켜고, 차트·조건검색 화면을 연 채로 종료해 두세요. "
               "로그인 자체가 안 됐다면 키보드 보안 때문일 수 있습니다 (README 참고).")
     return False
+
+
+def _fail_notice(cfg: dict):
+    try:
+        import alert
+        al = alert.Alerter(cfg)
+        al.notify(":x: 영웅문 자동 로그인 실패. PC를 확인하세요.", kakao_text="❌ 영웅문 자동 로그인 실패")
+    except Exception:
+        pass
 
 
 def fill_edits(h, c: dict) -> bool:
@@ -194,6 +265,14 @@ def main(argv=None):
     if cmd == "windows":
         list_windows()
         return 0
+    if cmd == "check":
+        log.info("아침 점검 시작")
+        ok = ensure_login(cfg, "아침 점검")
+        if not ok:
+            _fail_notice(cfg)
+            return 1
+        import alert
+        return alert.main([])           # 알림이 이미 돌고 있으면 바로 끝난다
     if cmd == "all":
         d = int(acfg(cfg)["boot_delay"])
         log.info("부팅 직후라 %d초 기다립니다 (네트워크·보안 프로그램 준비)", d)
@@ -209,12 +288,7 @@ def main(argv=None):
         log.warning("로그인 재시도 %d/2 (1분 뒤)", i + 1)
         time.sleep(60)
     if not ok:
-        try:
-            import alert
-            al = alert.Alerter(cfg)
-            al.notify(":x: 영웅문 자동 로그인 실패. PC를 확인하세요.", kakao_text="❌ 영웅문 자동 로그인 실패")
-        except Exception:
-            pass
+        _fail_notice(cfg)
         return 1
     if cmd == "login":
         return 0

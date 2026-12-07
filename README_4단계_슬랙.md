@@ -16,7 +16,7 @@
 | `kakao_notify.py`, `kakao_login.bat` | **새로 추가.** (선택) 카카오톡 나에게 보내기 |
 | `quick_judge.py`, `judge.bat` | **새로 추가.** 그림 끌어다 놓으면 규칙 판정표 |
 | `condition_list.py`, `condition_test.bat` | **새로 추가.** 영웅문 조건검색 결과로 종목 자동 선정 |
-| `autostart.py`, `autostart_*.bat` | **새로 추가.** 컴퓨터 켜면 영웅문 로그인부터 알림까지 자동 시작 |
+| `autostart.py`, `autostart_*.bat` | **새로 추가.** 컴퓨터 켜면 영웅문 로그인부터 알림까지 자동 시작, 평일 08:30 접속 점검·재로그인 |
 | `slack_notify.py`, `slack_test.bat` | **새로 추가.** Slack 보내기, 연결 시험 |
 | `capture.py` | 캡처한 결과를 알림 쪽에 넘겨주도록 수정. **버그 수정**: `index.csv` 의 그림 경로가 `captures` 폴더 기준으로 적혀서 라벨링·판정 도구가 실제 캡처를 못 찾던 문제 |
 | `labels_io.py` | 위 버그로 이미 쌓인 옛 경로도 자동으로 읽도록 |
@@ -255,7 +255,18 @@ Windows 로그인 → 영웅문 실행·로그인 → 차트·조건검색 화�
 
 ### 참고
 - 로그인이 세 번 실패하면 Slack/카카오로 "자동 로그인 실패"를 보냅니다. 기록: `captures\autostart.log`
-- 주말·장 시간 밖에는 다음 장 시작까지 기다립니다. 컴퓨터를 계속 켜 두면 매일 자동으로 돕니다.
+- 주말·장 시간 밖에는 다음 장 시작까지 기다립니다.
+
+### 9-2. PC를 며칠 켜 둘 때 (평일 08:30 자동 재로그인)
+키움은 새벽 시스템 점검 때 접속을 끊을 수 있어서, 장 시작 전에 한 번 점검합니다.
+- **평일 08:30 아침 점검** (`autostart_on.bat` 이 같이 등록, 수동 실행은 `autostart_check.bat`):
+  영웅문이 안 떠 있거나 '접속이 종료' 같은 안내 창이 떠 있으면 영웅문을 끄고 다시 실행·로그인합니다.
+  알림 프로그램이 안 돌고 있으면 시작합니다 (이미 돌고 있으면 두 개가 되지 않습니다).
+- 다시 로그인이 세 번 실패하면 Slack/카카오로 "자동 로그인 실패"를 보냅니다.
+- 장중에는 다시 로그인하지 않습니다. 차트 창이 사라지면 하루 한 번 경고만 보냅니다.
+- 끊김 안내 창 글자가 다르면 `autostart.disconnect_keywords` 에 추가하세요.
+- 이미 `autostart_on.bat` 을 등록했던 분도 **한 번 더 관리자 권한으로 실행**해야 08:30 점검이 등록됩니다.
+- Windows 화면이 잠겨 있으면(잠금 화면) 캡처·로그인 입력이 안 됩니다. 절전·화면 잠금은 꺼 두세요.
 - Windows 자체 로그인(암호 입력)까지 생략하려면 Windows 자동 로그인을 따로 설정해야 합니다 (보안상 권하지는 않습니다).
 - 자동 시작 중에는 마우스·키보드를 쓰지 마세요 (종목 바꿀 때 클릭·입력을 합니다).
 
@@ -311,11 +322,12 @@ Windows 로그인 → 영웅문 실행·로그인 → 차트·조건검색 화�
 
 ## 12. 알림 기록 DB (`db_view.bat`)
 
-알림을 보낼 때마다 `captures\alerts.db` (SQLite 파일, 추가 설치 없음)에 기록합니다.
+**선택 기능이며 기본은 꺼짐**입니다. 켜려면 `config.yaml` 에서 `db.enabled: true`.
+켜 두면 알림을 보낼 때마다 `captures\alerts.db` (SQLite 파일, 추가 설치 없음)에 기록합니다.
 - **패턴 하나 = 한 행**, 컬럼은 **봉별**: `bar1_time, bar1_price, bar1_pct, bar1_surge, bar1_score, bar1_sent_at, bar1_image` … `bar6_…`
 - **1봉째 알림 = INSERT**, 2~6봉째 알림 = 같은 행의 그 봉 컬럼만 **UPDATE**.
   (프로그램을 중간에 켜서 2봉째부터 잡힌 패턴은 그때 INSERT, 1봉째 칸은 비어 있음)
 - 공통 컬럼: `day, code, name, pattern_time(패턴 봉 시각), last_bar_no, channels, created_at, updated_at`
 - 보기: `db_view.bat` (오늘), `db_view.bat 2026-12-07` (그날), `db_view.bat --csv` → `captures\alerts_db.csv` (엑셀로 열기)
 - 다른 프로그램(DB Browser for SQLite 등)으로 `alerts.db` 를 직접 열어도 됩니다.
-- 끄려면 `config.yaml` 의 `db.enabled: false`. 시뮬 테스트(`sim.bat`)와 `--dry-run` 은 기록하지 않습니다.
+- 끄려면 `db.enabled: false` (기본). 시뮬 테스트(`sim.bat`)와 `--dry-run` 은 기록하지 않습니다.

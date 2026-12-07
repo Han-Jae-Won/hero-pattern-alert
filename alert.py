@@ -166,7 +166,7 @@ class Alerter:
         self.send_image = (cfg.get("slack") or {}).get("send_image", True) is not False
         dbc = cfg.get("db") or {}
         self.db = (AlertDB(BASE / str(dbc.get("path") or "captures/alerts.db"))
-                   if dbc.get("enabled", True) is not False and not dry_run else None)
+                   if dbc.get("enabled", False) is True and not dry_run else None)
 
     def check_slack(self):
         if self.slack:
@@ -364,6 +364,22 @@ def replay_rows(root: Path, day: str) -> list[list[dict]]:
     return [by_bar[b] for b in sorted(by_bar)]
 
 
+_MUTEX = None
+
+
+def single_instance() -> bool:
+    """반복 모드 알림이 PC 에 하나만 돌게 한다 (부팅 때 + 아침 점검 때 겹쳐 실행돼도)."""
+    global _MUTEX
+    try:
+        import win32api
+        import win32event
+        import winerror
+    except ImportError:
+        return True
+    _MUTEX = win32event.CreateMutex(None, False, "HeroPatternAlert_alert")
+    return win32api.GetLastError() != winerror.ERROR_ALREADY_EXISTS
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="영웅문 차트 패턴 Slack 알림")
     ap.add_argument("--config", default=str(BASE / "config.yaml"))
@@ -458,6 +474,9 @@ def main(argv=None):
         one_round()
         return 0
 
+    if not single_instance():
+        log.info("알림이 이미 실행 중이라 이번 실행은 끝냅니다.")
+        return 0
     if (cfg.get("slack") or {}).get("notify_start", True) is not False:
         try:
             msg = f"패턴 알림 시작 ({dt.datetime.now():%m-%d %H:%M}, 관심종목 {len(items)}개)"

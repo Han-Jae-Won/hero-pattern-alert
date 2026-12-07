@@ -113,8 +113,9 @@ discord:
 
 # ---- 알림 기록 DB (SQLite 파일, 추가 설치 없음) ----
 # 한 패턴 = 한 행: 1봉째 알림에 INSERT, 2~6봉째 알림에 같은 행 UPDATE. 보기: db_view.bat
+# 기본은 꺼짐. 기록하려면 true 로.
 db:
-  enabled: true
+  enabled: false
   path: captures/alerts.db
 
 # ---- 종목 선정 ----
@@ -143,3 +144,6 @@ autostart:
   boot_delay: 30
   wait_login_window: 120
   wait_after_login: 240
+  # 평일 08:30 점검 때: 접속이 끊겼다고 볼 안내 창 속 글자, 다시 시작할 때 끝낼 영웅문 프로그램 이름
+  disconnect_keywords: ["접속이 종료", "접속종료", "접속이 끊", "연결이 끊", "재접속", "통신이 끊"]
+  hero_process_names: ["nkmini.exe", "nkministarter.exe", "nkstarter.exe"]
