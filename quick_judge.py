@@ -124,9 +124,81 @@ def known_names() -> dict:
 _TITLE: dict = {}
 
 
-def resolve_title(img, boxes, cfg: dict) -> dict:
-    """그림에서 종목코드·이름을 읽고, 코드만 읽혔으면 watchlist·조건검색 목록 → 네이버 증권 순으로 이름을 찾는다.
-    (코드는 맞는데 이름 글자가 틀리게 읽힌 경우도 목록·네이버 이름을 우선)"""
+MEMO = BASE / "captures" / "quick_judge" / "종목_기억.txt"
+
+
+def _memo() -> dict:
+    out = {}
+    try:
+        for line in MEMO.read_text(encoding="utf-8").splitlines():
+            p = line.split("\t")
+            if len(p) >= 3:
+                out[p[0]] = (p[1], p[2])
+    except OSError:
+        pass
+    return out
+
+
+def _remember(fpath, code: str, name: str) -> None:
+    MEMO.parent.mkdir(parents=True, exist_ok=True)
+    with open(MEMO, "a", encoding="utf-8") as f:
+        f.write(f"{Path(fpath).name}\t{code}\t{name}\n")
+
+
+def lookup(text: str) -> tuple[str, str]:
+    """사용자가 친 코드 또는 이름 → (코드, 이름)."""
+    text = (text or "").strip()
+    m = price_ocr.CODE_RE.search(text.upper())
+    if m:
+        code = m.group(1)
+        return code, known_names().get(code) or price_ocr.name_by_code(code) or ""
+    if text:
+        for c, n in known_names().items():
+            if n.replace(" ", "") == text.replace(" ", ""):
+                return c, n
+        cd, nm = price_ocr.code_by_name(text)
+        if cd:
+            return cd, nm
+        return "", text
+    return "", ""
+
+
+def resolve_title(img, boxes, cfg: dict, fpath=None, ask: bool = False) -> dict:
+    """종목 찾기 순서 (글자 인식에만 기대지 않도록):
+    1) 전에 이 그림에 입력해 둔 종목 (captures/quick_judge/종목_기억.txt)
+    2) 파일 이름에 든 종목코드 (예: 에임드바이오_0009K0.jpg)
+    3) 그림 글자 인식 → 코드가 읽히면 목록·네이버로 이름 / 이름만 읽히면 목록·네이버 검색으로 확인
+    4) 그래도 없고 ask 면 화면에서 코드나 이름을 물어보고 기억해 둔다."""
+    if fpath is not None:
+        mm = _memo().get(Path(fpath).name)
+        if mm:
+            t = {"code": mm[0], "name": mm[1], "src": "기억"}
+            _TITLE["t"] = t
+            return t
+        m = price_ocr.CODE_RE.search(Path(fpath).stem.upper())
+        if m:
+            code = m.group(1)
+            t = {"code": code, "name": known_names().get(code) or price_ocr.name_by_code(code) or "", "src": "파일 이름"}
+            t.update({k: v for k, v in price_ocr.read_title(img, boxes, cfg).items() if k == "month_day"})
+            _TITLE["t"] = t
+            return t
+    t = _resolve_ocr(img, boxes, cfg)
+    if ask and fpath is not None and not (t.get("code") and t.get("name")):
+        try:
+            got = input(f"\n  ▶ {Path(fpath).name}: 종목을 못 읽었습니다. 종목코드나 종목명을 입력하세요 (엔터=건너뜀): ")
+        except EOFError:
+            got = ""
+        code, name = lookup(got)
+        if code or name:
+            t.update(code=code, name=name, src="입력")
+            _remember(fpath, code, name)
+            print("    → 기억해 둡니다. 다음부터 이 그림은 묻지 않습니다.")
+    _TITLE["t"] = t
+    return t
+
+
+def _resolve_ocr(img, boxes, cfg: dict) -> dict:
+    """그림에서 종목코드·이름을 읽고, 코드만 읽혔으면 watchlist·조건검색 목록 → 네이버 증권 순으로 이름을 찾는다."""
     t = dict(price_ocr.read_title(img, boxes, cfg))
     code = t.get("code", "")
     if code:
@@ -154,13 +226,12 @@ def resolve_title(img, boxes, cfg: dict) -> dict:
                 break
         t["name_ocr"] = t["name"]
         t["code"], t["name"] = hit if hit else ("", "")
-    _TITLE["t"] = t
     return t
 
 
 def stock_title(img, boxes, cfg: dict, fpath) -> str:
     """'케이엔더블유 (105330) 7,010원 ▲1,350 (+23.85%) · 파일명'. 못 읽으면 파일명만."""
-    t = _TITLE.get("t") or resolve_title(img, boxes, cfg)
+    t = _TITLE.get("t") or resolve_title(img, boxes, cfg, fpath)
     code, name = t.get("code", ""), t.get("name", "")
     head = f"{name} ({code})" if name and code else (name or code)
     q = price_ocr.quote_text(_TITLE["quote"] if "quote" in _TITLE else price_ocr.read_quote(img, boxes, cfg))
@@ -222,6 +293,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("files", nargs="*", help="차트 그림 (없으면 클립보드 그림)")
     ap.add_argument("--send", action="store_true", help="패턴이면 실제 알림 채널로 [시뮬 테스트] 알림 전송")
+    ap.add_argument("--ask", action="store_true", help="종목을 못 읽으면 화면에서 코드·이름을 물어봄 (sim.bat)")
     ap.add_argument("--axis", help="가격축 직접 지정 '87:20000,279:14000' (y픽셀:가격, 2개 이상)")
     a = ap.parse_args(argv)
     cfg = load_config(BASE / "config.yaml")
@@ -245,10 +317,11 @@ def main(argv=None):
             continue
         axis = parse_axis(a.axis) if a.axis else price_ocr.read_axis(img, boxes, cfg)
         drops = [d for d in ch.drop_points(boxes[1].left + 15, ch.latest_x)]
-        tt = resolve_title(img, boxes, cfg)
+        _TITLE.clear()
+        tt = resolve_title(img, boxes, cfg, fpath, ask=a.ask)
         _TITLE["quote"] = price_ocr.read_quote(img, boxes, cfg)
         tdbg = price_ocr.save_title_debug(out, Path(fpath).stem)
-        name = f"{name}  [종목: {tt.get('name') or '못 읽음'} {tt.get('code') or ''}]".rstrip()
+        name = f"{name}  [종목: {(tt.get('name') or '') + ' ' + (tt.get('code') or '') if (tt.get('name') or tt.get('code')) else '못 읽음'}]"
         if not (tt.get("code") and tt.get("name") and _TITLE.get("quote")) and tdbg:
             name += f"\n   (종목·현재가 읽기 확인 파일: {tdbg} — 같은 폴더 _title.png, _quote.png 와 함께 보내 주세요)"
         name += f"  {chart_date(tt, fpath)}"
