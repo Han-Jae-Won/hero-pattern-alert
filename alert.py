@@ -306,6 +306,23 @@ class Alerter:
 _COND_CACHE: dict = {}
 
 
+def uses_condition(cfg: dict) -> bool:
+    return str(cfg.get("stock_source", "watchlist")).lower() in ("condition", "both")
+
+
+def condition_read_at(cfg: dict, day: dt.date):
+    """그날 조건검색을 읽는 시각 (condition.read_time, 기본 09:05). 비우면 None = 첫 바퀴에 읽음."""
+    t = str((cfg.get("condition") or {}).get("read_time", "09:05") or "").strip()
+    if not t:
+        return None
+    h, m = t.split(":")[:2]
+    return dt.datetime.combine(day, dt.time(int(h), int(m)))
+
+
+def condition_read_today(cfg: dict) -> bool:
+    return _COND_CACHE.get("day") == dt.date.today().isoformat()
+
+
 def _condition_items(cfg: dict) -> list[tuple[str, str]]:
     """조건검색 결과. condition.refresh: once(기본) = 하루 한 번만 읽고 그날은 그 목록 유지,
     every_bar = 10분봉마다 다시 읽음. 하루 목록은 captures/condition_날짜.txt 에 저장(재시작해도 유지)."""
@@ -322,6 +339,10 @@ def _condition_items(cfg: dict) -> list[tuple[str, str]]:
                 _COND_CACHE.update(day=day, items=items)
                 log.info("오늘 조건검색 목록 사용 (%d종목, %s)", len(items), path.name)
                 return list(items)
+        rt = condition_read_at(cfg, dt.date.today())
+        if rt and dt.datetime.now() < rt:
+            log.info("조건검색은 %s 에 읽습니다 (아직 이른 시각)", rt.strftime("%H:%M"))
+            return []
     try:
         import condition_list
         import win
@@ -486,6 +507,25 @@ def main(argv=None):
     log.info("반복 모드 시작 (중지: Ctrl+C 또는 마우스를 화면 왼쪽 위 구석으로)")
     while True:
         when, label = next_run(dt.datetime.now(), cfg)
+        # 조건검색은 장 시작 뒤 첫 봉 전에 따로 먼저 읽는다 (condition.read_time, 기본 09:05)
+        rt = condition_read_at(cfg, when.date()) if uses_condition(cfg) and not a.codes else None
+        if rt and dt.datetime.now() < rt < when and \
+                str((cfg.get("condition") or {}).get("refresh", "once")).lower() != "every_bar":
+            log.info("조건검색 읽기: %s", rt.strftime("%m-%d %H:%M"))
+            wait = (rt - dt.datetime.now()).total_seconds()
+            while wait > 0:
+                time.sleep(min(wait, 30))
+                wait = (rt - dt.datetime.now()).total_seconds()
+            try:
+                got = current_items(cfg)
+                if condition_read_today(cfg):
+                    items = got
+                    log.info("조건검색 %d종목 미리 읽음 (첫 봉에 바로 사용)", len(got))
+                else:
+                    log.warning("조건검색 목록이 비어 있어 첫 봉에 다시 읽습니다.")
+            except Exception as e:
+                log.exception("조건검색 미리 읽기 실패 (첫 봉에 다시 시도): %s", e)
+            continue
         wait = (when - dt.datetime.now()).total_seconds()
         log.info("다음 캡처: %s (%s)", when.strftime("%m-%d %H:%M:%S"), bar_text(label))
         while wait > 0:
