@@ -133,6 +133,17 @@ def resolve_title(img, boxes, cfg: dict) -> dict:
         nm = known_names().get(code) or price_ocr.name_by_code(code)
         if nm:
             t["name_ocr"], t["name"] = t.get("name", ""), nm
+    elif t.get("name"):
+        # 코드를 못 읽었으면 차트에서 읽은 한글 이름은 깨졌을 가능성이 큼
+        # → 아는 종목(watchlist·조건검색 목록) 이름과 충분히 비슷할 때만 그 이름을 쓰고, 아니면 '못 읽음'
+        import difflib
+        names = known_names()
+        best = max(names.items(), key=lambda kv: difflib.SequenceMatcher(None, t["name"], kv[1]).ratio(),
+                   default=None)
+        if best and difflib.SequenceMatcher(None, t["name"], best[1]).ratio() >= 0.6:
+            t["name_ocr"], t["code"], t["name"] = t["name"], best[0], best[1]
+        else:
+            t["name_ocr"], t["name"] = t["name"], ""
     _TITLE["t"] = t
     return t
 

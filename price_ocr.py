@@ -112,9 +112,9 @@ def ocr_words(im: Image.Image) -> list[tuple[str, float]]:
     return out
 
 
-def ocr_lines(im: Image.Image) -> list[tuple[str, float]]:
+def ocr_lines(im: Image.Image, langs=("ko", "en-US", None)) -> list[tuple[str, float]]:
     """(줄 글자, 세로 중심 y) 목록. '19 000' 처럼 단어가 갈라져도 한 줄로 본다."""
-    res = ocr_raw(im)
+    res = ocr_raw(im, langs)
     out = []
     for line in (_get(res, "lines", []) or []) if res is not None else []:
         ws = _get(line, "words", []) or []
@@ -205,9 +205,10 @@ def read_axis(img: Image.Image, boxes, cfg: dict | None = None, scale: int = 3):
     try:
         crop, _, top = axis_crop(img, boxes)
         best, tried = None, []
-        for prep in (prepare_axis, prepare):
+        for prep, langs in ((prepare_axis, ("en-US", None)), (prepare_axis, ("ko",)),
+                            (prepare, ("ko", "en-US", None)), (prepare_gray, ("ko",))):
             im = prep(crop, scale)
-            words = ocr_lines(im)
+            words = ocr_lines(im, langs)
             pts = []
             for t, yc in words:
                 if "%" in t or ":" in t:            # 등락률·LC/HC 줄
