@@ -2,7 +2,7 @@
 
   python cloud.py off            지금 안전하게 끄기: 알림 중지 → 영웅문 종료 → 1분 뒤 Windows 종료
   python cloud.py off --now      알림·영웅문 정리 후 바로 종료
-  python cloud.py schedule       평일 cloud.off_time(기본 10:50)에 'off' 가 돌도록 작업 스케줄러 등록
+  python cloud.py schedule       평일 cloud.off_time(기본 10:10)에 'off' 가 돌도록 작업 스케줄러 등록
   python cloud.py unschedule     위 등록 해제
   python cloud.py screen         화면 해상도를 cloud.screen(예: [1920, 1080])으로 맞추기
 
@@ -29,7 +29,7 @@ TASK = "HeroPatternShutdown"
 
 
 def ccfg(cfg: dict) -> dict:
-    d = {"off_time": "10:50", "off_delay": 60, "screen": None}
+    d = {"off_time": "10:10", "off_delay": 60, "screen": None}
     d.update(cfg.get("cloud") or {})
     return d
 

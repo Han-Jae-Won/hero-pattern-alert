@@ -160,7 +160,7 @@ autostart:
 # ---- 클라우드 PC 를 하루 몇 시간만 켤 때 (cloud.py, README 14장) ----
 cloud:
   # 평일 이 시각에 알림·영웅문을 정리하고 Windows 를 끔 (cloud_off_on.bat 으로 등록, 바꾸면 다시 실행)
-  off_time: "10:50"
+  off_time: "10:10"
   # 끄기 전 기다림(초). 그 사이 명령 프롬프트에서 shutdown /a 로 취소 가능
   off_delay: 60
   # 켜질 때 맞출 화면 해상도. calibrate 한 해상도와 같게 (예: [1920, 1080]). 비우면 그대로
