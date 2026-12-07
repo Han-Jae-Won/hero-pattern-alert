@@ -103,7 +103,8 @@ def make_message(row: dict, res: dict, quote: dict | None = None) -> str:
     pt = res.get("pattern_time", "")
     lines = [
         f"{head} [{n}/{nmax}봉] {title}" + (f"  {quote['price']:,}원 {quote['pct']:+.2f}%" if quote else ""),
-        f"• 시각: {row.get('date', '')} {bar_text(row.get('bar', ''))}" + (f" (캡처 {cap[11:19]})" if cap else ""),
+        f"• 날짜·시각: *{price_ocr.date_text(row.get('date', ''))} {bar_text(row.get('bar', ''))}*"
+        + (f" (캡처 {cap[11:19]})" if cap else ""),
         f"• 현재가: *{price_ocr.quote_text(quote)}*" if quote else "• 현재가: (읽지 못함)",
         f"• 점수: *{res['score']:.2f}* (기준 {float(res['threshold']):.2f}) · 특징 {res['score_feat']:.2f} · 모양 {res['score_shape']:.2f}",
     ]
@@ -128,7 +129,8 @@ def make_kakao_text(row: dict, res: dict, quote: dict | None = None) -> str:
     if quote:
         lines.append(price_ocr.quote_text(quote))
     pt = res.get("pattern_time", "")
-    lines.append(f"{bar_text(row.get('bar', ''))} · 점수 {res['score']:.2f}" + (f" · 패턴봉 {bar_text(pt)}" if pt else ""))
+    lines.append(f"{price_ocr.date_text(row.get('date', ''))} {bar_text(row.get('bar', ''))}")
+    lines.append(f"점수 {res['score']:.2f}" + (f" · 패턴봉 {bar_text(pt)}" if pt else ""))
     if res.get("surge_pct", "") != "":
         lines.append(f"패턴 뒤 {float(res['surge_pct']):+.1f}% ({float(res.get('surge_max_pct', 7)):g}%↑ 중단)")
     return "\n".join(lines)

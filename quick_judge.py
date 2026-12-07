@@ -130,7 +130,34 @@ def stock_title(img, boxes, cfg: dict, fpath) -> str:
     head = f"{name} ({code})" if name and code else (name or code)
     q = price_ocr.quote_text(price_ocr.read_quote(img, boxes, cfg))
     parts = [p for p in (head, q) if p]
-    return (" ".join(parts) + f"  · {Path(fpath).name}") if parts else Path(fpath).name
+    title = (" ".join(parts) + f"  · {Path(fpath).name}") if parts else Path(fpath).name
+    return title + "\n날짜: " + chart_date(t, fpath)
+
+
+def chart_date(t: dict, fpath) -> str:
+    """차트 날짜: 도구 줄 날짜 칸(월/일) → 파일 이름의 20261207 같은 날짜 → 파일 수정 날짜."""
+    import datetime as dt
+    import re
+    today = dt.date.today()
+    if t.get("month_day"):
+        m, d = t["month_day"]
+        try:
+            day = dt.date(today.year, m, d)
+            if day > today:
+                day = dt.date(today.year - 1, m, d)
+            return price_ocr.date_text(day) + " (차트 날짜 칸)"
+        except ValueError:
+            pass
+    mm = re.search(r"(20\d{2})[-_.]?(\d{2})[-_.]?(\d{2})", Path(fpath).name)
+    if mm:
+        try:
+            return price_ocr.date_text(dt.date(*map(int, mm.groups()))) + " (파일 이름, 받은 날짜일 수 있음)"
+        except ValueError:
+            pass
+    try:
+        return price_ocr.date_text(dt.datetime.fromtimestamp(Path(fpath).stat().st_mtime)) + " (파일 날짜)"
+    except OSError:
+        return "알 수 없음"
 
 
 def send_sim(cfg: dict, text: str, image: Path) -> None:
@@ -186,6 +213,7 @@ def main(argv=None):
         tt = price_ocr.read_title(img, boxes, cfg)
         if tt.get("code") or tt.get("name"):
             name = f"{name}  [{tt.get('name') or '?'} {tt.get('code') or ''}]".rstrip()
+        name += f"  {chart_date(tt, fpath)}"
         print(f"\n■ {name}   급락 {len(drops)}곳")
         if not axis:
             why = price_ocr.LAST_AXIS.get("why") or "알 수 없음"

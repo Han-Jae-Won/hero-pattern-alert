@@ -313,11 +313,33 @@ def read_title(img: Image.Image, boxes, cfg: dict | None = None) -> dict:
                      if len(n) >= 2 and n not in ("일주월년", "초틱")]
         if names:
             out["name"] = names[0]
+        # 도구 줄 오른쪽 날짜 칸 (예: 02/27) → 차트 기준 날짜
+        right = rgb.crop((int(img.width * 0.6), max(0, b1.top - int(t["tool_top"])), img.width,
+                          max(1, b1.top - int(t["tool_bottom"]))))
+        dm = re.search(r"(?<!\d)(\d{1,2})\s*[/.\-]\s*(\d{1,2})(?!\d)", ocr_text(prepare(right)) or "")
+        if dm and 1 <= int(dm.group(1)) <= 12 and 1 <= int(dm.group(2)) <= 31:
+            out["month_day"] = (int(dm.group(1)), int(dm.group(2)))
         if not (out["code"] and out["name"]):
             log.info("종목 읽기 일부 실패 (도구 줄: %s / 범례: %s)", tool_txt, leg_txt)
     except Exception as e:
         log.warning("종목 읽기 오류: %s", e)
     return out
+
+
+WEEK = "월화수목금토일"
+
+
+def date_text(d) -> str:
+    """date/datetime/'2026-12-07' → '2026-12-07(월)'."""
+    import datetime as dt
+    if isinstance(d, str):
+        try:
+            d = dt.date.fromisoformat(d[:10])
+        except ValueError:
+            return d
+    if isinstance(d, dt.datetime):
+        d = d.date()
+    return f"{d:%Y-%m-%d}({WEEK[d.weekday()]})" if isinstance(d, dt.date) else ""
 
 
 def quote_text(q: dict) -> str:
