@@ -4,7 +4,7 @@ Incoming Webhook 은 글만 보낼 수 있고 이미지를 올릴 수 없어서 
 이미지는 Slack 의 새 업로드 방식(files.getUploadURLExternal → 업로드 → files.completeUploadExternal)으로 올립니다.
 (옛 files.upload 는 Slack 이 없앴습니다.)
 
-필요한 봇 권한(Bot Token Scopes): chat:write, files:write
+필요한 봇 권한(Bot Token Scopes): chat:write, files:write  (메시지 지우기 slack_clear.bat 은 channels:history 또는 groups:history 추가)
 봇을 알림 채널에 초대해야 합니다: 채널에서  /invite @봇이름
 
   python slack_notify.py              설정 확인 + 테스트 글 1개
