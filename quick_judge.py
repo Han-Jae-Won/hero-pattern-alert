@@ -205,6 +205,9 @@ def _resolve_ocr(img, boxes, cfg: dict) -> dict:
         nm = known_names().get(code) or price_ocr.name_by_code(code)
         if nm:
             t["name_ocr"], t["name"] = t.get("name", ""), nm
+        elif t.get("name"):
+            # 코드는 읽었지만 이름 확인(네이버)이 안 됨 → 그림에서 읽은 이름은 틀릴 수 있다고 표시
+            t["name_ocr"], t["name"] = t["name"], t["name"] + "?"
     elif t.get("name"):
         # 코드를 못 읽었으면 차트에서 읽은 한글 이름이 깨졌을 수 있음 → 확인된 이름만 쓴다
         #  1) 아는 종목(watchlist·조건검색 목록) 이름과 충분히 비슷하면 그 종목

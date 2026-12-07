@@ -18,4 +18,8 @@ for f in sys.argv[1:]:
     r = P.read_title(img, boxes, {})
     print("  결과:", r, " 입력칸:", P.LAST_TITLE.get("fields_text"))
     print("  못 쓰는 언어:", P._BAD_LANGS or "없음")
-    print("\n".join(t for t in P.TRACE if "x" in t[:40] or "ocr" in t))
+    if r.get("code"):
+        print("  코드로 이름 찾기:", repr(P.name_by_code(r["code"])))
+    if r.get("name"):
+        print("  이름으로 종목 찾기:", P.code_by_name(r["name"]))
+    print("\n".join(P.TRACE))

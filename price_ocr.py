@@ -436,8 +436,9 @@ def code_by_name(name: str, timeout: float = 3.0) -> tuple[str, str]:
         part = [(n, c) for n, c in items if n.replace(" ", "").endswith(q) and len(n.replace(" ", "")) - len(q) <= 2]
         if len(q) >= 2 and len(part) == 1:
             return part[0][1], part[0][0]
-    except Exception:
-        pass
+        TRACE.append(f"  이름 검색 '{name}': 일치 없음 (후보 {[n for n, _ in items[:5]]})")
+    except Exception as e:
+        TRACE.append(f"  이름 검색 '{name}' 실패: {e}")
     return "", ""
 
 
@@ -447,17 +448,33 @@ def name_by_code(code: str, timeout: float = 3.0) -> str:
     import urllib.request
     if not code:
         return ""
-    urls = [(f"https://m.stock.naver.com/api/stock/{code}/basic", lambda d: d.get("stockName")),
+    def title_page(raw: bytes):      # 네이버 증권 종목 페이지 제목 '모헨즈 : 네이버페이 증권'
+        for enc in ("utf-8", "euc-kr", "cp949"):
+            try:
+                txt = raw.decode(enc)
+                break
+            except UnicodeDecodeError:
+                continue
+        else:
+            return ""
+        m = re.search(r"<title>\s*([^<:]+?)\s*:", txt)
+        return m.group(1).strip() if m else ""
+
+    urls = [(f"https://m.stock.naver.com/api/stock/{code}/basic",
+             lambda b: json.loads(b.decode("utf-8")).get("stockName")),
             (f"https://polling.finance.naver.com/api/realtime/domestic/stock/{code}",
-             lambda d: (d.get("datas") or [{}])[0].get("stockName"))]
+             lambda b: (json.loads(b.decode("utf-8")).get("datas") or [{}])[0].get("stockName")),
+            (f"https://finance.naver.com/item/main.naver?code={code}", title_page)]
     for url, pick in urls:
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
             with urllib.request.urlopen(req, timeout=timeout) as r:
-                nm = pick(json.loads(r.read().decode("utf-8")))
+                nm = pick(r.read())
             if nm:
+                TRACE.append(f"  이름 찾기 {code}: {nm} ({url.split('/')[2]})")
                 return str(nm)
-        except Exception:
+        except Exception as e:
+            TRACE.append(f"  이름 찾기 {code} 실패 ({url.split('/')[2]}): {e}")
             continue
     return ""
 
