@@ -282,6 +282,44 @@ def read_quote(img: Image.Image, boxes, cfg: dict | None = None) -> dict:
         return {}
 
 
+CODE_RE = re.compile(r"(?<![\d,.])(\d{6}|\d{4}[A-Z]\d)(?![\d,.])")
+HANGUL_RE = re.compile(r"[가-힣][가-힣A-Za-z0-9&]*")
+
+
+def read_title(img: Image.Image, boxes, cfg: dict | None = None) -> dict:
+    """차트 위쪽에서 종목코드·종목명을 읽는다 (시뮬 테스트용).
+    코드 = 종목코드 입력칸이 있는 도구 줄, 이름 = 1번 패널 왼쪽 위 범례(잘리지 않은 전체 이름),
+    못 읽으면 도구 줄의 종목명 칸. 반환 {"code":.., "name":..} (못 읽은 칸은 "")."""
+    out = {"code": "", "name": ""}
+    if (cfg or {}).get("quote_ocr", True) is False or not boxes:
+        return out
+    t = dict({"tool_top": 50, "tool_bottom": 26, "tool_width": 420, "legend_height": 17, "legend_width": 200},
+             **((cfg or {}).get("title_row") or {}))
+    b1 = boxes[0]
+    rgb = img.convert("RGB")
+    try:
+        tool = rgb.crop((0, max(0, b1.top - int(t["tool_top"])), min(img.width, int(t["tool_width"])),
+                         max(1, b1.top - int(t["tool_bottom"]))))
+        tool_txt = (ocr_text(prepare(tool)) or "").replace("O", "0").replace("o", "0")
+        m = CODE_RE.search(tool_txt.replace(" ", ""))
+        if m:
+            out["code"] = m.group(1)
+        legend = rgb.crop((b1.left, b1.top, min(img.width, b1.left + int(t["legend_width"])),
+                           b1.top + int(t["legend_height"])))
+        leg_txt = ocr_text(prepare(legend)) or ""
+        names = HANGUL_RE.findall(leg_txt)
+        if not names:   # 도구 줄의 종목명 칸 ('신' 같은 표시는 빼고)
+            names = [n for n in HANGUL_RE.findall(tool_txt.split(out["code"])[-1] if out["code"] else tool_txt)
+                     if len(n) >= 2 and n not in ("일주월년", "초틱")]
+        if names:
+            out["name"] = names[0]
+        if not (out["code"] and out["name"]):
+            log.info("종목 읽기 일부 실패 (도구 줄: %s / 범례: %s)", tool_txt, leg_txt)
+    except Exception as e:
+        log.warning("종목 읽기 오류: %s", e)
+    return out
+
+
 def quote_text(q: dict) -> str:
     """알림용 한 줄. 예: 27,350원 ▲6,300 (+29.93%)"""
     if not q:

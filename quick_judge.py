@@ -106,6 +106,33 @@ def clipboard_files(out: Path) -> list[str]:
     return []
 
 
+def known_names() -> dict:
+    """watchlist.txt·조건검색 저장 목록에서 코드 → 이름."""
+    out = {}
+    files = [BASE / "watchlist.txt"] + sorted((BASE / "captures").glob("condition_*.txt"))
+    for f in files:
+        try:
+            for line in f.read_text(encoding="utf-8").splitlines():
+                p = line.split("#")[0].split()
+                if len(p) >= 2:
+                    out.setdefault(p[0], " ".join(p[1:]))
+        except Exception:
+            pass
+    return out
+
+
+def stock_title(img, boxes, cfg: dict, fpath) -> str:
+    """'케이엔더블유 (105330) 7,010원 ▲1,350 (+23.85%) · 파일명'. 못 읽으면 파일명만."""
+    t = price_ocr.read_title(img, boxes, cfg)
+    code, name = t.get("code", ""), t.get("name", "")
+    if code and not name:
+        name = known_names().get(code, "")
+    head = f"{name} ({code})" if name and code else (name or code)
+    q = price_ocr.quote_text(price_ocr.read_quote(img, boxes, cfg))
+    parts = [p for p in (head, q) if p]
+    return (" ".join(parts) + f"  · {Path(fpath).name}") if parts else Path(fpath).name
+
+
 def send_sim(cfg: dict, text: str, image: Path) -> None:
     """config 의 알림 채널로 시험 알림을 보낸다 (sent.json 에는 기록 안 함)."""
     from slack_notify import Slack
@@ -156,6 +183,9 @@ def main(argv=None):
             continue
         axis = parse_axis(a.axis) if a.axis else price_ocr.read_axis(img, boxes, cfg)
         drops = [d for d in ch.drop_points(boxes[1].left + 15, ch.latest_x)]
+        tt = price_ocr.read_title(img, boxes, cfg)
+        if tt.get("code") or tt.get("name"):
+            name = f"{name}  [{tt.get('name') or '?'} {tt.get('code') or ''}]".rstrip()
         print(f"\n■ {name}   급락 {len(drops)}곳")
         if not axis:
             why = price_ocr.LAST_AXIS.get("why") or "알 수 없음"
@@ -189,7 +219,7 @@ def main(argv=None):
         if a.send:
             if hits:
                 note = "" if axis else f"\n⚠ 가격축 못 읽음({price_ocr.LAST_AXIS.get('why') or '?'}) → 상승률 7% 규칙 미적용"
-                send_sim(cfg, f"🧪 [시뮬 테스트] {name}\n" + "\n".join(hits) + note, jpath)
+                send_sim(cfg, f"🧪 [시뮬 테스트] {stock_title(img, boxes, cfg, fpath)}\n" + "\n".join(hits) + note, jpath)
             else:
                 print("  → 패턴이 없어 알림을 보내지 않습니다.")
     print(f"\n표시 그림: {out}  (빨간 선 = 패턴, 노란 상자 = 알림 가는 봉 {n_bars}개 중)")
