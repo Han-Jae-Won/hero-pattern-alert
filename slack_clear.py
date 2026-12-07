@@ -1,6 +1,6 @@
 """Slack 알림 채널에서 이 봇이 보낸 메시지(그림 포함)를 지웁니다 (slack_clear.bat).
 
-  python slack_clear.py            무엇을 지울지 물어봄 (1=시뮬 테스트만, 2=봇 알림 전부)
+  python slack_clear.py            무엇을 지울지 물어봄 (1=시뮬 테스트·시험만, 2=봇 알림 전부)
   python slack_clear.py --sim      시뮬 테스트 메시지만
   python slack_clear.py --all      봇이 보낸 메시지 전부 (알림·시작 안내·시뮬 테스트)
   python slack_clear.py --all --days 3   최근 3일 것만
@@ -22,7 +22,7 @@ from capture import load_config
 from slack_notify import Slack, SlackError
 
 BASE = Path(__file__).resolve().parent
-SIM_MARK = "[시뮬 테스트]"
+SIM_MARKS = ("[시뮬 테스트]", "[시험]")   # sim.bat, test_run.bat 이 보낸 시험 알림
 
 
 def call(sl: Slack, method: str, data: dict) -> dict:
@@ -48,7 +48,7 @@ def bot_messages(sl: Slack, me: dict, sim_only: bool, days: float | None) -> lis
             mine = (m.get("user") == me.get("user_id")) or (me.get("bot_id") and m.get("bot_id") == me["bot_id"])
             if not mine:
                 continue
-            if sim_only and SIM_MARK not in (m.get("text") or ""):
+            if sim_only and not any(k in (m.get("text") or "") for k in SIM_MARKS):
                 continue
             out.append(m)
         cursor = (res.get("response_metadata") or {}).get("next_cursor")
@@ -74,7 +74,7 @@ def main(argv=None) -> int:
         return 1
     sim_only = a.sim
     if not (a.sim or a.all):
-        print("무엇을 지울까요?\n  1 = 시뮬 테스트 메시지만\n  2 = 이 봇이 보낸 메시지 전부 (장중 알림 포함)\n  그 외 = 취소")
+        print("무엇을 지울까요?\n  1 = 시뮬 테스트·[시험] 메시지만\n  2 = 이 봇이 보낸 메시지 전부 (장중 알림 포함)\n  그 외 = 취소")
         ch = input("번호: ").strip()
         if ch not in ("1", "2"):
             print("취소했습니다.")

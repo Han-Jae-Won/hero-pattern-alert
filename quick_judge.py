@@ -269,6 +269,9 @@ def chart_date(t: dict, fpath) -> str:
         return "알 수 없음"
 
 
+LAST_HITS: list = []      # 마지막 main() 에서 알림 보낸 종목 (test_run 집계용)
+
+
 def send_sim(cfg: dict, text: str, image: Path) -> None:
     """config 의 알림 채널로 시험 알림을 보낸다 (sent.json 에는 기록 안 함)."""
     from slack_notify import Slack
@@ -304,7 +307,10 @@ def main(argv=None):
     ap.add_argument("--send", action="store_true", help="패턴이면 실제 알림 채널로 [시뮬 테스트] 알림 전송")
     ap.add_argument("--ask", action="store_true", help="종목을 못 읽으면 화면에서 코드·이름을 물어봄 (sim.bat)")
     ap.add_argument("--axis", help="가격축 직접 지정 '87:20000,279:14000' (y픽셀:가격, 2개 이상)")
+    ap.add_argument("--tag", default="[시뮬 테스트]", help="알림 앞에 붙일 표시 (test_run 은 '[시험]')")
+    ap.add_argument("--today", metavar="HHMM", help="오늘 급락만 본다 (HHMM = 마지막 봉 시각, 예 1530)")
     a = ap.parse_args(argv)
+    LAST_HITS.clear()
     cfg = load_config(BASE / "config.yaml")
     out = BASE / cfg.get("output_dir", "captures") / "quick_judge"
     out.mkdir(parents=True, exist_ok=True)
@@ -325,7 +331,11 @@ def main(argv=None):
             print(f"\n■ {name}: 읽기 실패 ({e})")
             continue
         axis = parse_axis(a.axis) if a.axis else price_ocr.read_axis(img, boxes, cfg)
-        drops = [d for d in ch.drop_points(boxes[1].left + 15, ch.latest_x)]
+        lo = boxes[1].left + 15
+        if a.today:
+            import predict
+            lo = max(lo, predict.today_start_x(ch, a.today))
+        drops = [d for d in ch.drop_points(lo, ch.latest_x)]
         _TITLE.clear()
         tt = resolve_title(img, boxes, cfg, fpath, ask=a.ask)
         _TITLE["quote"] = price_ocr.read_quote(img, boxes, cfg)
@@ -367,7 +377,9 @@ def main(argv=None):
         if a.send:
             if hits:
                 note = "" if axis else f"\n⚠ 가격축 못 읽음({price_ocr.LAST_AXIS.get('why') or '?'}) → 상승률 7% 규칙 미적용"
-                send_sim(cfg, f"🧪 [시뮬 테스트] {stock_title(img, boxes, cfg, fpath)}\n" + "\n".join(hits) + note, jpath)
+                title = stock_title(img, boxes, cfg, fpath)
+                LAST_HITS.append(f"{tt.get('name') or ''} {tt.get('code') or ''}".strip() or Path(fpath).stem)
+                send_sim(cfg, f"🧪 {a.tag} {title}\n" + "\n".join(hits) + note, jpath)
             else:
                 print("  → 패턴이 없어 알림을 보내지 않습니다.")
     print(f"\n표시 그림: {out}  (빨간 선 = 패턴, 노란 상자 = 알림 가는 봉 {n_bars}개 중)")
