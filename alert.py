@@ -498,6 +498,10 @@ def main(argv=None):
     if not single_instance():
         log.info("알림이 이미 실행 중이라 이번 실행은 끝냅니다.")
         return 0
+    pid_file = root / "alert.pid"          # 디스코드 명령봇(!상태·!중지)이 본다
+    pid_file.write_text(str(os.getpid()), encoding="utf-8")
+    import atexit
+    atexit.register(lambda: pid_file.unlink(missing_ok=True))
     if (cfg.get("slack") or {}).get("notify_start", True) is not False:
         try:
             msg = f"패턴 알림 시작 ({dt.datetime.now():%m-%d %H:%M}, 관심종목 {len(items)}개)"

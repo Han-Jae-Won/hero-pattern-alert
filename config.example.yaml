@@ -111,6 +111,13 @@ discord:
   channel_id: ""       # 채널 우클릭 > 채널 ID 복사 (설정 > 고급 > 개발자 모드 켜기)
   webhook_url: ""      # 채널 설정 > 연동 > 웹후크 > 새 웹후크 > URL 복사
 
+# ---- 디스코드 명령봇 (선택, discord_bot.bat) : 디스코드 채팅 '!상태' '!시험' 등으로 이 PC 제어 ----
+# 봇 토큰은 위 discord.bot_token 을 같이 씀. Developer Portal > Bot > Message Content Intent 켜기 필요.
+discord_bot:
+  channel_id: ""          # 명령 받을 채널 ID (비우면 discord.channel_id = 알림 채널)
+  allowed_user_ids: []    # 명령할 수 있는 사람 (본인 사용자 ID, 예: ["123456789012345678"]). 비우면 봇이 안 켜짐
+  poll_seconds: 3         # 채널 확인 간격(초)
+
 # ---- 알림 기록 DB (SQLite 파일, 추가 설치 없음) ----
 # 한 패턴 = 한 행: 1봉째 알림에 INSERT, 2~6봉째 알림에 같은 행 UPDATE. 보기: db_view.bat
 # 기본은 꺼짐. 기록하려면 true 로.
