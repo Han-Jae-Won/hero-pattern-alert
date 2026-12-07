@@ -68,7 +68,7 @@ def _get(o, k, default=None):
     return o.get(k, default) if isinstance(o, dict) else getattr(o, k, default)
 
 
-def ocr_raw(im: Image.Image):
+def ocr_raw(im: Image.Image, langs=("ko", "en-US", None), need=r"\d"):
     """Windows OCR 결과(줄·단어·위치 포함). 못 쓰면 None."""
     try:
         from winocr import recognize_pil_sync
@@ -76,18 +76,18 @@ def ocr_raw(im: Image.Image):
         _warn_once("noocr", "글자 인식 꺼짐: winocr 가 설치되지 않았습니다 (install.bat 다시 실행). "
                             "현재가 표시와 '6봉 7%' 규칙이 빠집니다.")
         return None
-    for lang in ("ko", "en-US", None):
+    for lang in langs:
         try:
             res = recognize_pil_sync(im, lang) if lang else recognize_pil_sync(im)
-            if re.search(r"\d", _get(res, "text", "") or ""):
+            if re.search(need, _get(res, "text", "") or ""):
                 return res
         except Exception as e:  # 언어팩 없음 등
             _warn_once(f"ocr-{lang}", "OCR(%s) 실패: %s", lang, e)
     return None
 
 
-def ocr_text(im: Image.Image) -> str | None:
-    res = ocr_raw(im)
+def ocr_text(im: Image.Image, langs=("ko", "en-US", None), need=r"\d") -> str | None:
+    res = ocr_raw(im, langs, need)
     return _get(res, "text") if res is not None else None
 
 
@@ -297,12 +297,24 @@ def read_quote(img: Image.Image, boxes, cfg: dict | None = None) -> dict:
         return {}
     try:
         crop = crop_quote(img, boxes, cfg)
-        text = ocr_text(prepare(crop))
         LAST_QUOTE.clear()
-        LAST_QUOTE.update(crop=crop, text=text)
+        q, text, tried = {}, None, []
+        # 숫자 줄은 영어 인식이 한글 인식보다 덜 깨지는 경우가 많아 여러 조합을 시도
+        for prep, langs in ((prepare, ("ko", "en-US", None)), (prepare, ("en-US", None)),
+                            (prepare_gray, ("en-US", None)), (prepare_gray, ("ko",))):
+            t = ocr_text(prep(crop), langs)
+            if not t:
+                continue
+            tried.append(t)
+            r = parse_quote(t, color_sign(crop))
+            if r and (not q or (r.get("checked") and not q.get("checked"))):
+                q, text = r, t
+            text = text or t
+            if q and q.get("checked"):
+                break
+        LAST_QUOTE.update(crop=crop, text=" / ".join(tried))
         if not text:
             return {}
-        q = parse_quote(text, color_sign(crop))
         if q:
             q["raw"] = text
         else:
@@ -393,6 +405,84 @@ def name_by_code(code: str, timeout: float = 3.0) -> str:
     return ""
 
 
+TOOL_FIELDS = {"code": (74, 134), "name": (204, 264), "date": (740, 783)}   # 도구 줄 입력칸 x 범위 (차트 그림 기준 px)
+
+
+def _tool_rows(img: Image.Image, top: int) -> tuple[int, int] | None:
+    """도구 줄(종목코드 칸 있는 줄)의 입력칸 위·아래 테두리 y. 흰 입력칸이 가장 많이 걸치는 높이를 고른다."""
+    a = np.asarray(img.convert("L")).astype(np.int16)
+    best, rows = 0, None
+    for d in range(-5, 6):
+        r1, r2 = top - 43 + d, top - 29 + d
+        if r1 < 0 or r2 >= a.shape[0]:
+            continue
+        n = int(((a[r1] > 225) & (a[r2] > 225)).sum())
+        if n > best:
+            best, rows = n, (r1, r2)
+    return rows if best > 100 else None
+
+
+def _unhighlight(crop: Image.Image) -> Image.Image:
+    """선택(블록)된 글자: 어두운 바탕에 흰 글자인 부분만 뒤집어 흰 바탕·검은 글자로."""
+    a = np.asarray(crop.convert("RGB")).copy()
+    dark = a.min(-1) < 110
+    cols = np.where(dark.mean(0) > 0.55)[0]
+    rows = np.where(dark.mean(1) > 0.35)[0]
+    if len(cols) >= max(8, a.shape[1] * 0.25) and len(rows) >= a.shape[0] * 0.4:
+        x0, x1, y0, y1 = cols.min(), cols.max() + 1, rows.min(), rows.max() + 1
+        a[y0:y1, x0:x1] = 255 - a[y0:y1, x0:x1]
+    return Image.fromarray(a)
+
+
+def _ocr_field(crop: Image.Image, pattern: re.Pattern | None) -> str:
+    """입력칸 하나만 잘라 여러 방법으로 읽어 보고 pattern 에 맞는 첫 결과."""
+    from PIL import ImageOps
+    crop = _unhighlight(crop)
+    first = ""
+    for prep, sc in ((prepare_gray, 4), (prepare, 4), (prepare_gray, 6)):
+        im = ImageOps.expand(prep(crop, sc), border=20, fill="white")
+        t = ((ocr_text(im, ("ko", None), r"[가-힣]") if pattern is HANGUL_RE
+              else ocr_text(im, ("en-US", "ko", None))) or "").strip()
+        if not t:
+            continue
+        first = first or t
+        tt = t.replace("O", "0").replace("o", "0") if pattern is not None and pattern is not HANGUL_RE else t
+        if pattern is None:
+            return t
+        m = pattern.search(tt.replace(" ", ""))
+        if m:
+            return m.group(0)
+    return "" if pattern is not None else first
+
+
+def read_tool_fields(img: Image.Image, boxes, cfg: dict | None = None) -> dict:
+    """도구 줄의 종목코드 칸·종목명 칸·날짜 칸을 각각 따로 잘라 읽는다 (작은 그림·카톡 그림 대비)."""
+    out = {}
+    if not boxes:
+        return out
+    rows = _tool_rows(img, boxes[0].top)
+    if rows is None:
+        return out
+    y0, y1 = rows[0] - 1, rows[1] + 2
+    f = dict(TOOL_FIELDS, **((cfg or {}).get("tool_fields") or {}))
+    rgb = img.convert("RGB")
+    crops = {k: rgb.crop((int(x0), y0, min(img.width, int(x1)), y1)) for k, (x0, x1) in f.items()}
+    LAST_TITLE["fields"] = crops
+    code = _ocr_field(crops["code"], CODE_RE)
+    if code:
+        out["code"] = code.upper()
+    nm = _title_name(HANGUL_RE.findall(_ocr_field(crops["name"], HANGUL_RE)))
+    if nm:
+        out["name_box"] = nm
+    dt_ = _ocr_field(crops["date"], re.compile(r"(\d{2})/(\d{2})"))
+    if dt_:
+        m_, d_ = map(int, dt_.split("/"))
+        if 1 <= m_ <= 12 and 1 <= d_ <= 31:
+            out["month_day"] = (m_, d_)
+    LAST_TITLE["fields_text"] = {"code": code, "name": nm, "date": dt_}
+    return out
+
+
 def read_title(img: Image.Image, boxes, cfg: dict | None = None) -> dict:
     """차트 위쪽(창 제목~1번 패널 범례)을 통째로 글자 인식해 종목코드·종목명·날짜 칸을 찾는다.
     그림 크기(카톡으로 줄어든 그림 등)에 상관없이 줄 단위로 찾는다.
@@ -419,6 +509,15 @@ def read_title(img: Image.Image, boxes, cfg: dict | None = None) -> dict:
                 break
         LAST_TITLE.update(image=best.pop("_image"), lines=best.pop("_lines"), panel_top=b1.top)
         out.update(best)
+        # 입력칸을 하나씩 따로 읽은 결과가 있으면 그것을 우선 (통째 인식은 흰 입력칸 글자를 자주 놓침)
+        tf = read_tool_fields(img, boxes, cfg)
+        if tf.get("code"):
+            out["code"] = tf["code"]
+        if tf.get("month_day"):
+            out["month_day"] = tf["month_day"]
+        nb = tf.get("name_box", "")
+        if nb and not (out["name"] and out["name"].startswith(nb[:2])):
+            out["name"] = nb     # 범례 이름이 없거나 입력칸 이름과 앞 글자가 다르면(잘못 읽음) 입력칸 이름
         LAST_TITLE.update(result=dict(out))
         if not (out["code"] and out["name"]):
             log.info("종목 읽기 일부 실패: %s", " | ".join(t for t, _ in LAST_TITLE.get("lines", [])))
@@ -434,10 +533,13 @@ def save_title_debug(out_dir: Path, stem: str) -> Path | None:
         return None
     out_dir.mkdir(parents=True, exist_ok=True)
     LAST_TITLE["image"].save(out_dir / f"{stem}_title.png")
+    for k, c in (LAST_TITLE.get("fields") or {}).items():
+        c.save(out_dir / f"{stem}_field_{k}.png")
     if LAST_QUOTE.get("crop") is not None:
         LAST_QUOTE["crop"].save(out_dir / f"{stem}_quote.png")
     f = out_dir / f"{stem}_title.txt"
     f.write_text("결과: %s\nwinocr: %s\n시세 줄 읽은 글자: %s\n" % (LAST_TITLE.get("result"), _ocr_ok(), LAST_QUOTE.get("text"))
+                 + f"입력칸 따로 읽기: {LAST_TITLE.get('fields_text')}\n"
                  + f"1번 패널 위쪽 y={LAST_TITLE.get('panel_top')} (아래 y 는 3배 확대 기준)\n"
                  + "\n".join(f"y{y:5.0f}: {t}" for t, y in LAST_TITLE.get("lines", [])), encoding="utf-8")
     return f
