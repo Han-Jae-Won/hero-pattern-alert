@@ -81,9 +81,15 @@ def ocr_raw(im: Image.Image, langs=("ko", "en-US", None), need=r"\d"):
             continue
         try:
             res = recognize_pil_sync(im, lang) if lang else recognize_pil_sync(im)
+            if TRACE_ON:
+                TRACE.append(f"    ocr {lang} {im.size}: {(_get(res, 'text', '') or '')!r}")
             if re.search(need, _get(res, "text", "") or ""):
                 return res
         except Exception as e:  # 언어팩 없음 등 → 그 언어는 이후 건너뜀
+            TRACE.append(f"    ocr {lang} {im.size}: 오류 {e}")
+            if "Capability" not in str(e) and "language" not in str(e).lower():
+                _warn_once(f"ocr-{lang}-err", "OCR(%s) 오류: %s", lang, e)
+                continue          # 언어팩 문제가 아닌 일시 오류(그림 크기 등)는 그 언어를 끄지 않음
             _BAD_LANGS.add(lang)
             if "Capability" in str(e) or "language" in str(e).lower():
                 _warn_once(f"ocr-{lang}", "글자 인식 언어팩(%s)이 없어 한국어 인식만 씁니다. 설치하려면 "
@@ -94,6 +100,8 @@ def ocr_raw(im: Image.Image, langs=("ko", "en-US", None), need=r"\d"):
 
 
 _BAD_LANGS: set = set()
+TRACE: list = []          # 글자 인식 시도 기록 (title_test.bat)
+TRACE_ON = False
 
 
 def ocr_text(im: Image.Image, langs=("ko", "en-US", None), need=r"\d") -> str | None:
@@ -552,6 +560,7 @@ def _ocr_field(crop: Image.Image, pattern: re.Pattern | None) -> str:
             im = ImageOps.expand(prep(crop, sc), border=pad, fill="white")
         t = ((ocr_text(im, ("ko", None), r"[가-힣]") if pattern is HANGUL_RE
               else ocr_text(im, ("en-US", "ko", None))) or "").strip()
+        TRACE.append(f"  [{getattr(prep, '__name__', prep)} x{sc}] {im.size} → {t!r}")
         if not t:
             continue
         first = first or t
