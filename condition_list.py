@@ -91,6 +91,10 @@ def load_condition_items(cfg: dict, chart_hwnd=None) -> list[tuple[str, str]]:
     img.save(root / "condition_last.png")
     mx = int(c.get("max_stocks") or 0)          # 0 = 화면에 보이는 종목 모두
     items = read_list(img, mx if mx > 0 else 10_000)
+    if items and (cfg.get("condition") or {}).get("name_lookup", True) is not False:
+        # 글자 인식으로 읽은 이름이 틀릴 수 있어, 코드로 네이버 증권 이름을 찾아 바꾼다 (코드만 보냄)
+        import price_ocr
+        items = [(c, price_ocr.name_by_code(c) or n) for c, n in items]
     if not items:
         log.warning("조건검색 목록에서 종목코드를 못 읽음 ([필드설정]에서 종목코드 칸을 켜 주세요). "
                     "그림: %s", root / "condition_last.png")

@@ -282,48 +282,120 @@ def read_quote(img: Image.Image, boxes, cfg: dict | None = None) -> dict:
         return {}
 
 
-CODE_RE = re.compile(r"(?<![\d,.])(\d{6}|\d{4}[A-Z]\d)(?![\d,.])")
+CODE_RE = re.compile(r"(?<![\d,.])(\d{6}|\d{4}[A-Za-z]\d)(?![\d,.])")
 HANGUL_RE = re.compile(r"[가-힣][가-힣A-Za-z0-9&]*")
 
 
-def read_title(img: Image.Image, boxes, cfg: dict | None = None) -> dict:
-    """차트 위쪽에서 종목코드·종목명을 읽는다 (시뮬 테스트용).
-    코드 = 종목코드 입력칸이 있는 도구 줄, 이름 = 1번 패널 왼쪽 위 범례(잘리지 않은 전체 이름),
-    못 읽으면 도구 줄의 종목명 칸. 반환 {"code":.., "name":..} (못 읽은 칸은 "")."""
-    out = {"code": "", "name": ""}
-    if (cfg or {}).get("quote_ocr", True) is False or not boxes:
-        return out
-    t = dict({"tool_top": 50, "tool_bottom": 26, "tool_width": 420, "legend_height": 17, "legend_width": 200},
-             **((cfg or {}).get("title_row") or {}))
-    b1 = boxes[0]
-    rgb = img.convert("RGB")
-    try:
-        tool = rgb.crop((0, max(0, b1.top - int(t["tool_top"])), min(img.width, int(t["tool_width"])),
-                         max(1, b1.top - int(t["tool_bottom"]))))
-        tool_txt = (ocr_text(prepare(tool)) or "").replace("O", "0").replace("o", "0")
-        m = CODE_RE.search(tool_txt.replace(" ", ""))
+TITLE_SKIP = {"키움종합차트", "외국인보유", "주식수", "액면", "자본금", "결산", "시가총액", "유통비율", "백만", "호가",
+              "매수", "매도", "강세패턴", "약세패턴", "일주월년", "초틱", "최고", "최저", "평", "신", "전", "주", "일",
+              "월", "년", "분", "초", "틱", "시", "고", "저"}
+LAST_TITLE: dict = {}
+
+
+def _title_name(tokens: list[str]) -> str:
+    for n in tokens:
+        if len(n) >= 2 and n not in TITLE_SKIP and not n.endswith(("패턴", "보유")):
+            return n
+    return ""
+
+
+def prepare_gray(crop: Image.Image, scale: int = 3) -> Image.Image:
+    """회색조 + 대비 늘리기 + 부드럽게 확대 (작은 한글 글꼴은 흑백보다 잘 읽히는 경우가 많음)."""
+    from PIL import ImageOps
+    g = ImageOps.autocontrast(crop.convert("L"), cutoff=1)
+    return g.resize((g.width * scale, g.height * scale), Image.LANCZOS).convert("RGB")
+
+
+def _parse_title(lines: list[tuple[str, float]], scale: int, panel_top: int) -> dict:
+    out = {"code": "", "name": "", "_lines": sorted(lines, key=lambda t: t[1])}
+    lines = out["_lines"]
+    fixed = [(t.replace("O", "0").replace("o", "0") if re.search(r"\d", t) else t, y) for t, y in lines]
+    code_line = None
+    for i, (t, y) in enumerate(fixed):
+        if "[" in t[:8]:                       # 맨 윗줄 [0600] 제목 줄 제외
+            continue
+        m = CODE_RE.search(t.replace(" ", ""))
         if m:
-            out["code"] = m.group(1)
-        legend = rgb.crop((b1.left, b1.top, min(img.width, b1.left + int(t["legend_width"])),
-                           b1.top + int(t["legend_height"])))
-        leg_txt = ocr_text(prepare(legend)) or ""
-        names = HANGUL_RE.findall(leg_txt)
-        if not names:   # 도구 줄의 종목명 칸 ('신' 같은 표시는 빼고)
-            names = [n for n in HANGUL_RE.findall(tool_txt.split(out["code"])[-1] if out["code"] else tool_txt)
-                     if len(n) >= 2 and n not in ("일주월년", "초틱")]
-        if names:
-            out["name"] = names[0]
-        # 도구 줄 오른쪽 날짜 칸 (예: 02/27) → 차트 기준 날짜
-        right = rgb.crop((int(img.width * 0.6), max(0, b1.top - int(t["tool_top"])), img.width,
-                          max(1, b1.top - int(t["tool_bottom"]))))
-        dm = re.search(r"(?<!\d)(\d{1,2})\s*[/.\-]\s*(\d{1,2})(?!\d)", ocr_text(prepare(right)) or "")
+            out["code"], code_line = m.group(1).upper(), i
+            break
+    legend = [t for t, y in lines if y / scale >= panel_top - 3]      # 1번 패널 범례 줄
+    name = _title_name(HANGUL_RE.findall(" ".join(legend)))
+    if not name and code_line is not None:      # 도구 줄 종목명 칸
+        name = _title_name(HANGUL_RE.findall(fixed[code_line][0].split(out["code"][-2:])[-1]))
+    out["name"] = name
+    for t, _ in fixed:
+        dm = re.search(r"(?<![\d,.])(\d{2})\s*/\s*(\d{2})(?![\d,])", t)
         if dm and 1 <= int(dm.group(1)) <= 12 and 1 <= int(dm.group(2)) <= 31:
             out["month_day"] = (int(dm.group(1)), int(dm.group(2)))
+    return out
+
+
+def name_by_code(code: str, timeout: float = 3.0) -> str:
+    """종목코드 → 종목명 (네이버 증권 공개 정보, 코드만 보냄). 실패하면 ""."""
+    import json
+    import urllib.request
+    if not code:
+        return ""
+    urls = [(f"https://m.stock.naver.com/api/stock/{code}/basic", lambda d: d.get("stockName")),
+            (f"https://polling.finance.naver.com/api/realtime/domestic/stock/{code}",
+             lambda d: (d.get("datas") or [{}])[0].get("stockName"))]
+    for url, pick in urls:
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                nm = pick(json.loads(r.read().decode("utf-8")))
+            if nm:
+                return str(nm)
+        except Exception:
+            continue
+    return ""
+
+
+def read_title(img: Image.Image, boxes, cfg: dict | None = None) -> dict:
+    """차트 위쪽(창 제목~1번 패널 범례)을 통째로 글자 인식해 종목코드·종목명·날짜 칸을 찾는다.
+    그림 크기(카톡으로 줄어든 그림 등)에 상관없이 줄 단위로 찾는다.
+    코드 = 6자리(또는 0009K0 형태) 숫자, 이름 = 맨 아래 줄(1번 패널 범례)의 첫 한글 낱말,
+    없으면 코드 바로 뒤 한글(도구 줄 종목명 칸). 반환 {"code","name"[, "month_day"]}."""
+    out = {"code": "", "name": ""}
+    LAST_TITLE.clear()
+    if (cfg or {}).get("quote_ocr", True) is False or not boxes:
+        return out
+    b1 = boxes[0]
+    try:
+        ph = b1.bottom - b1.top
+        y1 = min(img.height, b1.top + max(12, int(ph * 0.065)))      # 범례 줄까지
+        head = img.convert("RGB").crop((0, 0, img.width, y1))
+        scale = 3 if img.width <= 1300 else 2
+        best = None
+        for prep in (prepare_gray, prepare):      # 회색조 먼저, 안 되면 흑백
+            im = prep(head, scale)
+            r = _parse_title(ocr_lines(im), scale, b1.top)
+            r["_image"] = im
+            if best is None or (bool(r["code"]) + bool(r["name"])) > (bool(best["code"]) + bool(best["name"])):
+                best = r
+            if r["code"] and r["name"]:
+                break
+        LAST_TITLE.update(image=best.pop("_image"), lines=best.pop("_lines"))
+        out.update(best)
+        LAST_TITLE.update(result=dict(out))
         if not (out["code"] and out["name"]):
-            log.info("종목 읽기 일부 실패 (도구 줄: %s / 범례: %s)", tool_txt, leg_txt)
+            log.info("종목 읽기 일부 실패: %s", " | ".join(t for t, _ in LAST_TITLE.get("lines", [])))
     except Exception as e:
+        LAST_TITLE["error"] = str(e)
         log.warning("종목 읽기 오류: %s", e)
     return out
+
+
+def save_title_debug(out_dir: Path, stem: str) -> Path | None:
+    """종목명 읽기 확인용: 글자 인식에 넣은 그림과 읽은 글자."""
+    if LAST_TITLE.get("image") is None:
+        return None
+    out_dir.mkdir(parents=True, exist_ok=True)
+    LAST_TITLE["image"].save(out_dir / f"{stem}_title.png")
+    f = out_dir / f"{stem}_title.txt"
+    f.write_text("결과: %s\nwinocr: %s\n" % (LAST_TITLE.get("result"), _ocr_ok())
+                 + "\n".join(f"y{y:5.0f}: {t}" for t, y in LAST_TITLE.get("lines", [])), encoding="utf-8")
+    return f
 
 
 WEEK = "월화수목금토일"

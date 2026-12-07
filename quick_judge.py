@@ -121,12 +121,26 @@ def known_names() -> dict:
     return out
 
 
+_TITLE: dict = {}
+
+
+def resolve_title(img, boxes, cfg: dict) -> dict:
+    """그림에서 종목코드·이름을 읽고, 코드만 읽혔으면 watchlist·조건검색 목록 → 네이버 증권 순으로 이름을 찾는다.
+    (코드는 맞는데 이름 글자가 틀리게 읽힌 경우도 목록·네이버 이름을 우선)"""
+    t = dict(price_ocr.read_title(img, boxes, cfg))
+    code = t.get("code", "")
+    if code:
+        nm = known_names().get(code) or price_ocr.name_by_code(code)
+        if nm:
+            t["name_ocr"], t["name"] = t.get("name", ""), nm
+    _TITLE["t"] = t
+    return t
+
+
 def stock_title(img, boxes, cfg: dict, fpath) -> str:
     """'케이엔더블유 (105330) 7,010원 ▲1,350 (+23.85%) · 파일명'. 못 읽으면 파일명만."""
-    t = price_ocr.read_title(img, boxes, cfg)
+    t = _TITLE.get("t") or resolve_title(img, boxes, cfg)
     code, name = t.get("code", ""), t.get("name", "")
-    if code and not name:
-        name = known_names().get(code, "")
     head = f"{name} ({code})" if name and code else (name or code)
     q = price_ocr.quote_text(price_ocr.read_quote(img, boxes, cfg))
     parts = [p for p in (head, q) if p]
@@ -210,9 +224,11 @@ def main(argv=None):
             continue
         axis = parse_axis(a.axis) if a.axis else price_ocr.read_axis(img, boxes, cfg)
         drops = [d for d in ch.drop_points(boxes[1].left + 15, ch.latest_x)]
-        tt = price_ocr.read_title(img, boxes, cfg)
-        if tt.get("code") or tt.get("name"):
-            name = f"{name}  [{tt.get('name') or '?'} {tt.get('code') or ''}]".rstrip()
+        tt = resolve_title(img, boxes, cfg)
+        tdbg = price_ocr.save_title_debug(out, Path(fpath).stem)
+        name = f"{name}  [종목: {tt.get('name') or '못 읽음'} {tt.get('code') or ''}]".rstrip()
+        if not (tt.get("code") and tt.get("name")) and tdbg:
+            name += f"\n   (종목 읽기 확인 파일: {tdbg})"
         name += f"  {chart_date(tt, fpath)}"
         print(f"\n■ {name}   급락 {len(drops)}곳")
         if not axis:
