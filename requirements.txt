@@ -1,0 +1,8 @@
+pywin32>=306
+mss>=9.0
+pyautogui>=0.9.54
+Pillow>=10.0
+numpy>=1.26
+PyYAML>=6.0
+keyring>=24.0
+pywinauto>=0.6.8

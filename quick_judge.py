@@ -1,0 +1,200 @@
+"""빠른 판정: 차트 그림을 끌어다 놓으면 급락마다 규칙 판정표를 보여 줍니다 (judge.bat).
+
+  python quick_judge.py 그림.png [...]
+  python quick_judge.py 그림.png --axis 87:20000,279:14000   가격축을 직접 지정 (y픽셀:가격)
+  python quick_judge.py                 그림 파일 없이 실행하면 클립보드에 복사한 그림을 판정
+  python quick_judge.py --send [그림]   패턴이면 실제 알림 채널(Slack/카카오)로 '[시뮬 테스트]' 알림 전송 (sim.bat)
+
+규칙 (config.yaml 값 사용)
+  1) 파란 선 급락이 2번 패널 바닥까지 (blue_bottom_min)
+  2) 당일(패턴 봉~지금) 하늘색 두께 cyan_min 이상 (cyan_mode: prev_lead 면 전일·후일)
+  3) 패턴 봉부터 1~6봉째(surge_bars)까지 봉마다 알림, 패턴 시점 대비 surge_max_pct % 넘게 오르면 중단
+결과 그림: captures/quick_judge/  (빨간 선 = 패턴 맞는 급락, 회색 선 = 아닌 급락)
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+from PIL import Image, ImageDraw
+
+import panels
+import pattern_model as M
+import price_ocr
+import screenshot_crop
+from capture import load_config
+
+BASE = Path(__file__).resolve().parent
+
+
+def parse_axis(s: str):
+    pts = []
+    for part in s.split(","):
+        y, v = part.split(":")
+        pts.append((float(y), float(v.replace(",", ""))))
+    return price_ocr.fit_axis(pts + [((pts[0][0] + pts[-1][0]) / 2, (pts[0][1] + pts[-1][1]) / 2)])
+
+
+def judge_drop(ch: M.Chart, x: int, cfg: dict, axis, model=None) -> dict:
+    n_bars = int(cfg.get("surge_bars") or 6)
+    max_pct = float(cfg.get("surge_max_pct") or 7)
+    bmin = float(cfg.get("blue_bottom_min") or 0.90)
+    cmin = float(cfg.get("cyan_min") or 0.30)
+    f = ch.feats(x)
+    prev, lead = f.get("p2_cyan_prev", ""), f.get("p2_cyan_lead", "")
+    bottom = ch.blue_bottom_within(x, n_bars)
+    rises = [ch.rise_pct_within(x, k, axis) for k in range(1, n_bars + 1)] if axis else []
+    fails = []
+    if bottom == bottom and bottom < bmin:
+        fails.append(f"바닥 {bottom:.0%} < {bmin:.0%}")
+    today = [ch.cyan_today(x, k) for k in range(1, n_bars + 1)]   # k봉째 시점의 당일 두께
+    if str(cfg.get("cyan_mode", "today")) == "prev_lead":
+        for v, ko in ((prev, "전일"), (lead, "후일")):
+            if v != "" and float(v) < cmin:
+                fails.append(f"두께 {ko} {float(v):.0%} < {cmin:.0%}")
+        today_ok = [True] * n_bars
+    else:
+        today_ok = [not (t == t and t < cmin) for t in today]
+        if not today_ok[0]:
+            fails.append(f"당일 두께 {today[0]:.0%} < {cmin:.0%}")
+    # 장중처럼 봉마다 따로 판정: 두께가 그 봉까지 cyan_min 이상이면 알림, surge_max_pct% 넘게 오르면 그 뒤로는 중단
+    bars, stopped = [], False
+    for k in range(n_bars):
+        r = rises[k] if rises else float("nan")
+        if r == r and r > max_pct:
+            stopped = True
+        if not stopped and today_ok[k] and (not rises or r == r):
+            bars.append(k + 1)
+    if fails and today_ok and any(today_ok) and not any("바닥" in f for f in fails) and "prev_lead" != str(cfg.get("cyan_mode", "today")):
+        fails = [f for f in fails if not f.startswith("당일 두께")]   # 뒤쪽 봉에서 두께가 채워지면 그 봉부터 알림
+    if not bars and not fails:
+        k0 = next((k for k in range(n_bars) if today_ok[k]), None)
+        over = next((k for k in range(n_bars) if rises and rises[k] == rises[k] and rises[k] > max_pct), None)
+        if k0 is not None and over is not None and over <= k0:
+            if k0 == 0:
+                fails.append(f"1봉째부터 {rises[0]:+.1f}% (> {max_pct:g}%)")
+            else:
+                fails.append(f"두께가 {k0 + 1}봉째에야 {cmin:.0%}인데 그 전에 {over + 1}봉째 {rises[over]:+.1f}% (> {max_pct:g}%)")
+        else:
+            fails.append("알림 갈 봉 없음")
+    alerts = len(bars) if rises else None
+    score = None
+    if model is not None:
+        score = model.score_parts(M.feat_vector(f), ch.profile(x))[0]
+    return {"x": x, "bottom": bottom, "prev": prev, "lead": lead, "rises": rises, "today": today,
+            "alerts": alerts, "bars": bars, "fails": fails, "score": score}
+
+
+def clipboard_files(out: Path) -> list[str]:
+    """클립보드의 그림(캡처 도구로 복사) 또는 복사한 그림 파일을 판정할 파일 목록으로."""
+    try:
+        from PIL import ImageGrab
+        got = ImageGrab.grabclipboard()
+    except Exception as e:
+        print(f"클립보드를 읽지 못했습니다: {e}")
+        return []
+    if isinstance(got, Image.Image):
+        import datetime as dt
+        f = out / f"clip_{dt.datetime.now():%Y%m%d_%H%M%S}.png"
+        got.convert("RGB").save(f)
+        print(f"클립보드 그림을 저장했습니다: {f}")
+        return [str(f)]
+    if isinstance(got, list):
+        return [str(x) for x in got if str(x).lower().endswith((".png", ".jpg", ".jpeg", ".bmp"))]
+    print("클립보드에 그림이 없습니다. 차트를 캡처 도구(Win+Shift+S)로 복사한 뒤 다시 실행하세요.")
+    return []
+
+
+def send_sim(cfg: dict, text: str, image: Path) -> None:
+    """config 의 알림 채널로 시험 알림을 보낸다 (sent.json 에는 기록 안 함)."""
+    from slack_notify import Slack
+    ch = (cfg.get("notify") or {}).get("channels") or ["slack"]
+    ch = [str(c).strip().lower() for c in (ch if isinstance(ch, list) else str(ch).split(","))]
+    slack = None
+    if "slack" in ch:
+        try:
+            slack = Slack.from_config(cfg)
+            print("  → Slack 전송:", slack.send(text, image))
+        except Exception as e:
+            print("  → Slack 전송 실패:", e)
+    if "kakao" in ch:
+        try:
+            from kakao_notify import Kakao
+            k = Kakao(cfg, BASE / cfg.get("output_dir", "captures") / "kakao_token.json")
+            k.send(text[:200], k.link_for("", getattr(slack, "team_id", "") if slack else "",
+                                          slack.channel if slack else ""))
+            print("  → 카카오 전송: 완료")
+        except Exception as e:
+            print("  → 카카오 전송 실패:", e)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("files", nargs="*", help="차트 그림 (없으면 클립보드 그림)")
+    ap.add_argument("--send", action="store_true", help="패턴이면 실제 알림 채널로 [시뮬 테스트] 알림 전송")
+    ap.add_argument("--axis", help="가격축 직접 지정 '87:20000,279:14000' (y픽셀:가격, 2개 이상)")
+    a = ap.parse_args(argv)
+    cfg = load_config(BASE / "config.yaml")
+    out = BASE / cfg.get("output_dir", "captures") / "quick_judge"
+    out.mkdir(parents=True, exist_ok=True)
+    mp = BASE / "models" / "pattern_model.json"
+    model = M.PatternModel.load(mp) if mp.exists() else None
+    n_bars = int(cfg.get("surge_bars") or 6)
+    files = a.files or clipboard_files(out)
+    if not files:
+        return 1
+
+    for fpath in files:
+        name = Path(fpath).name
+        try:
+            img, _ = screenshot_crop.crop_chart(Image.open(fpath))
+            boxes = panels.split_panels(img)
+            ch = M.Chart(img, boxes)
+        except Exception as e:
+            print(f"\n■ {name}: 읽기 실패 ({e})")
+            continue
+        axis = parse_axis(a.axis) if a.axis else price_ocr.read_axis(img, boxes, cfg)
+        drops = [d for d in ch.drop_points(boxes[1].left + 15, ch.latest_x)]
+        print(f"\n■ {name}   급락 {len(drops)}곳")
+        if not axis:
+            why = price_ocr.LAST_AXIS.get("why") or "알 수 없음"
+            dbg = price_ocr.save_axis_debug(out, Path(fpath).stem)
+            print(f"   ⚠ 가격축 못 읽음 ({why}) → 상승률 생략. --axis 로 직접 지정 가능"
+                  + (f"\n     원인 확인 파일: {dbg} (같은 폴더의 *_axis*.png 와 함께 보내 주세요)" if dbg else ""))
+        im = img.copy()
+        dr = ImageDraw.Draw(im)
+        hits = []
+        for x in drops:
+            r = judge_drop(ch, x, cfg, axis, model)
+            ok = not r["fails"]
+            rs = " ".join(f"{k}봉{v:+.0f}%" for k, v in enumerate(r["rises"], 1) if v == v)
+            verdict = (f"★ 패턴 → 알림 봉: {', '.join(f'{b}봉째' for b in r['bars'])}" if ok and r["alerts"] is not None
+                       else f"★ 패턴 (상승률 미확인, 두께 통과 봉: {', '.join(map(str, r['bars']))})" if ok
+                       else "✗ 아님: " + ", ".join(r["fails"]))
+            sc = f" 점수 {r['score']:.2f}" if r["score"] is not None else ""
+            print(f"  x={x:4d}  바닥 {r['bottom']:.0%}  당일 두께 {r['today'][0]:.0%}(1봉)~{r['today'][-1]:.0%}(6봉)"
+                  f"{sc}\n          {rs}\n          {verdict}")
+            if ok:
+                hits.append(f"급락 x={x}: 바닥 {r['bottom']:.0%}, 당일 두께 {r['today'][0]:.0%}"
+                            + (f"\n  상승률 {rs}" if rs else "")
+                            + f"\n  {verdict}")
+            col = "#ff0000" if ok else "#888888"
+            dr.line((x, boxes[0].top, x, boxes[-1].bottom), fill=col, width=2)
+            if ok and r["bars"]:
+                x2 = x + int(max(r["bars"]) * M.bar_px(boxes))
+                dr.rectangle((x, boxes[0].top + 2, x2, boxes[0].bottom - 2), outline="#ffcc00", width=2)
+        jpath = out / f"{Path(fpath).stem}_judge.png"
+        im.save(jpath)
+        if a.send:
+            if hits:
+                note = "" if axis else f"\n⚠ 가격축 못 읽음({price_ocr.LAST_AXIS.get('why') or '?'}) → 상승률 7% 규칙 미적용"
+                send_sim(cfg, f"🧪 [시뮬 테스트] {name}\n" + "\n".join(hits) + note, jpath)
+            else:
+                print("  → 패턴이 없어 알림을 보내지 않습니다.")
+    print(f"\n표시 그림: {out}  (빨간 선 = 패턴, 노란 상자 = 알림 가는 봉 {n_bars}개 중)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

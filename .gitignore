@@ -1,0 +1,9 @@
+# 비밀값이 들어가는 설정 (저장소에는 예시 config.example.yaml 만)
+config.yaml
+# 캡처·알림 기록·카카오 토큰(captures/kakao_token.json)
+captures/
+# 학습 결과 (PC마다 다름)
+models/
+__pycache__/
+*.pyc
+.env

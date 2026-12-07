@@ -1,0 +1,244 @@
+"""영웅문 [0600] 키움종합차트 자동 캡처 (1단계).
+
+관심종목을 차례로 띄워 10분봉 차트 창을 캡처하고,
+전체 이미지 + 패널별(1번 가격, 2번, 3번) 이미지를 저장한다.
+
+  python capture.py --once      지금 한 바퀴만 캡처
+  python capture.py             장중(09:00~15:30) 10분봉 마감마다 반복
+  python capture.py --once --codes 006920,005930   특정 종목만
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import datetime as dt
+import json
+import logging
+import re
+import sys
+import time
+from pathlib import Path
+
+import yaml
+
+import panels
+
+BASE = Path(__file__).resolve().parent
+log = logging.getLogger("capture")
+
+
+# ---------------------------------------------------------------- 설정/목록
+def ensure_config(path: Path) -> Path:
+    """config.yaml 이 없으면 config.example.yaml 을 복사해 만든다 (GitHub 에는 예시만 올라감)."""
+    path = Path(path)
+    ex = path.with_name("config.example.yaml")
+    if not path.exists() and ex.exists():
+        import shutil
+        shutil.copyfile(ex, path)
+        print(f"{path.name} 이 없어 {ex.name} 을 복사해 만들었습니다. 토큰 등은 {path.name} 에 넣으세요.")
+    return path
+
+
+def load_config(path: Path) -> dict:
+    path = ensure_config(path)
+    with open(path, encoding="utf-8") as f:
+        return yaml.safe_load(f)
+
+
+def load_watchlist(path: Path) -> list[tuple[str, str]]:
+    items = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split(maxsplit=1)
+        code = parts[0]
+        name = parts[1] if len(parts) > 1 else ""
+        if re.fullmatch(r"[0-9A-Z]{6}", code):
+            items.append((code, name))
+        else:
+            log.warning("종목코드 형식이 아님, 건너뜀: %s", line)
+    return items
+
+
+def safe(s: str) -> str:
+    return re.sub(r'[\\/:*?"<>|\s]+', "_", s).strip("_")
+
+
+# ---------------------------------------------------------------- 캡처 한 종목
+def capture_one(win, hwnd, cfg, code, name, out_dir: Path, bar_label: str, writer):
+    old_title = win.window_title(hwnd)
+    if cfg.get("switch_mode", "type_code") == "type_code":
+        win.type_code(hwnd, cfg["code_box_offset"], code, cfg.get("press_enter", True))
+    changed = win.wait_title_change(hwnd, old_title, cfg.get("switch_timeout", 5.0))
+    if not changed:
+        # 같은 종목이 이미 떠 있었거나 제목이 안 바뀌는 경우. 기록만 남기고 진행.
+        log.info("%s: 창 제목 변화 없음 (이미 같은 종목이었을 수 있음)", code)
+    time.sleep(cfg.get("wait_after_switch", 1.5))
+
+    if cfg.get("capture_method", "screen") == "printwindow":
+        img = win.capture_printwindow(hwnd)
+    else:
+        img = win.capture_screen(hwnd)
+
+    stem = f"{code}_{safe(name)}" if name else code
+    full_path = out_dir / f"{stem}.png"
+    img.save(full_path)
+
+    boxes = panels.split_panels(img)
+    method = "auto"
+    if len(boxes) < 2:
+        boxes = panels.boxes_from_ratios(img.size, cfg["fallback_panels"])
+        method = "fallback"
+        log.warning("%s: 패널 자동 분리 실패 → 설정 비율 사용", code)
+    pdir = out_dir / "panels"
+    pdir.mkdir(exist_ok=True)
+    panel_paths = []
+    for i, p in enumerate(panels.crop_panels(img, boxes), 1):
+        pp = pdir / f"{stem}_p{i}.png"
+        p.save(pp)
+        panel_paths.append(str(pp.relative_to(BASE)))
+
+    cyan = panels.measure_cyan(img.crop(boxes[1].as_tuple())) if len(boxes) >= 2 else {}
+
+    now = dt.datetime.now()
+    row = {
+        "captured_at": now.isoformat(timespec="seconds"),
+        "date": now.strftime("%Y-%m-%d"),
+        "bar": bar_label,
+        "code": code,
+        "name": name,
+        "image": str(full_path.relative_to(BASE)),
+        "panels": ";".join(panel_paths),
+        "panel_boxes": json.dumps(panels.boxes_to_dicts(boxes)),
+        "panel_method": method,
+        "switched": changed,
+        "window_title": win.window_title(hwnd),
+        "p2_cyan_last": cyan.get("cyan_last", ""),
+        "p2_cyan_recent_max": cyan.get("cyan_recent_max", ""),
+        "p2_cyan_recent_mean": cyan.get("cyan_recent_mean", ""),
+    }
+    writer.writerow(row)
+    log.info("%s %s 저장 (패널 %d개, %s, 2번 하늘색 두께 %s)", code, name, len(boxes),
+             method, cyan.get("cyan_last", "-"))
+    return row
+
+
+FIELDS = ["captured_at", "date", "bar", "code", "name", "image", "panels",
+          "panel_boxes", "panel_method", "switched", "window_title",
+          "p2_cyan_last", "p2_cyan_recent_max", "p2_cyan_recent_mean"]
+
+
+def run_round(cfg, items, bar_label: str | None = None, collect: list | None = None,
+              on_captured=None):
+    """한 바퀴 캡처. collect 에 리스트를 주면 캡처한 종목의 index.csv 행을 담아 준다 (4단계 알림용).
+    on_captured(row) 를 주면 종목 하나 캡처할 때마다 바로 부른다 (다음 종목 캡처 전에 판정·알림)."""
+    import win  # Windows 전용 모듈은 실행 시점에 불러온다
+
+    hwnd = win.find_chart_window(cfg["window_keyword"])
+    if not hwnd:
+        log.error("차트 창을 찾지 못함: 제목에 '%s' 가 들어간 창을 열어 두세요.", cfg["window_keyword"])
+        return False
+    win.bring_to_front(hwnd)
+    if cfg.get("chart_maximize", True):
+        win.maximize(hwnd)      # 차트 창을 전체창으로 (조건검색 창을 읽은 뒤에도 다시 전체창)
+
+    now = dt.datetime.now()
+    bar_label = bar_label or now.strftime("%H%M")
+    root = BASE / cfg.get("output_dir", "captures")
+    out_dir = root / now.strftime("%Y-%m-%d") / bar_label
+    out_dir.mkdir(parents=True, exist_ok=True)
+    index = root / "index.csv"
+    new = not index.exists()
+    with open(index, "a", newline="", encoding="utf-8-sig") as f:
+        writer = csv.DictWriter(f, fieldnames=FIELDS)
+        if new:
+            writer.writeheader()
+        for code, name in items:
+            try:
+                row = capture_one(win, hwnd, cfg, code, name, out_dir, bar_label, writer)
+                f.flush()
+                if collect is not None:
+                    collect.append(row)
+                if on_captured is not None:
+                    try:
+                        on_captured(row)
+                    except Exception as e:  # 판정·알림 오류가 캡처를 멈추지 않도록
+                        log.exception("%s 판정·알림 오류: %s", code, e)
+            except Exception as e:  # 한 종목 실패가 전체를 멈추지 않도록
+                if e.__class__.__name__ == "FailSafeException":
+                    raise
+                log.exception("%s 캡처 실패: %s", code, e)
+    log.info("한 바퀴 완료: %s (%d종목)", out_dir, len(items))
+    return True
+
+
+# ---------------------------------------------------------------- 스케줄
+def parse_hm(s: str) -> dt.time:
+    h, m = s.split(":")
+    return dt.time(int(h), int(m))
+
+
+def next_run(now: dt.datetime, cfg) -> tuple[dt.datetime, str]:
+    """다음 10분봉 마감 + 지연시간. 장 시간 밖이면 다음 장 시작 후 첫 봉."""
+    bar = cfg.get("bar_minutes", 10)
+    delay = dt.timedelta(seconds=cfg.get("delay_after_bar_close", 20))
+    open_t, close_t = parse_hm(cfg["market_open"]), parse_hm(cfg["market_close"])
+    day = now.date()
+    for _ in range(10):
+        if day.weekday() < 5:
+            t = dt.datetime.combine(day, open_t) + dt.timedelta(minutes=bar)
+            end = dt.datetime.combine(day, close_t)
+            while t <= end:
+                if t + delay > now:
+                    return t + delay, t.strftime("%H%M")
+                t += dt.timedelta(minutes=bar)
+        day += dt.timedelta(days=1)
+    raise RuntimeError("다음 실행 시각 계산 실패")
+
+
+def main():
+    ap = argparse.ArgumentParser(description="영웅문 차트 자동 캡처")
+    ap.add_argument("--config", default=str(BASE / "config.yaml"))
+    ap.add_argument("--once", action="store_true", help="지금 한 바퀴만 실행")
+    ap.add_argument("--codes", help="쉼표로 구분한 종목코드 (watchlist 대신)")
+    args = ap.parse_args()
+
+    cfg = load_config(Path(args.config))
+    root = BASE / cfg.get("output_dir", "captures")
+    root.mkdir(parents=True, exist_ok=True)
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(message)s",
+        handlers=[logging.StreamHandler(sys.stdout),
+                  logging.FileHandler(root / "capture.log", encoding="utf-8")],
+    )
+
+    if args.codes:
+        items = [(c.strip(), "") for c in args.codes.split(",") if c.strip()]
+    else:
+        items = load_watchlist(BASE / cfg["watchlist_file"])
+    if not items:
+        log.error("캡처할 종목이 없습니다. watchlist.txt 를 확인하세요.")
+        return 1
+    log.info("종목 %d개: %s", len(items), ", ".join(c for c, _ in items))
+
+    if args.once:
+        return 0 if run_round(cfg, items) else 1
+
+    log.info("반복 모드 시작 (중지: Ctrl+C 또는 마우스를 화면 왼쪽 위 구석으로)")
+    while True:
+        when, label = next_run(dt.datetime.now(), cfg)
+        wait = (when - dt.datetime.now()).total_seconds()
+        log.info("다음 캡처: %s (%s봉)", when.strftime("%m-%d %H:%M:%S"), label)
+        while wait > 0:
+            time.sleep(min(wait, 30))
+            wait = (when - dt.datetime.now()).total_seconds()
+        run_round(cfg, items, label)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        log.info("중지됨")

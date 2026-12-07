@@ -1,0 +1,226 @@
+"""컴퓨터를 켜면 자동으로: 영웅문 실행 → 로그인 → 차트·조건검색 화면이 뜰 때까지 대기 → 알림 시작.
+
+  python autostart.py setup     로그인 정보 저장 (Windows 자격 증명 관리자에 암호화 저장, 파일에 안 남음)
+  python autostart.py windows   지금 떠 있는 창 제목 보기 (로그인 창 제목 확인용)
+  python autostart.py login     영웅문 실행·로그인만 시험
+  python autostart.py           전부 (작업 스케줄러가 부팅 후 이걸 실행)
+
+작업 스케줄러 등록/해제: autostart_on.bat / autostart_off.bat (관리자 권한으로 실행)
+"""
+from __future__ import annotations
+
+import getpass
+import logging
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from capture import load_config
+
+BASE = Path(__file__).resolve().parent
+SERVICE = "hero_capture_kiwoom"
+log = logging.getLogger("autostart")
+
+
+def acfg(cfg: dict) -> dict:
+    d = {"hero_exe": r"C:\KiwoomHero4\bin\nkministarter.exe",
+         "login_window_keyword": "영웅문",
+         "login_keys": ["{id}", "{tab}", "{pw}", "{tab}", "{cert}", "{enter}"],
+         "wait_login_window": 120, "wait_after_login": 240, "boot_delay": 30}
+    d.update(cfg.get("autostart") or {})
+    return d
+
+
+# ------------------------------------------------------------------ 로그인 정보 (Windows 자격 증명 관리자)
+def setup():
+    import keyring
+    print("영웅문 로그인 정보를 Windows 자격 증명 관리자에 저장합니다 (화면에 안 보이고 파일에도 안 남습니다).")
+    uid = input("아이디: ").strip()
+    pw = getpass.getpass("비밀번호: ")
+    cert = getpass.getpass("인증서 비밀번호 (없으면 Enter): ")
+    keyring.set_password(SERVICE, "id", uid)
+    keyring.set_password(SERVICE, "pw", pw)
+    keyring.set_password(SERVICE, "cert", cert)
+    print("저장했습니다. 지우려면: python autostart.py forget")
+
+
+def forget():
+    import keyring
+    for k in ("id", "pw", "cert"):
+        try:
+            keyring.delete_password(SERVICE, k)
+        except Exception:
+            pass
+    print("저장된 로그인 정보를 지웠습니다.")
+
+
+def creds() -> dict:
+    import keyring
+    c = {k: keyring.get_password(SERVICE, k) or "" for k in ("id", "pw", "cert")}
+    if not c["id"] or not c["pw"]:
+        raise RuntimeError("로그인 정보가 없습니다. autostart_setup.bat 을 먼저 실행하세요.")
+    return c
+
+
+# ------------------------------------------------------------------ 창
+def list_windows():
+    import win
+    import win32gui
+    for h in win._all_windows():
+        try:
+            if win32gui.IsWindowVisible(h) and win32gui.GetParent(h) == 0:
+                t = win32gui.GetWindowText(h)
+                if t.strip():
+                    print(f"  {t}")
+        except Exception:
+            pass
+
+
+def wait_window(keyword: str, timeout: float, top_only: bool = True):
+    import win
+    import win32gui
+    end = time.time() + timeout
+    while time.time() < end:
+        for h in win._all_windows():
+            try:
+                if not win32gui.IsWindowVisible(h):
+                    continue
+                if top_only and win32gui.GetParent(h) != 0:
+                    continue
+                if keyword in win32gui.GetWindowText(h):
+                    return h
+            except Exception:
+                pass
+        time.sleep(1)
+    return None
+
+
+def hero_running(cfg: dict) -> bool:
+    """이미 로그인된 영웅문(차트 창)이 있으면 True."""
+    import win
+    return bool(win.find_chart_window(cfg["window_keyword"]))
+
+
+def login(cfg: dict) -> bool:
+    import win
+    a = acfg(cfg)
+    if hero_running(cfg):
+        log.info("영웅문이 이미 실행 중입니다.")
+        return True
+    exe = Path(a["hero_exe"])
+    if not exe.exists():
+        log.error("영웅문 실행 파일이 없습니다: %s (config.yaml 의 autostart.hero_exe 확인)", exe)
+        return False
+    log.info("영웅문 실행: %s", exe)
+    subprocess.Popen([str(exe)], cwd=str(exe.parent))
+    h = wait_window(a["login_window_keyword"], a["wait_login_window"])
+    if not h:
+        log.error("로그인 창을 못 찾음 (제목에 '%s'). 'autostart.py windows' 로 제목을 확인해 "
+                  "config 의 autostart.login_window_keyword 를 고치세요.", a["login_window_keyword"])
+        return False
+    time.sleep(3)                       # 로그인 창이 다 그려질 때까지
+    win.bring_to_front(h)
+    c = creds()
+    if str(a.get("login_method", "auto")) == "auto" and fill_edits(h, c):
+        log.info("로그인 칸에 직접 입력 (pywinauto)")
+    else:
+        type_keys(a["login_keys"], c)
+    log.info("로그인 입력 완료, 차트 창(%s)이 뜨기를 기다립니다 (최대 %d초)...",
+             cfg["window_keyword"], a["wait_after_login"])
+    if wait_window(cfg["window_keyword"], a["wait_after_login"], top_only=False):
+        log.info("차트 창 확인. 로그인 성공")
+        time.sleep(10)                  # 화면·시세가 다 뜰 때까지
+        return True
+    log.error("로그인 뒤 차트 창이 안 뜸. 영웅문 [기능 > 종합환경설정 > 기본환경]에서 "
+              "'종료시 모든 가상화면상의 화면 저장하기'를 켜고, 차트·조건검색 화면을 연 채로 종료해 두세요. "
+              "로그인 자체가 안 됐다면 키보드 보안 때문일 수 있습니다 (README 참고).")
+    return False
+
+
+def fill_edits(h, c: dict) -> bool:
+    """로그인 창의 입력칸(Edit)에 글자를 직접 넣는다. 입력칸을 못 찾으면 False (키 입력 방식으로)."""
+    try:
+        from pywinauto import Application
+        dlg = Application(backend="win32").connect(handle=h).window(handle=h)
+        edits = [e for e in dlg.descendants(class_name="Edit") if e.is_visible() and e.is_enabled()]
+        if len(edits) < 2:
+            return False
+        edits[0].set_edit_text(c["id"])
+        edits[1].set_edit_text(c["pw"])
+        if len(edits) >= 3 and c["cert"]:
+            edits[2].set_edit_text(c["cert"])
+        time.sleep(0.3)
+        dlg.set_focus()
+        dlg.type_keys("{ENTER}")
+        return True
+    except Exception as e:
+        log.info("입력칸 직접 입력 실패 (%s) → 키 입력 방식으로", e)
+        return False
+
+
+def type_keys(keys: list, c: dict):
+    import pyautogui
+    for k in keys:
+        if k == "{tab}":
+            pyautogui.press("tab")
+        elif k == "{enter}":
+            pyautogui.press("enter")
+        elif k in ("{id}", "{pw}", "{cert}"):
+            v = c[k.strip("{}")]
+            if v:
+                pyautogui.hotkey("ctrl", "a")
+                pyautogui.write(v, interval=0.03)
+        elif k.startswith("{sleep"):
+            time.sleep(float(k[6:-1] or 1))
+        time.sleep(0.2)
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    cfg = load_config(BASE / "config.yaml")
+    root = BASE / cfg.get("output_dir", "captures")
+    root.mkdir(parents=True, exist_ok=True)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
+                        handlers=[logging.StreamHandler(sys.stdout),
+                                  logging.FileHandler(root / "autostart.log", encoding="utf-8")])
+    cmd = argv[0] if argv else "all"
+    if cmd == "setup":
+        setup()
+        return 0
+    if cmd == "forget":
+        forget()
+        return 0
+    if cmd == "windows":
+        list_windows()
+        return 0
+    if cmd == "all":
+        d = int(acfg(cfg)["boot_delay"])
+        log.info("부팅 직후라 %d초 기다립니다 (네트워크·보안 프로그램 준비)", d)
+        time.sleep(d)
+    ok = False
+    for i in range(3):                  # 실패하면 두 번 더
+        try:
+            ok = login(cfg)
+        except Exception as e:
+            log.exception("로그인 중 오류: %s", e)
+        if ok:
+            break
+        log.warning("로그인 재시도 %d/2 (1분 뒤)", i + 1)
+        time.sleep(60)
+    if not ok:
+        try:
+            import alert
+            al = alert.Alerter(cfg)
+            al.notify(":x: 영웅문 자동 로그인 실패. PC를 확인하세요.", kakao_text="❌ 영웅문 자동 로그인 실패")
+        except Exception:
+            pass
+        return 1
+    if cmd == "login":
+        return 0
+    import alert
+    return alert.main([])
+
+
+if __name__ == "__main__":
+    sys.exit(main())
