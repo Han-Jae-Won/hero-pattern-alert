@@ -8,6 +8,10 @@ import panels
 import price_ocr as P
 import screenshot_crop
 
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
 P.TRACE_ON = True
 for f in sys.argv[1:]:
     img, _ = screenshot_crop.crop_chart(Image.open(f))

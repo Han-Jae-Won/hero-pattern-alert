@@ -500,6 +500,28 @@ _LOOK = str.maketrans({"O": "0", "o": "0", "D": "0", "Q": "0", "U": "0", "u": "0
                        "S": "5", "s": "5", "B": "8", "Z": "2", "z": "2", "G": "6", "b": "6", "q": "9", "g": "9"})
 
 
+CODE_CANDS: list = []
+
+
+def _code_cands(t: str) -> list[str]:
+    """읽은 글자에서 가능한 종목코드 후보 전부 (7자리로 읽히면 앞·뒤 6자리 둘 다)."""
+    t = re.sub(r"\s+", "", t)
+    out = []
+    for i in range(0, max(1, len(t) - 5)):
+        w = t[i:i + 6]
+        if len(w) < 6:
+            break
+        cand = w[:4].translate(_LOOK) + (w[4] if w[4].isalpha() and w[4].upper() not in "OILSBZDQGU" else
+                                         w[4].translate(_LOOK)) + w[5].translate(_LOOK)
+        cand = cand.upper()
+        if CODE_RE.fullmatch(cand) and cand not in out:
+            out.append(cand)
+    # 앞에 테두리 '1' 이 붙은 7자리면 뒤쪽 6자리를 먼저
+    if len(out) > 1 and t[:1] in "1lI|":
+        out = out[1:] + out[:1]
+    return out
+
+
 def _fix_code(t: str) -> str:
     """종목코드 칸 글자: 숫자와 닮은 글자(O→0, l→1, S→5…)를 숫자로. 다섯째 자리 영문(0009K0)은 살린다."""
     t = re.sub(r"\s+", "", t)
@@ -537,6 +559,29 @@ def _unhighlight(crop: Image.Image) -> Image.Image:
     return Image.fromarray(out.astype(np.uint8))
 
 
+def _trim_text(crop: Image.Image) -> Image.Image:
+    """입력칸 테두리(세로줄)·드롭다운 화살표를 빼고 글자 부분만 (테두리가 '1'로 읽히는 것 방지)."""
+    g = np.asarray(crop.convert("L")).astype(int)
+    h, w = g.shape
+    ink = g < 140
+    full = ink.mean(0) > 0.7                     # 거의 꽉 찬 세로줄 = 테두리
+    cols = [c for c in range(w) if ink[2:h - 2, c].any() and not full[c]]
+    if len(cols) < 4:
+        return crop
+    gaps = [i for i in range(1, len(cols)) if cols[i] - cols[i - 1] > 6]
+    # 테두리 바로 옆 열은 버리고, 글자 덩어리 중 가장 넓은 것
+    groups, start = [], 0
+    for gi in gaps + [len(cols)]:
+        groups.append(cols[start:gi])
+        start = gi
+    grp = max(groups, key=len)
+    x0, x1 = max(0, grp[0] - 2), min(w, grp[-1] + 3)
+    for b in range(x0, grp[0]):                  # 글자 왼쪽에 붙은 테두리 열 제외
+        if full[b]:
+            x0 = b + 1
+    return crop.crop((x0, 0, x1, h))
+
+
 def _tile_text(crop: Image.Image, sc: int, pad: int) -> Image.Image | None:
     g = np.asarray(crop.convert("L")).astype(int)
     h, w = g.shape
@@ -566,6 +611,8 @@ def _ocr_field(crop: Image.Image, pattern: re.Pattern | None) -> str:
     """입력칸 하나만 잘라 여러 방법으로 읽어 보고 pattern 에 맞는 첫 결과."""
     from PIL import ImageOps
     crop = _unhighlight(crop)
+    if pattern is CODE_RE:
+        crop = _trim_text(crop)
     first = ""
     for prep, sc, pad in ((prepare_gray, 4, 20), (prepare, 4, 20), (prepare_gray, 6, 40),
                           (prepare_gray, 3, 80), (prepare, 8, 60), ("tile", 4, 30)):
@@ -585,6 +632,12 @@ def _ocr_field(crop: Image.Image, pattern: re.Pattern | None) -> str:
             t.replace("O", "0").replace("o", "0") if pattern is not None and pattern is not HANGUL_RE else t)
         if pattern is None:
             return t
+        if pattern is CODE_RE:
+            cands = _code_cands(t)
+            if cands:
+                CODE_CANDS[:] = cands
+                return cands[0]
+            continue
         m = pattern.search(tt.replace(" ", ""))
         if m:
             return m.group(0)
@@ -604,9 +657,16 @@ def read_tool_fields(img: Image.Image, boxes, cfg: dict | None = None) -> dict:
     rgb = img.convert("RGB")
     crops = {k: rgb.crop((int(x0), y0, min(img.width, int(x1)), y1)) for k, (x0, x1) in f.items()}
     LAST_TITLE["fields"] = crops
+    CODE_CANDS.clear()
     code = _ocr_field(crops["code"], CODE_RE)
+    if len(CODE_CANDS) > 1:          # 후보가 여럿이면 실제 있는 종목코드(이름이 나오는 것)를 고른다
+        for c in CODE_CANDS:
+            if name_by_code(c):
+                code = c
+                break
     if code:
         out["code"] = code.upper()
+    out["code_cands"] = list(CODE_CANDS)
     nm = _title_name(HANGUL_RE.findall(_ocr_field(crops["name"], HANGUL_RE)))
     if nm:
         out["name_box"] = nm
