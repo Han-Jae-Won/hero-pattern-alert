@@ -134,16 +134,26 @@ def resolve_title(img, boxes, cfg: dict) -> dict:
         if nm:
             t["name_ocr"], t["name"] = t.get("name", ""), nm
     elif t.get("name"):
-        # 코드를 못 읽었으면 차트에서 읽은 한글 이름은 깨졌을 가능성이 큼
-        # → 아는 종목(watchlist·조건검색 목록) 이름과 충분히 비슷할 때만 그 이름을 쓰고, 아니면 '못 읽음'
+        # 코드를 못 읽었으면 차트에서 읽은 한글 이름이 깨졌을 수 있음 → 확인된 이름만 쓴다
+        #  1) 아는 종목(watchlist·조건검색 목록) 이름과 충분히 비슷하면 그 종목
+        #  2) 네이버 증권 종목 검색에 그 이름이 정확히 있으면 그 종목(코드도 얻음)
+        #  3) 아니면 '못 읽음'
         import difflib
         names = known_names()
-        best = max(names.items(), key=lambda kv: difflib.SequenceMatcher(None, t["name"], kv[1]).ratio(),
-                   default=None)
-        if best and difflib.SequenceMatcher(None, t["name"], best[1]).ratio() >= 0.6:
-            t["name_ocr"], t["code"], t["name"] = t["name"], best[0], best[1]
-        else:
-            t["name_ocr"], t["name"] = t["name"], ""
+        cands = [t["name"]] + [n for n in (t.get("name_box"),) if n and n != t["name"]]
+        hit = None
+        for nm in cands:
+            best = max(names.items(), key=lambda kv: difflib.SequenceMatcher(None, nm, kv[1]).ratio(),
+                       default=None)
+            if best and difflib.SequenceMatcher(None, nm, best[1]).ratio() >= 0.6:
+                hit = best
+                break
+            cd, full = price_ocr.code_by_name(nm)
+            if cd:
+                hit = (cd, full)
+                break
+        t["name_ocr"] = t["name"]
+        t["code"], t["name"] = hit if hit else ("", "")
     _TITLE["t"] = t
     return t
 

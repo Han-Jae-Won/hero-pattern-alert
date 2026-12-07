@@ -404,6 +404,27 @@ def _parse_title(rows, scale: int, panel_top: int, width: int) -> dict:
     return out
 
 
+def code_by_name(name: str, timeout: float = 3.0) -> tuple[str, str]:
+    """종목명 → (코드, 정확한 이름). 네이버 증권 종목 검색(이름만 보냄). 이름이 정확히 같을 때만. 실패하면 ("", "")."""
+    import json
+    import urllib.parse
+    import urllib.request
+    if not name:
+        return "", ""
+    url = "https://ac.stock.naver.com/ac?" + urllib.parse.urlencode({"q": name, "target": "stock"})
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            items = json.loads(r.read().decode("utf-8")).get("items") or []
+        for it in items:
+            nm, cd = str(it.get("name") or ""), str(it.get("code") or "")
+            if nm.replace(" ", "") == name.replace(" ", "") and CODE_RE.fullmatch(cd):
+                return cd, nm
+    except Exception:
+        pass
+    return "", ""
+
+
 def name_by_code(code: str, timeout: float = 3.0) -> str:
     """종목코드 → 종목명 (네이버 증권 공개 정보, 코드만 보냄). 실패하면 ""."""
     import json
@@ -488,8 +509,9 @@ def _ocr_field(crop: Image.Image, pattern: re.Pattern | None) -> str:
     from PIL import ImageOps
     crop = _unhighlight(crop)
     first = ""
-    for prep, sc in ((prepare_gray, 4), (prepare, 4), (prepare_gray, 6)):
-        im = ImageOps.expand(prep(crop, sc), border=20, fill="white")
+    for prep, sc, pad in ((prepare_gray, 4, 20), (prepare, 4, 20), (prepare_gray, 6, 40),
+                          (prepare_gray, 3, 80), (prepare, 8, 60)):
+        im = ImageOps.expand(prep(crop, sc), border=pad, fill="white")
         t = ((ocr_text(im, ("ko", None), r"[가-힣]") if pattern is HANGUL_RE
               else ocr_text(im, ("en-US", "ko", None))) or "").strip()
         if not t:
@@ -566,8 +588,9 @@ def read_title(img: Image.Image, boxes, cfg: dict | None = None) -> dict:
         if tf.get("month_day"):
             out["month_day"] = tf["month_day"]
         nb = tf.get("name_box", "")
-        if nb and not (out["name"] and out["name"].startswith(nb[:2])):
-            out["name"] = nb     # 범례 이름이 없거나 입력칸 이름과 앞 글자가 다르면(잘못 읽음) 입력칸 이름
+        out["name_box"] = nb
+        if nb and not out["name"]:
+            out["name"] = nb     # 범례(전체 이름)를 못 읽었을 때만 입력칸 이름(잘려 있을 수 있음)
         LAST_TITLE.update(result=dict(out))
         if not (out["code"] and out["name"]):
             log.info("종목 읽기 일부 실패: %s", " | ".join(t for t, _ in LAST_TITLE.get("lines", [])))
