@@ -442,7 +442,7 @@ def _tool_rows(img: Image.Image, top: int) -> tuple[int, int] | None:
     return rows if best > 100 else None
 
 
-_LOOK = str.maketrans({"O": "0", "o": "0", "D": "0", "Q": "0", "l": "1", "I": "1", "|": "1", "i": "1",
+_LOOK = str.maketrans({"O": "0", "o": "0", "D": "0", "Q": "0", "U": "0", "u": "0", "l": "1", "I": "1", "|": "1", "i": "1",
                        "S": "5", "s": "5", "B": "8", "Z": "2", "z": "2", "G": "6", "b": "6", "q": "9", "g": "9"})
 
 
@@ -453,7 +453,7 @@ def _fix_code(t: str) -> str:
         w = t[i:i + 6]
         if len(w) < 6:
             break
-        cand = w[:4].translate(_LOOK) + (w[4] if w[4].isalpha() and w[4].upper() not in "OILSBZDQG" else
+        cand = w[:4].translate(_LOOK) + (w[4] if w[4].isalpha() and w[4].upper() not in "OILSBZDQGU" else
                                          w[4].translate(_LOOK)) + w[5].translate(_LOOK)
         if CODE_RE.fullmatch(cand):
             return cand.upper()
@@ -461,15 +461,26 @@ def _fix_code(t: str) -> str:
 
 
 def _unhighlight(crop: Image.Image) -> Image.Image:
-    """선택(블록)된 글자: 어두운 바탕에 흰 글자인 부분만 뒤집어 흰 바탕·검은 글자로."""
-    a = np.asarray(crop.convert("RGB")).copy()
-    dark = a.min(-1) < 110
-    cols = np.where(dark.mean(0) > 0.55)[0]
-    rows = np.where(dark.mean(1) > 0.35)[0]
+    """선택(블록)된 글자: 파란/어두운 바탕에 흰 글자인 부분을 흰 바탕·검은 글자로 바꾼다."""
+    a = np.asarray(crop.convert("RGB")).astype(np.int16)
+    r, g, b = a[..., 0], a[..., 1], a[..., 2]
+    hl = ((b - r) > 50) | (a.max(-1) < 90)          # 파란 선택 바탕 또는 아주 어두운 바탕
+    cols = np.where(hl.mean(0) > 0.3)[0]
+    rows = np.where(hl.mean(1) > 0.3)[0]
+    out = a.copy()
     if len(cols) >= max(8, a.shape[1] * 0.25) and len(rows) >= a.shape[0] * 0.4:
         x0, x1, y0, y1 = cols.min(), cols.max() + 1, rows.min(), rows.max() + 1
-        a[y0:y1, x0:x1] = 255 - a[y0:y1, x0:x1]
-    return Image.fromarray(a)
+        # 흰 글자 = 빨강 성분 높음 (파란 바탕 R≈20~40) → 빨강 성분을 뒤집어 흰 바탕·검은 글자(번짐은 회색으로 유지)
+        rr = r[y0:y1, x0:x1].astype(float)
+        lo, hi = np.percentile(rr, 30), max(np.percentile(rr, 98), np.percentile(rr, 30) + 1)
+        v = 255 - np.clip((rr - lo) / (hi - lo), 0, 1) * 255
+        for k in (0, -1):                           # 선택 영역 테두리(밝은 경계 줄)는 글자가 아님
+            if v[k, :].mean() < 110:
+                v[k, :] = 255
+            if v[:, k].mean() < 110:
+                v[:, k] = 255
+        out[y0:y1, x0:x1] = v[..., None]
+    return Image.fromarray(out.astype(np.uint8))
 
 
 def _ocr_field(crop: Image.Image, pattern: re.Pattern | None) -> str:
@@ -573,7 +584,7 @@ def save_title_debug(out_dir: Path, stem: str) -> Path | None:
     out_dir.mkdir(parents=True, exist_ok=True)
     LAST_TITLE["image"].save(out_dir / f"{stem}_title.png")
     for k, c in (LAST_TITLE.get("fields") or {}).items():
-        c.save(out_dir / f"{stem}_field_{k}.png")
+        prepare_gray(_unhighlight(c), 4).save(out_dir / f"{stem}_field_{k}.png")   # 글자 인식에 넣은 모양
     if LAST_QUOTE.get("crop") is not None:
         LAST_QUOTE["crop"].save(out_dir / f"{stem}_quote.png")
     f = out_dir / f"{stem}_title.txt"
