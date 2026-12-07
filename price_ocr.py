@@ -116,6 +116,32 @@ def ocr_lines(im: Image.Image) -> list[tuple[str, float]]:
     return out
 
 
+def ocr_rows(im: Image.Image) -> list[tuple[str, float, list[tuple[str, float]]]]:
+    """단어를 위치로 다시 묶은 줄 목록: (왼→오 순으로 이은 글자, 세로 중심 y, [(단어, 왼쪽 x)]).
+    Windows OCR 이 한 줄을 여러 '줄'로 나눠 돌려줘도 같은 높이면 한 줄로 합친다."""
+    res = ocr_raw(im)
+    ws = []
+    for line in (_get(res, "lines", []) or []) if res is not None else []:
+        for w in _get(line, "words", []) or []:
+            r = _get(w, "bounding_rect", {}) or {}
+            h = float(_get(r, "height", 0)) or 1.0
+            ws.append((_get(w, "text", ""), float(_get(r, "x", 0)), float(_get(r, "y", 0)) + h / 2, h))
+    ws.sort(key=lambda t: t[2])
+    rows: list[list] = []
+    for t, x, y, h in ws:
+        if rows and abs(rows[-1][0] - y) <= max(h, rows[-1][1]) * 0.5:
+            r = rows[-1]
+            r[2].append((t, x))
+            r[0] = (r[0] * (len(r[2]) - 1) + y) / len(r[2])
+        else:
+            rows.append([y, h, [(t, x)]])
+    out = []
+    for y, _, words in rows:
+        words.sort(key=lambda t: t[1])
+        out.append((" ".join(t for t, _ in words), y, words))
+    return out
+
+
 # ------------------------------------------------------------------ 가격축 (1번 패널 오른쪽 숫자)
 def axis_crop(img: Image.Image, boxes) -> tuple[Image.Image, int, int]:
     b1 = boxes[0]
@@ -263,12 +289,17 @@ def parse_quote(text: str, sign_hint: int = 0) -> dict:
             "checked": pct > 0 or chg == 0}
 
 
+LAST_QUOTE: dict = {}
+
+
 def read_quote(img: Image.Image, boxes, cfg: dict | None = None) -> dict:
     if (cfg or {}).get("quote_ocr", True) is False:
         return {}
     try:
         crop = crop_quote(img, boxes, cfg)
         text = ocr_text(prepare(crop))
+        LAST_QUOTE.clear()
+        LAST_QUOTE.update(crop=crop, text=text)
         if not text:
             return {}
         q = parse_quote(text, color_sign(crop))
@@ -306,26 +337,37 @@ def prepare_gray(crop: Image.Image, scale: int = 3) -> Image.Image:
     return g.resize((g.width * scale, g.height * scale), Image.LANCZOS).convert("RGB")
 
 
-def _parse_title(lines: list[tuple[str, float]], scale: int, panel_top: int) -> dict:
-    out = {"code": "", "name": "", "_lines": sorted(lines, key=lambda t: t[1])}
-    lines = out["_lines"]
-    fixed = [(t.replace("O", "0").replace("o", "0") if re.search(r"\d", t) else t, y) for t, y in lines]
-    code_line = None
-    for i, (t, y) in enumerate(fixed):
-        if "[" in t[:8]:                       # 맨 윗줄 [0600] 제목 줄 제외
+def _parse_title(rows, scale: int, panel_top: int, width: int) -> dict:
+    """rows = ocr_rows 결과. 코드 = 제목 줄 아래에서 6자리(0009K0 형) 코드,
+    이름 = 1번 패널 범례 줄의 왼쪽 1/4 안 첫 한글 낱말 (오른쪽 'Para SAR 강세패턴' 같은 지표 이름 제외)."""
+    out = {"code": "", "name": "",
+           "_lines": [(" ".join(f"{w}@x{x / scale:.0f}" for w, x in ws), y) for _, y, ws in rows]}
+    def fix(t):
+        return t.replace("O", "0").replace("o", "0") if re.search(r"\d", t) else t
+    code_row = None
+    for i, (t, y, words) in enumerate(rows):
+        if "[" in t[:8] or y / scale >= panel_top - 2:        # 맨 윗줄 [0600] 제목, 범례 줄 제외
             continue
-        m = CODE_RE.search(t.replace(" ", ""))
-        if m:
-            out["code"], code_line = m.group(1).upper(), i
+        cands = [fix(w) for w, _ in words] + [fix(t).replace(" ", "")]
+        for c in cands:
+            m = CODE_RE.search(c)
+            if m:
+                out["code"], code_row = m.group(1).upper(), i
+                break
+        if out["code"]:
             break
-    legend = [t for t, y in lines if y / scale >= panel_top - 3]      # 1번 패널 범례 줄
-    name = _title_name(HANGUL_RE.findall(" ".join(legend)))
-    if not name and code_line is not None:      # 도구 줄 종목명 칸
-        name = _title_name(HANGUL_RE.findall(fixed[code_line][0].split(out["code"][-2:])[-1]))
-    out["name"] = name
-    for t, _ in fixed:
-        dm = re.search(r"(?<![\d,.])(\d{2})\s*/\s*(\d{2})(?![\d,])", t)
-        if dm and 1 <= int(dm.group(1)) <= 12 and 1 <= int(dm.group(2)) <= 31:
+    legend = [r for r in rows if abs(r[1] / scale - panel_top) <= 12 or r[1] / scale >= panel_top - 3]
+    if legend:
+        lg = min(legend, key=lambda r: abs(r[1] / scale - (panel_top + 8)))
+        left = [w for w, x in lg[2] if x / scale <= width * 0.25]
+        out["name"] = _title_name(HANGUL_RE.findall(" ".join(left)))
+    if not out["name"] and code_row is not None:      # 도구 줄 종목명 칸 (코드 바로 오른쪽)
+        ws = rows[code_row][2]
+        idx = next((k for k, (w, _) in enumerate(ws) if out["code"][-2:] in fix(w).upper()), -1)
+        out["name"] = _title_name(HANGUL_RE.findall(" ".join(w for w, _ in ws[idx + 1:idx + 4])))
+    for t, _, _ in rows:
+        dm = re.search(r"(?<![\d,.])(\d{2})\s*[/|lI1]\s*(\d{2})(?![\d,])", fix(t).replace("/ ", "/"))
+        if dm and 1 <= int(dm.group(1)) <= 12 and 1 <= int(dm.group(2)) <= 31 and "/" in t:
             out["month_day"] = (int(dm.group(1)), int(dm.group(2)))
     return out
 
@@ -369,13 +411,13 @@ def read_title(img: Image.Image, boxes, cfg: dict | None = None) -> dict:
         best = None
         for prep in (prepare_gray, prepare):      # 회색조 먼저, 안 되면 흑백
             im = prep(head, scale)
-            r = _parse_title(ocr_lines(im), scale, b1.top)
+            r = _parse_title(ocr_rows(im), scale, b1.top, img.width)
             r["_image"] = im
             if best is None or (bool(r["code"]) + bool(r["name"])) > (bool(best["code"]) + bool(best["name"])):
                 best = r
             if r["code"] and r["name"]:
                 break
-        LAST_TITLE.update(image=best.pop("_image"), lines=best.pop("_lines"))
+        LAST_TITLE.update(image=best.pop("_image"), lines=best.pop("_lines"), panel_top=b1.top)
         out.update(best)
         LAST_TITLE.update(result=dict(out))
         if not (out["code"] and out["name"]):
@@ -392,8 +434,11 @@ def save_title_debug(out_dir: Path, stem: str) -> Path | None:
         return None
     out_dir.mkdir(parents=True, exist_ok=True)
     LAST_TITLE["image"].save(out_dir / f"{stem}_title.png")
+    if LAST_QUOTE.get("crop") is not None:
+        LAST_QUOTE["crop"].save(out_dir / f"{stem}_quote.png")
     f = out_dir / f"{stem}_title.txt"
-    f.write_text("결과: %s\nwinocr: %s\n" % (LAST_TITLE.get("result"), _ocr_ok())
+    f.write_text("결과: %s\nwinocr: %s\n시세 줄 읽은 글자: %s\n" % (LAST_TITLE.get("result"), _ocr_ok(), LAST_QUOTE.get("text"))
+                 + f"1번 패널 위쪽 y={LAST_TITLE.get('panel_top')} (아래 y 는 3배 확대 기준)\n"
                  + "\n".join(f"y{y:5.0f}: {t}" for t, y in LAST_TITLE.get("lines", [])), encoding="utf-8")
     return f
 

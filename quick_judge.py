@@ -142,7 +142,7 @@ def stock_title(img, boxes, cfg: dict, fpath) -> str:
     t = _TITLE.get("t") or resolve_title(img, boxes, cfg)
     code, name = t.get("code", ""), t.get("name", "")
     head = f"{name} ({code})" if name and code else (name or code)
-    q = price_ocr.quote_text(price_ocr.read_quote(img, boxes, cfg))
+    q = price_ocr.quote_text(_TITLE["quote"] if "quote" in _TITLE else price_ocr.read_quote(img, boxes, cfg))
     parts = [p for p in (head, q) if p]
     title = (" ".join(parts) + f"  · {Path(fpath).name}") if parts else Path(fpath).name
     return title + "\n날짜: " + chart_date(t, fpath)
@@ -225,10 +225,11 @@ def main(argv=None):
         axis = parse_axis(a.axis) if a.axis else price_ocr.read_axis(img, boxes, cfg)
         drops = [d for d in ch.drop_points(boxes[1].left + 15, ch.latest_x)]
         tt = resolve_title(img, boxes, cfg)
+        _TITLE["quote"] = price_ocr.read_quote(img, boxes, cfg)
         tdbg = price_ocr.save_title_debug(out, Path(fpath).stem)
         name = f"{name}  [종목: {tt.get('name') or '못 읽음'} {tt.get('code') or ''}]".rstrip()
-        if not (tt.get("code") and tt.get("name")) and tdbg:
-            name += f"\n   (종목 읽기 확인 파일: {tdbg})"
+        if not (tt.get("code") and tt.get("name") and _TITLE.get("quote")) and tdbg:
+            name += f"\n   (종목·현재가 읽기 확인 파일: {tdbg} — 같은 폴더 _title.png, _quote.png 와 함께 보내 주세요)"
         name += f"  {chart_date(tt, fpath)}"
         print(f"\n■ {name}   급락 {len(drops)}곳")
         if not axis:
