@@ -277,6 +277,11 @@ def main(argv=None):
         d = int(acfg(cfg)["boot_delay"])
         log.info("부팅 직후라 %d초 기다립니다 (네트워크·보안 프로그램 준비)", d)
         time.sleep(d)
+        try:                            # 클라우드 PC: 원격 접속 없이 켜져도 캡처 때와 같은 해상도로 (cloud.screen)
+            import cloud
+            cloud.set_screen(cfg)
+        except Exception as e:
+            log.warning("해상도 맞추기 건너뜀: %s", e)
     ok = False
     for i in range(3):                  # 실패하면 두 번 더
         try:
