@@ -77,13 +77,23 @@ def ocr_raw(im: Image.Image, langs=("ko", "en-US", None), need=r"\d"):
                             "현재가 표시와 '6봉 7%' 규칙이 빠집니다.")
         return None
     for lang in langs:
+        if lang in _BAD_LANGS:
+            continue
         try:
             res = recognize_pil_sync(im, lang) if lang else recognize_pil_sync(im)
             if re.search(need, _get(res, "text", "") or ""):
                 return res
-        except Exception as e:  # 언어팩 없음 등
-            _warn_once(f"ocr-{lang}", "OCR(%s) 실패: %s", lang, e)
+        except Exception as e:  # 언어팩 없음 등 → 그 언어는 이후 건너뜀
+            _BAD_LANGS.add(lang)
+            if "Capability" in str(e) or "language" in str(e).lower():
+                _warn_once(f"ocr-{lang}", "글자 인식 언어팩(%s)이 없어 한국어 인식만 씁니다. 설치하려면 "
+                                          "ocr_setup.bat 을 관리자 권한으로 실행하세요.", lang or "기본=영어")
+            else:
+                _warn_once(f"ocr-{lang}", "OCR(%s) 실패: %s", lang, e)
     return None
+
+
+_BAD_LANGS: set = set()
 
 
 def ocr_text(im: Image.Image, langs=("ko", "en-US", None), need=r"\d") -> str | None:
@@ -337,9 +347,18 @@ LAST_TITLE: dict = {}
 
 def _title_name(tokens: list[str]) -> str:
     for n in tokens:
-        if len(n) >= 2 and n not in TITLE_SKIP and not n.endswith(("패턴", "보유")):
+        if len(n) >= 2 and n not in TITLE_SKIP and not n.endswith(("패턴", "보유")) and _name_ok(n):
             return n
     return ""
+
+
+def _name_ok(n: str) -> bool:
+    """글자 인식이 깨진 이름(예: '구L월오E', '쬐탈특바이오') 걸러내기:
+    한글 사이에 영문이 끼거나, 종목명에 거의 안 쓰는 글자가 섞이면 버린다."""
+    if re.search(r"[가-힣][A-Za-z]+[가-힣]", n) or re.search(r"[가-힣][A-Z]$", n):
+        return False
+    rare = set("쬐뙈똬뛔쀄쮀쒜퉤훼괘쾌꽤뵈쬬쯔쯤쨰챼쳬")
+    return not any(c in rare for c in n)
 
 
 def prepare_gray(crop: Image.Image, scale: int = 3) -> Image.Image:
@@ -422,6 +441,24 @@ def _tool_rows(img: Image.Image, top: int) -> tuple[int, int] | None:
     return rows if best > 100 else None
 
 
+_LOOK = str.maketrans({"O": "0", "o": "0", "D": "0", "Q": "0", "l": "1", "I": "1", "|": "1", "i": "1",
+                       "S": "5", "s": "5", "B": "8", "Z": "2", "z": "2", "G": "6", "b": "6", "q": "9", "g": "9"})
+
+
+def _fix_code(t: str) -> str:
+    """종목코드 칸 글자: 숫자와 닮은 글자(O→0, l→1, S→5…)를 숫자로. 다섯째 자리 영문(0009K0)은 살린다."""
+    t = re.sub(r"\s+", "", t)
+    for i in range(0, max(1, len(t) - 5)):
+        w = t[i:i + 6]
+        if len(w) < 6:
+            break
+        cand = w[:4].translate(_LOOK) + (w[4] if w[4].isalpha() and w[4].upper() not in "OILSBZDQG" else
+                                         w[4].translate(_LOOK)) + w[5].translate(_LOOK)
+        if CODE_RE.fullmatch(cand):
+            return cand.upper()
+    return t.translate(_LOOK)
+
+
 def _unhighlight(crop: Image.Image) -> Image.Image:
     """선택(블록)된 글자: 어두운 바탕에 흰 글자인 부분만 뒤집어 흰 바탕·검은 글자로."""
     a = np.asarray(crop.convert("RGB")).copy()
@@ -446,7 +483,8 @@ def _ocr_field(crop: Image.Image, pattern: re.Pattern | None) -> str:
         if not t:
             continue
         first = first or t
-        tt = t.replace("O", "0").replace("o", "0") if pattern is not None and pattern is not HANGUL_RE else t
+        tt = _fix_code(t) if pattern is CODE_RE else (
+            t.replace("O", "0").replace("o", "0") if pattern is not None and pattern is not HANGUL_RE else t)
         if pattern is None:
             return t
         m = pattern.search(tt.replace(" ", ""))
