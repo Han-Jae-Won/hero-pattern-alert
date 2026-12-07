@@ -281,6 +281,12 @@ def send_sim(cfg: dict, text: str, image: Path) -> None:
             print("  → Slack 전송:", slack.send(text, image))
         except Exception as e:
             print("  → Slack 전송 실패:", e)
+    if "discord" in ch:
+        try:
+            from discord_notify import Discord
+            print("  → 디스코드 전송:", Discord.from_config(cfg).send(text, image))
+        except Exception as e:
+            print("  → 디스코드 전송 실패:", e)
     if "kakao" in ch:
         try:
             from kakao_notify import Kakao

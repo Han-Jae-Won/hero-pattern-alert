@@ -30,6 +30,8 @@ import pattern_model as M
 import predict as P
 import price_ocr
 from capture import load_config, load_watchlist, next_run, run_round, safe
+from alert_db import AlertDB
+from discord_notify import Discord, DiscordError
 from kakao_notify import Kakao, KakaoError
 from slack_notify import Slack, SlackError
 
@@ -154,13 +156,17 @@ class Alerter:
         self.sent = SentLog(self.root / "alerts" / "sent.json")
         ch = (cfg.get("notify") or {}).get("channels") or ["slack"]
         self.channels = [str(c).strip().lower() for c in (ch if isinstance(ch, list) else str(ch).split(","))]
-        bad = [c for c in self.channels if c not in ("slack", "kakao")]
+        bad = [c for c in self.channels if c not in ("slack", "kakao", "discord")]
         if bad:
-            raise NotifyError(f"notify.channels 에 모르는 값: {bad} (slack, kakao 중에서)")
+            raise NotifyError(f"notify.channels 에 모르는 값: {bad} (slack, kakao, discord 중에서)")
         self.slack = Slack.from_config(cfg) if (not dry_run and "slack" in self.channels) else None
         self.kakao = (Kakao(cfg, self.root / "kakao_token.json")
                       if (not dry_run and "kakao" in self.channels) else None)
+        self.discord = Discord.from_config(cfg) if (not dry_run and "discord" in self.channels) else None
         self.send_image = (cfg.get("slack") or {}).get("send_image", True) is not False
+        dbc = cfg.get("db") or {}
+        self.db = (AlertDB(BASE / str(dbc.get("path") or "captures/alerts.db"))
+                   if dbc.get("enabled", True) is not False and not dry_run else None)
 
     def check_slack(self):
         if self.slack:
@@ -169,6 +175,10 @@ class Alerter:
         if self.kakao:
             self.kakao.access_token()      # 로그인 안 됐으면 여기서 KakaoError
             log.info("카카오 연결 확인 (나에게 보내기)")
+        if self.discord:
+            log.info("디스코드 사용 (%s)", "웹훅" if self.discord.webhook else f"봇, 채널 {self.discord.channel}")
+        if self.db:
+            log.info("알림 기록 DB: %s", self.db.path)
         log.info("알림 채널: %s", ", ".join(self.channels))
 
     def notify(self, text: str, image: Path | None = None, kakao_text: str | None = None,
@@ -193,6 +203,11 @@ class Alerter:
                 done.append("카카오")
             except KakaoError as e:
                 errs.append(f"카카오: {e}")
+        if self.discord:
+            try:
+                done.append("디스코드 " + self.discord.send(text, image if self.send_image else None))
+            except DiscordError as e:
+                errs.append(f"디스코드: {e}")
         for e in errs:
             log.error("전송 실패 %s", e)
         if not done:
@@ -272,6 +287,16 @@ class Alerter:
                                              "price": quote.get("price", ""), "pct": quote.get("pct", ""),
                                              "sent_at": dt.datetime.now().isoformat(timespec="seconds"),
                                              "image": str(img_path.relative_to(BASE))})
+                if self.db:
+                    try:
+                        op = self.db.record(day=day, code=r.get("code") or key, name=r.get("name", ""),
+                                            pattern_time=pt, bar=r.get("bar", ""), bar_no=n, score=res["score"],
+                                            price=quote.get("price"), pct=quote.get("pct"),
+                                            surge_pct=res.get("surge_pct"), channels=how,
+                                            image=str(img_path.relative_to(BASE)))
+                        log.info("  DB %s (%s %s 패턴 %s, %d봉째)", op, r.get("code"), r.get("name", ""), pt, n)
+                    except Exception as e:      # DB 문제로 알림이 멈추지 않게
+                        log.error("  DB 기록 실패: %s", e)
                 n_sent += 1
                 log.info("★ %s %d봉째 점수 %.2f → 알림 (%s)", label, n, res["score"], how)
         return n_sent

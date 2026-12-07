@@ -54,7 +54,7 @@ price_gate:
 
 # ---- 4단계 알림 (alert.py) ----
 notify:
-  # 알림 보낼 곳: [slack], [kakao], [slack, kakao] 중 선택
+  # 알림 보낼 곳: slack, kakao, discord 중 원하는 것을 골라 목록으로. 예) [slack], [discord], [slack, kakao]
   channels: [slack]
 
 slack:
@@ -103,6 +103,19 @@ kakao:
   redirect_uri: "https://localhost"
   # '차트 보기' 버튼 주소. 비우면 Slack 을 같이 쓸 때 Slack 채널, 아니면 네이버 증권 종목 페이지
   link_url: ""
+
+# ---- 디스코드 (선택, notify.channels 에 discord 를 넣을 때) ----
+# 봇: bot_token + channel_id  /  또는 웹훅: webhook_url 만 (둘 다 있으면 웹훅)
+discord:
+  bot_token: ""        # Developer Portal > Bot > Reset Token. 남에게 보여 주지 마세요. (환경변수 DISCORD_BOT_TOKEN 도 됨)
+  channel_id: ""       # 채널 우클릭 > 채널 ID 복사 (설정 > 고급 > 개발자 모드 켜기)
+  webhook_url: ""      # 채널 설정 > 연동 > 웹후크 > 새 웹후크 > URL 복사
+
+# ---- 알림 기록 DB (SQLite 파일, 추가 설치 없음) ----
+# 한 패턴 = 한 행: 1봉째 알림에 INSERT, 2~6봉째 알림에 같은 행 UPDATE. 보기: db_view.bat
+db:
+  enabled: true
+  path: captures/alerts.db
 
 # ---- 종목 선정 ----
 # watchlist = watchlist.txt 에 적은 종목

@@ -286,3 +286,36 @@ Windows 로그인 → 영웅문 실행·로그인 → 차트·조건검색 화�
   사람 글까지 지우려면 Slack 에서 직접 지우거나, 채널을 보관(Archive)하고 새 채널을 만드는 편이 빠릅니다.
 - 지운 메시지·그림은 되살릴 수 없습니다.
 - 장중 알림 기록(`captures\alerts\sent.json`)은 그대로라, 지워도 같은 날 같은 패턴 알림이 다시 오지는 않습니다.
+
+## 11. 알림 받을 곳 고르기 (Slack · 카카오톡 · 디스코드)
+
+`config.yaml` 의 `notify.channels` 에 원하는 것을 목록으로 적습니다. 여러 개 가능, 하나라도 보내지면 보낸 것으로 기록합니다.
+
+| 값 | 받는 곳 | 그림 | 준비 |
+|---|---|---|---|
+| `slack` | Slack 채널 | O | 1~3장 |
+| `kakao` | 본인 카카오톡 '나와의 채팅' | X (글 + '차트 보기' 버튼) | 6장 (`kakao_login.bat`) |
+| `discord` | 디스코드 채널 | O | 아래 |
+
+예) `channels: [discord, kakao]` → 디스코드 + 본인 카카오톡.
+
+### 디스코드 준비 (봇)
+1. <https://discord.com/developers/applications> → **New Application** → 이름(예: 차트알림) → Create
+2. 왼쪽 **Bot** → **Reset Token** → 나온 토큰 복사 → `config.yaml` 의 `discord.bot_token` (남에게 보여 주지 마세요)
+3. 왼쪽 **OAuth2 → URL Generator** → Scopes 에 `bot`, Bot Permissions 에 **Send Messages**, **Attach Files**, **View Channels**
+   → 아래 생긴 주소를 브라우저로 열어 내 서버에 초대
+4. 디스코드 **사용자 설정 → 고급 → 개발자 모드** 켜기 → 알림 받을 채널 우클릭 → **채널 ID 복사** → `discord.channel_id`
+5. `discord_test.bat` 더블클릭 → 채널에 `✅ 영웅문 패턴 알림 테스트` 가 오면 성공 (그림 파일을 끌어다 놓으면 그림까지 시험)
+
+봇이 번거로우면 **웹훅**도 됩니다: 채널 설정 → 연동 → 웹후크 → 새 웹후크 → URL 복사 → `discord.webhook_url` 에만 넣기.
+
+## 12. 알림 기록 DB (`db_view.bat`)
+
+알림을 보낼 때마다 `captures\alerts.db` (SQLite 파일, 추가 설치 없음)에 기록합니다.
+- **패턴 하나 = 한 행**, 컬럼은 **봉별**: `bar1_time, bar1_price, bar1_pct, bar1_surge, bar1_score, bar1_sent_at, bar1_image` … `bar6_…`
+- **1봉째 알림 = INSERT**, 2~6봉째 알림 = 같은 행의 그 봉 컬럼만 **UPDATE**.
+  (프로그램을 중간에 켜서 2봉째부터 잡힌 패턴은 그때 INSERT, 1봉째 칸은 비어 있음)
+- 공통 컬럼: `day, code, name, pattern_time(패턴 봉 시각), last_bar_no, channels, created_at, updated_at`
+- 보기: `db_view.bat` (오늘), `db_view.bat 2026-12-07` (그날), `db_view.bat --csv` → `captures\alerts_db.csv` (엑셀로 열기)
+- 다른 프로그램(DB Browser for SQLite 등)으로 `alerts.db` 를 직접 열어도 됩니다.
+- 끄려면 `config.yaml` 의 `db.enabled: false`. 시뮬 테스트(`sim.bat`)와 `--dry-run` 은 기록하지 않습니다.
