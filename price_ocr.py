@@ -156,6 +156,8 @@ def ocr_rows(im: Image.Image) -> list[tuple[str, float, list[tuple[str, float]]]
 def axis_crop(img: Image.Image, boxes) -> tuple[Image.Image, int, int]:
     b1 = boxes[0]
     x0 = b1.right + 2
+    if img.width - x0 < 40:          # 패널 오른쪽 끝을 그림 끝까지로 잘못 잡은 경우: 오른쪽 90px 를 가격축으로
+        x0 = max(0, img.width - 90)
     return img.convert("RGB").crop((x0, b1.top, img.width, b1.bottom)), x0, b1.top
 
 
@@ -342,7 +344,7 @@ HANGUL_RE = re.compile(r"[가-힣][가-힣A-Za-z0-9&]*")
 
 TITLE_SKIP = {"키움종합차트", "외국인보유", "주식수", "액면", "자본금", "결산", "시가총액", "유통비율", "백만", "호가",
               "매수", "매도", "강세패턴", "약세패턴", "일주월년", "초틱", "최고", "최저", "평", "신", "전", "주", "일",
-              "월", "년", "분", "초", "틱", "시", "고", "저"}
+              "월", "년", "분", "초", "틱", "시", "고", "저", "코", "거", "유", "관", "정"}
 LAST_TITLE: dict = {}
 
 
@@ -416,10 +418,16 @@ def code_by_name(name: str, timeout: float = 3.0) -> tuple[str, str]:
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
         with urllib.request.urlopen(req, timeout=timeout) as r:
             items = json.loads(r.read().decode("utf-8")).get("items") or []
-        for it in items:
-            nm, cd = str(it.get("name") or ""), str(it.get("code") or "")
-            if nm.replace(" ", "") == name.replace(" ", "") and CODE_RE.fullmatch(cd):
+        q = name.replace(" ", "")
+        items = [(str(it.get("name") or ""), str(it.get("code") or "")) for it in items]
+        items = [(n, c) for n, c in items if CODE_RE.fullmatch(c)]
+        for nm, cd in items:
+            if nm.replace(" ", "") == q:
                 return cd, nm
+        # 앞 글자가 가려진 이름(예: '루온' → '이루온'): 그렇게 끝나는 종목이 딱 하나일 때만
+        part = [(n, c) for n, c in items if n.replace(" ", "").endswith(q) and len(n.replace(" ", "")) - len(q) <= 2]
+        if len(q) >= 2 and len(part) == 1:
+            return part[0][1], part[0][0]
     except Exception:
         pass
     return "", ""
@@ -446,7 +454,7 @@ def name_by_code(code: str, timeout: float = 3.0) -> str:
     return ""
 
 
-TOOL_FIELDS = {"code": (74, 134), "name": (204, 264), "date": (740, 783)}   # 도구 줄 입력칸 x 범위 (차트 그림 기준 px)
+TOOL_FIELDS = {"code": (74, 134), "name": (196, 264), "date": (740, 783)}   # 도구 줄 입력칸 x 범위 (차트 그림 기준 px)
 
 
 def _tool_rows(img: Image.Image, top: int) -> tuple[int, int] | None:
@@ -504,14 +512,44 @@ def _unhighlight(crop: Image.Image) -> Image.Image:
     return Image.fromarray(out.astype(np.uint8))
 
 
+def _tile_text(crop: Image.Image, sc: int, pad: int) -> Image.Image | None:
+    g = np.asarray(crop.convert("L")).astype(int)
+    h, w = g.shape
+    inner = g[2:h - 2, 2:w - 2]
+    ink = inner < 140
+    cols = np.where(ink.mean(0) > 0.05)[0]
+    rows = np.where(ink.mean(1) > 0.03)[0]
+    # 세로 테두리·드롭다운 화살표(거의 꽉 찬 세로줄) 제외
+    cols = [c for c in cols if ink[:, c].mean() < 0.8]
+    if len(cols) < 4 or len(rows) < 4:
+        return None
+    x0, x1 = cols[0] + 2, cols[-1] + 3
+    # 오른쪽 드롭다운 화살표와 떨어진 경우 가장 큰 덩어리만
+    gaps = [i for i in range(1, len(cols)) if cols[i] - cols[i - 1] > 6]
+    if gaps:
+        x1 = cols[gaps[0] - 1] + 3
+    y0, y1 = rows[0] + 1, rows[-1] + 4
+    t = prepare_gray(crop.crop((x0, y0, x1, y1)), sc)
+    W = t.width * 3 + pad * 4
+    out = Image.new("RGB", (W, t.height + pad * 2), "white")
+    for k in range(3):
+        out.paste(t, (pad + k * (t.width + pad), pad))
+    return out
+
+
 def _ocr_field(crop: Image.Image, pattern: re.Pattern | None) -> str:
     """입력칸 하나만 잘라 여러 방법으로 읽어 보고 pattern 에 맞는 첫 결과."""
     from PIL import ImageOps
     crop = _unhighlight(crop)
     first = ""
     for prep, sc, pad in ((prepare_gray, 4, 20), (prepare, 4, 20), (prepare_gray, 6, 40),
-                          (prepare_gray, 3, 80), (prepare, 8, 60)):
-        im = ImageOps.expand(prep(crop, sc), border=pad, fill="white")
+                          (prepare_gray, 3, 80), (prepare, 8, 60), ("tile", 4, 30)):
+        if prep == "tile":     # 글자 부분만 잘라 넓은 흰 바탕에 3번 반복 (짧은 칸 하나는 인식이 안 되는 경우 대비)
+            im = _tile_text(crop, sc, pad)
+            if im is None:
+                continue
+        else:
+            im = ImageOps.expand(prep(crop, sc), border=pad, fill="white")
         t = ((ocr_text(im, ("ko", None), r"[가-힣]") if pattern is HANGUL_RE
               else ocr_text(im, ("en-US", "ko", None))) or "").strip()
         if not t:
