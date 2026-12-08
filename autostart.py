@@ -427,13 +427,63 @@ def _esc_keys(v: str) -> str:
     return "".join("{%s}" % ch if ch in "{}+^%~()" else ch for ch in v)
 
 
-def _post_chars(hwnd, v: str):
+def _post_chars(hwnd, v: str, delay: float = 0.03):
     import win32api
     import win32con
     win32api.SendMessage(hwnd, win32con.WM_SETFOCUS, 0, 0)
     for ch in v:
         win32api.PostMessage(hwnd, win32con.WM_CHAR, ord(ch), 0)
-        time.sleep(0.03)
+        time.sleep(delay)
+
+
+def _get_text(hwnd) -> str:
+    """다른 프로그램 입력칸의 실제 글자 (WM_GETTEXT)."""
+    import ctypes
+    n = _text_len(hwnd)
+    if n <= 0:
+        return ""
+    buf = ctypes.create_unicode_buffer(n + 1)
+    ctypes.windll.user32.SendMessageW(hwnd, 0x000D, n + 1, buf)   # WM_GETTEXT
+    return buf.value
+
+
+def _text_len(hwnd) -> int:
+    try:
+        import win32gui
+        return int(win32gui.SendMessage(hwnd, 0x000E, 0, 0))    # WM_GETTEXTLENGTH
+    except Exception:
+        return -1
+
+
+def _put_text(win, hwnd, rect, v: str, m: str):
+    import win32con
+    import win32gui
+    l, t, r, b = rect
+    if m in ("auto", "settext"):            # 글자 통째로 넣기
+        win32gui.SendMessage(hwnd, win32con.WM_SETTEXT, 0, "")
+        time.sleep(0.1)
+        win32gui.SendMessage(hwnd, win32con.WM_SETTEXT, 0, v)
+    elif m == "message":                    # 한 글자씩 (첫 글자가 빠지지 않게 포커스 후 잠깐 기다림)
+        win32gui.SendMessage(hwnd, win32con.WM_SETTEXT, 0, "")
+        win32gui.SendMessage(hwnd, win32con.WM_SETFOCUS, 0, 0)
+        time.sleep(0.3)
+        _post_chars(hwnd, v, delay=0.08)
+        time.sleep(0.3)
+    else:                                   # click: 입력칸 클릭 후 천천히 키 입력
+        win.click((l + r) // 2, (t + b) // 2)
+        time.sleep(0.5)
+        try:
+            from pywinauto.keyboard import send_keys
+            send_keys("{END}+{HOME}{BACKSPACE}", pause=0.05)
+            time.sleep(0.3)
+            send_keys(_esc_keys(v), pause=0.08, with_spaces=True)
+        except Exception:
+            import pyautogui
+            pyautogui.press("end")
+            pyautogui.hotkey("shift", "home")
+            pyautogui.press("backspace")
+            time.sleep(0.3)
+            pyautogui.write(v, interval=0.08)
 
 
 def enter_login(h, c: dict, a: dict, method: str):
@@ -456,34 +506,21 @@ def enter_login(h, c: dict, a: dict, method: str):
         v = c.get(key) or ""
         if not v:
             continue
-        if key == "id" and (not enabled or text.strip() == v):
+        if key == "id" and (not enabled or _get_text(hwnd).strip() == v):
             log.info("아이디 칸: 이미 채워져 있거나 비활성이라 건너뜀")
             continue
-        l, t, r, b = rect
-        if method in ("auto", "settext"):     # 글자 통째로 넣기 (키보드 보안이 키 입력을 막아도 들어가는 경우가 많음)
-            win32gui.SendMessage(hwnd, win32con.WM_SETTEXT, 0, v)
-        elif method == "message":
-            win32gui.SendMessage(hwnd, win32con.WM_SETTEXT, 0, "")
-            _post_chars(hwnd, v)
-        else:                                 # click: 입력칸 클릭 후 키 입력
-            win.click((l + r) // 2, (t + b) // 2)
-            time.sleep(0.2)
-            try:
-                from pywinauto.keyboard import send_keys
-                send_keys("^a{BACKSPACE}", pause=0.02)
-                send_keys(_esc_keys(v), pause=0.04, with_spaces=True)
-            except Exception:
-                import pyautogui
-                pyautogui.hotkey("ctrl", "a")
-                pyautogui.press("backspace")
-                pyautogui.write(v, interval=0.04)
-        time.sleep(0.2)
-        try:                                  # 칸에 실제로 들어간 글자 수 (비밀번호 칸은 0 으로 보일 수도 있음)
-            got = int(win32gui.SendMessage(hwnd, 0x000E, 0, 0))   # WM_GETTEXTLENGTH
-        except Exception:
-            got = -1
-        log.info("%s 칸 입력 (%d글자 넣음, 칸에 보이는 글자 수 %s)",
-                 {"id": "아이디", "pw": "비밀번호", "cert": "인증서 비밀번호"}[key], len(v), got)
+        name = {"id": "아이디", "pw": "비밀번호", "cert": "인증서 비밀번호"}[key]
+        order = [method] + [m for m in ("auto", "message", "click") if m != method]
+        for m in order:                       # 칸에 글자 수가 맞게 들어갈 때까지 방식을 바꿔 가며
+            _put_text(win, hwnd, rect, v, m)
+            time.sleep(0.3)
+            got = _text_len(hwnd)
+            txt = _get_text(hwnd) if key == "id" else None
+            ok = (txt == v) if key == "id" else (got in (len(v), -1, 0))
+            log.info("%s 칸 입력 [%s] (%d글자 넣음, 칸 글자 수 %s%s)", name, m, len(v), got,
+                     "" if key != "id" else (", 일치" if ok else f", 다름: '{txt}'"))
+            if ok:
+                break
         time.sleep(0.3)
     press_login(h, a, method, edits, buttons)
 
@@ -641,7 +678,8 @@ def type_keys(keys: list, c: dict):
             v = c[k.strip("{}")]
             if v:
                 pyautogui.hotkey("ctrl", "a")
-                pyautogui.write(v, interval=0.03)
+                time.sleep(0.3)             # 첫 글자가 빠지지 않게
+                pyautogui.write(v, interval=0.06)
         elif k.startswith("{sleep"):
             time.sleep(float(k[6:-1] or 1))
         time.sleep(0.2)
