@@ -324,6 +324,7 @@ def chart_date(t: dict, fpath) -> str:
 
 
 LAST_HITS: list = []      # 마지막 main() 에서 알림 보낸 종목 (test_run 집계용)
+LAST_LIVE: list = []      # 패턴 급락마다 (지금 몇 봉째, 지금 봉에 알림이 가는지) — test_run --follow 용
 
 
 def send_sim(cfg: dict, text: str, image: Path) -> None:
@@ -369,8 +370,11 @@ def main(argv=None):
     ap.add_argument("--tag", default="[시뮬 테스트]", help="알림 앞에 붙일 표시 (test_run 은 '[시험]')")
     ap.add_argument("--quiet-fail", metavar="FILE", help="패턴이 아닌 종목의 판정 내용은 검은 창 대신 이 파일에 남김 (test_run)")
     ap.add_argument("--today", metavar="HHMM", help="오늘 급락만 본다 (HHMM = 마지막 봉 시각, 예 1530)")
+    ap.add_argument("--live", action="store_true",
+                    help="장중처럼 '지금 봉'에 알림이 가는 패턴만 패턴으로 침 (test_run --follow)")
     a = ap.parse_args(argv)
     LAST_HITS.clear()
+    LAST_LIVE.clear()
     cfg = load_config(BASE / "config.yaml")
     out = BASE / cfg.get("output_dir", "captures") / "quick_judge"
     out.mkdir(parents=True, exist_ok=True)
@@ -448,8 +452,15 @@ def main(argv=None):
         for x in drops:
             r = judge_drop(ch, x, cfg, axis, model)
             ok = not r["fails"]
+            now_bar = int(round((ch.latest_x - x) / M.bar_px(boxes))) + 1   # 지금이 패턴 뒤 몇 봉째
+            if ok:
+                LAST_LIVE.append((now_bar, now_bar in r["bars"]))
+            if ok and a.live and not (now_bar <= n_bars and now_bar in r["bars"]):
+                ok = False
+                r["fails"] = [f"지금 {now_bar}봉째라 알림 없음"]
             rs = " ".join(f"{k}봉{v:+.0f}%" for k, v in enumerate(r["rises"], 1) if v == v)
-            verdict = (f"★ 패턴 → 알림 봉: {', '.join(f'{b}봉째' for b in r['bars'])}" if ok and r["alerts"] is not None
+            verdict = (f"★ 패턴 {now_bar}봉째 알림" if ok and a.live
+                       else f"★ 패턴 → 알림 봉: {', '.join(f'{b}봉째' for b in r['bars'])}" if ok and r["alerts"] is not None
                        else f"★ 패턴 (상승률 미확인, 두께 통과 봉: {', '.join(map(str, r['bars']))})" if ok
                        else "✗ 아님: " + ", ".join(r["fails"]))
             sc = f" 점수 {r['score']:.2f}" if r["score"] is not None else ""

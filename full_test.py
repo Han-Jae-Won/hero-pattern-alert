@@ -95,6 +95,8 @@ def main(argv=None):
                     help="종목 가져올 곳 (기본 condition = 조건검색, 못 읽으면 watchlist)")
     ap.add_argument("--codes", help="쉼표로 구분한 종목코드 (조건검색 대신)")
     ap.add_argument("--bar", help="오늘 급락 기준 마지막 봉 HHMM (기본: 장 마감 뒤·주말 1530)")
+    ap.add_argument("--follow", action="store_true",
+                    help="장중에 패턴이 잡힌 종목을 10분봉마다 다시 판정해 6봉째까지 봉마다 알림")
     if argv is None:
         argv = sys.argv[1:]
     if argv[:1] == ["@task"]:     # full_test_run.bat → 예약 작업으로 실행될 때: 옵션은 파일에서
@@ -215,6 +217,8 @@ def main(argv=None):
         args.append("--no-send")
     if a.bar:
         args += ["--bar", a.bar]
+    if a.follow:
+        args.append("--follow")
     rc = test_run.main(args)
     steps.append("5 판정·알림: " + ("완료 (위 '[시험] 끝' 요약 참고)" if rc == 0 else "❌ 실패 (위 로그 참고)"))
     return finish(cfg, a, steps, rc)
