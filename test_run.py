@@ -41,7 +41,7 @@ def items_for_test(cfg: dict, codes: str | None, source: str | None = None) -> l
     names = dict(load_watchlist(BASE / cfg["watchlist_file"]))
     if codes:
         return [(c.strip(), names.get(c.strip(), "")) for c in codes.split(",") if c.strip()]
-    src = str(source or cfg.get("stock_source", "watchlist")).lower()
+    src = str(source or cfg.get("stock_source", "condition")).lower()
     out = []
     if src in ("condition", "both"):
         import condition_list

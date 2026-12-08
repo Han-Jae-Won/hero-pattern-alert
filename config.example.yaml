@@ -156,7 +156,7 @@ db:
 # watchlist = watchlist.txt 에 적은 종목
 # condition = 영웅문 [0150] 조건검색에서 조건식을 골라 [검색] 누르고 결과 목록을 캡처해서 읽음 (글자 인식 필요)
 # both      = 둘 다 (조건검색 종목 먼저)
-stock_source: watchlist
+stock_source: condition
 condition:
   # 조건검색 화면 (제목에 들어 있는 글자). 예전 [0156] 을 쓰려면 keep_0156: true 도 함께
   window_keyword: "[0150]"
