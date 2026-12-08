@@ -114,6 +114,8 @@ def _split_with(img: Image.Image, finder, top_skip_ratio: float = 0.08,
     right = find_plot_right(arr)
     seps = finder(arr, right)
     top_limit = int(h * top_skip_ratio)
+    # 창 높이가 작으면(멀티 모니터 작은 화면) 툴바 밑 구분선이 8% 안에 들어갈 수 있어 따로 기억해 둔다
+    tool_seps = [s for s in seps if 40 <= s[0] <= top_limit]
     seps = [s for s in seps if s[0] > top_limit]
     if not seps:
         return []
@@ -123,7 +125,7 @@ def _split_with(img: Image.Image, finder, top_skip_ratio: float = 0.08,
     edges = [s for s in seps]
     # 차트 창 제목·툴바 없이 패널만 잘라 찍은 그림: 맨 위 구분선이 없으므로 이미지 맨 위를 경계로 본다
     if edges[0][0] > h * 0.25:
-        edges.insert(0, (-1, 0))
+        edges.insert(0, tool_seps[-1] if tool_seps else (-1, 0))
     boxes = []
     for (a0, a1), (b0, b1) in zip(edges, edges[1:]):
         top, bottom = a1 + 1, b0

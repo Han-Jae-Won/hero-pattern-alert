@@ -124,6 +124,49 @@ def read_list(img: Image.Image, max_n: int = 40, scale: int = 2) -> list[tuple[s
     return parse_words(words, max_n)
 
 
+def _combo_items(cb) -> list[str]:
+    import ctypes
+    u = ctypes.windll.user32
+    n = u.SendMessageW(cb, 0x0146, 0, 0)            # CB_GETCOUNT
+    out = []
+    for i in range(max(0, min(n, 200))):
+        ln = u.SendMessageW(cb, 0x0149, i, 0)       # CB_GETLBTEXTLEN
+        buf = ctypes.create_unicode_buffer(max(ln, 0) + 1)
+        u.SendMessageW(cb, 0x0148, i, buf)          # CB_GETLBTEXT
+        out.append(buf.value)
+    return out
+
+
+def select_condition(hwnd, name: str = "") -> bool:
+    """[0156] 창의 조건식 목록(콤보박스)이 비어 있으면 조건식을 고른다: name 이 들어간 것, 없으면 첫 번째.
+    이미 골라져 있으면 그대로. 고르면 True."""
+    import ctypes
+    import win32gui
+    u = ctypes.windll.user32
+    kids = []
+    win32gui.EnumChildWindows(hwnd, lambda c_, _: kids.append(c_), None)
+    combos = [k for k in kids if win32gui.IsWindowVisible(k) and "combo" in win32gui.GetClassName(k).lower()]
+    if not combos:
+        log.info("조건식 목록(콤보박스)을 못 찾음 → [0156] 에서 조건식을 직접 골라 두세요")
+        return False
+    cb = min(combos, key=lambda k: (win32gui.GetWindowRect(k)[1], win32gui.GetWindowRect(k)[0]))  # 맨 위 왼쪽
+    cur = u.SendMessageW(cb, 0x0147, 0, 0)          # CB_GETCURSEL
+    items = _combo_items(cb)
+    if not items:
+        log.info("조건식 목록이 비어 있음 → [0150] 조건검색에서 조건식을 만들어 저장하세요")
+        return False
+    if cur >= 0 and (not name or name in items[cur]):
+        log.info("조건식: %s", items[cur])
+        return False
+    idx = next((i for i, t in enumerate(items) if name and name in t), 0)
+    u.SendMessageW(cb, 0x014E, idx, 0)              # CB_SETCURSEL
+    parent = win32gui.GetParent(cb)
+    cid = u.GetDlgCtrlID(cb)
+    u.SendMessageW(parent, 0x0111, (1 << 16) | (cid & 0xFFFF), cb)   # WM_COMMAND, CBN_SELCHANGE
+    log.info("조건식 자동 선택: %s (목록 %d개)", items[idx], len(items))
+    return True
+
+
 def load_condition_items(cfg: dict, chart_hwnd=None) -> list[tuple[str, str]]:
     """[0156] 창을 찾아 캡처하고 종목 목록을 돌려준다. 못 읽으면 []."""
     import win
@@ -140,6 +183,12 @@ def load_condition_items(cfg: dict, chart_hwnd=None) -> list[tuple[str, str]]:
         log.warning("조건검색 창을 못 찾음: 제목에 '%s' 가 들어간 창을 열어 두세요.", kw)
         return []
     win.bring_to_front(hwnd)
+    try:
+        if select_condition(hwnd, c.get("name", "")):
+            import time
+            time.sleep(float(c.get("wait_after_open", 3.0)))   # 조건 결과가 채워질 때까지
+    except Exception as e:
+        log.info("조건식 자동 선택 건너뜀: %s", e)
     img = win.capture_screen(hwnd)
     if chart_hwnd:
         win.bring_to_front(chart_hwnd)
