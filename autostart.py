@@ -3,6 +3,8 @@
   python autostart.py setup     로그인 정보 저장 (Windows 자격 증명 관리자에 암호화 저장, 파일에 안 남음)
   python autostart.py windows   지금 떠 있는 창 제목 보기 (로그인 창 제목 확인용)
   python autostart.py login     영웅문 실행·로그인만 시험
+  python autostart.py diag      로그인 창 정보 보기 (입력칸·버튼, 저장된 정보 유무) → login_diag.bat
+  python autostart.py try [1-4] 로그인 입력 방식 골라 시험 → login_try.bat
   python autostart.py check     아침 점검: 영웅문이 안 떠 있거나 접속이 끊겼으면 다시 실행·로그인,
                                 알림(alert)이 안 돌고 있으면 시작 (작업 스케줄러가 평일 08:30에 실행)
   python autostart.py           전부 (작업 스케줄러가 부팅 후 이걸 실행)
@@ -187,8 +189,8 @@ def find_hero_exe(configured: str):
     return None
 
 
-def login(cfg: dict) -> bool:
-    import win
+def login(cfg: dict, method: str | None = None) -> bool:
+    import win  # noqa: F401
     a = acfg(cfg)
     if hero_running(cfg):
         log.info("영웅문이 이미 실행 중입니다.")
@@ -201,18 +203,14 @@ def login(cfg: dict) -> bool:
         return False
     log.info("영웅문 실행: %s", exe)
     subprocess.Popen([str(exe)], cwd=str(exe.parent))
-    h = wait_window(a["login_window_keyword"], a["wait_login_window"])
+    h = wait_login_form(a)
     if not h:
-        log.error("로그인 창을 못 찾음 (제목에 '%s'). 'autostart.py windows' 로 제목을 확인해 "
-                  "config 의 autostart.login_window_keyword 를 고치세요.", a["login_window_keyword"])
+        log.error("로그인 창을 못 찾음 (제목에 '%s', 입력칸 2개 이상). login_diag.bat 으로 창 정보를 확인하세요.",
+                  a["login_window_keyword"])
         return False
-    time.sleep(3)                       # 로그인 창이 다 그려질 때까지
-    win.bring_to_front(h)
+    time.sleep(2)                       # 로그인 창이 다 그려질 때까지
     c = creds()
-    if str(a.get("login_method", "auto")) == "auto" and fill_edits(h, c):
-        log.info("로그인 칸에 직접 입력 (pywinauto)")
-    else:
-        type_keys(a["login_keys"], c)
+    enter_login(h, c, a, str(method or a.get("login_method", "auto")))
     log.info("로그인 입력 완료, 차트 창(%s)이 뜨기를 기다립니다 (최대 %d초)...",
              cfg["window_keyword"], a["wait_after_login"])
     deadline = time.time() + a["wait_after_login"]
@@ -268,6 +266,184 @@ def _fail_notice(cfg: dict):
         al.notify(":x: 영웅문 자동 로그인 실패. PC를 확인하세요.", kakao_text="❌ 영웅문 자동 로그인 실패")
     except Exception:
         pass
+
+
+# ------------------------------------------------------------------ 로그인 창 입력
+def login_controls(h):
+    """로그인 창 안의 보이는 입력칸(Edit)과 버튼 목록 (화면 위→아래, 왼→오른쪽 순)."""
+    import win32gui
+    kids = []
+    win32gui.EnumChildWindows(h, lambda c, _: kids.append(c), None)
+    edits, buttons = [], []
+    for c in kids:
+        try:
+            if not win32gui.IsWindowVisible(c):
+                continue
+            cls = win32gui.GetClassName(c)
+            r = win32gui.GetWindowRect(c)
+            item = (c, cls, win32gui.GetWindowText(c), r, bool(win32gui.IsWindowEnabled(c)))
+        except Exception:
+            continue
+        if "edit" in cls.lower():
+            edits.append(item)
+        elif "button" in cls.lower():
+            buttons.append(item)
+    key = lambda it: (it[3][1] // 8, it[3][0])
+    return sorted(edits, key=key), sorted(buttons, key=key)
+
+
+def wait_login_form(a: dict):
+    """제목에 login_window_keyword 가 있고 입력칸이 2개 이상인 창 (버전 확인 창 등은 건너뜀)."""
+    import win32gui
+    end = time.time() + a["wait_login_window"]
+    last = None
+    while time.time() < end:
+        tops = []
+        win32gui.EnumWindows(lambda x, _: tops.append(x), None)
+        for x in tops:
+            try:
+                if win32gui.IsWindowVisible(x) and a["login_window_keyword"] in win32gui.GetWindowText(x):
+                    last = x
+                    if len(login_controls(x)[0]) >= 2:
+                        log.info("로그인 창: %s", win32gui.GetWindowText(x))
+                        return x
+            except Exception:
+                pass
+        time.sleep(1)
+    if last:
+        log.warning("제목이 맞는 창은 있지만 입력칸이 2개 미만: %s", win32gui.GetWindowText(last))
+        return last
+    return None
+
+
+def _esc_keys(v: str) -> str:
+    """pywinauto type_keys 특수문자 이스케이프."""
+    return "".join("{%s}" % ch if ch in "{}+^%~()" else ch for ch in v)
+
+
+def _post_chars(hwnd, v: str):
+    import win32api
+    import win32con
+    win32api.SendMessage(hwnd, win32con.WM_SETFOCUS, 0, 0)
+    for ch in v:
+        win32api.PostMessage(hwnd, win32con.WM_CHAR, ord(ch), 0)
+        time.sleep(0.03)
+
+
+def enter_login(h, c: dict, a: dict, method: str):
+    """method: auto(=focus) 입력칸마다 클릭→키 입력 / message 창 메시지로 글자 보내기 /
+    settext 글자 통째로 넣기 / keys login_keys 순서대로 키 입력.
+    아이디 칸이 이미 채워져(아이디 저장) 있거나 비활성이면 건너뜀. 끝나면 '로그인' 버튼 클릭(없으면 Enter)."""
+    import win
+    import win32con
+    import win32gui
+    win.bring_to_front(h)
+    edits, buttons = login_controls(h)
+    log.info("로그인 입력 방식: %s (입력칸 %d개, 버튼 %d개)", method, len(edits), len(buttons))
+    if method == "keys" or len(edits) < 2:
+        if len(edits) < 2:
+            log.info("입력칸을 못 찾아 키 입력 방식으로 (login_keys)")
+        type_keys(a["login_keys"], c)
+        return
+    if method == "settext" and fill_edits(h, c):
+        return
+    fields = [("id", edits[0]), ("pw", edits[1])] + ([("cert", edits[2])] if len(edits) >= 3 else [])
+    for key, (hwnd, cls, text, rect, enabled) in fields:
+        v = c.get(key) or ""
+        if not v:
+            continue
+        if key == "id" and (not enabled or text.strip() == v):
+            log.info("아이디 칸: 이미 채워져 있거나 비활성이라 건너뜀")
+            continue
+        l, t, r, b = rect
+        if method == "message":
+            win32gui.SendMessage(hwnd, win32con.WM_SETTEXT, 0, "")
+            _post_chars(hwnd, v)
+        else:
+            win.click((l + r) // 2, (t + b) // 2)
+            time.sleep(0.2)
+            try:
+                from pywinauto.keyboard import send_keys
+                send_keys("^a{BACKSPACE}", pause=0.02)
+                send_keys(_esc_keys(v), pause=0.04, with_spaces=True)
+            except Exception:
+                import pyautogui
+                pyautogui.hotkey("ctrl", "a")
+                pyautogui.press("backspace")
+                pyautogui.write(v, interval=0.04)
+        log.info("%s 칸 입력 (%d글자)", {"id": "아이디", "pw": "비밀번호", "cert": "인증서 비밀번호"}[key], len(v))
+        time.sleep(0.3)
+    btn = next((b for b in buttons if any(k in b[2] for k in ("로그인", "접속", "확인", "Login"))), None)
+    if btn:
+        log.info("'%s' 버튼 클릭", btn[2])
+        if method == "message":
+            win32gui.PostMessage(btn[0], win32con.BM_CLICK, 0, 0)
+        else:
+            l, t, r, b = btn[3]
+            win.click((l + r) // 2, (t + b) // 2)
+    else:
+        log.info("로그인 버튼을 못 찾아 Enter")
+        import pyautogui
+        pyautogui.press("enter")
+
+
+def diag(cfg: dict):
+    """로그인 창 정보 보기 (입력은 안 함): 창 제목·입력칸·버튼 목록과 그림을 captures 에 저장."""
+    import win
+    import win32gui
+    a = acfg(cfg)
+    root = BASE / cfg.get("output_dir", "captures")
+    out = []
+    try:
+        c = creds()
+        out.append(f"저장된 로그인 정보: 아이디 {len(c['id'])}글자, 비밀번호 {len(c['pw'])}글자, "
+                   f"인증서 비밀번호 {len(c['cert'])}글자")
+    except Exception as e:
+        out.append(f"저장된 로그인 정보: 없음 → autostart_setup.bat 먼저 ({e})")
+    if logged_in(cfg):
+        out.append("영웅문이 이미 로그인돼 있습니다. 영웅문을 끄고 다시 실행하세요.")
+    else:
+        h = None
+        for x in win._all_windows():
+            try:
+                if win32gui.GetParent(x) == 0 and win32gui.IsWindowVisible(x) and \
+                        a["login_window_keyword"] in win32gui.GetWindowText(x):
+                    h = x
+                    break
+            except Exception:
+                pass
+        if not h:
+            exe = find_hero_exe(a["hero_exe"])
+            out.append(f"영웅문 실행 파일: {exe or '못 찾음'}")
+            if exe:
+                subprocess.Popen([str(exe)], cwd=str(exe.parent))
+                h = wait_login_form(a)
+        if not h:
+            out.append(f"로그인 창 못 찾음 (제목에 '{a['login_window_keyword']}'). 지금 떠 있는 창:")
+            tops = []
+            win32gui.EnumWindows(lambda x, _: tops.append(x), None)
+            out += ["  " + win32gui.GetWindowText(x) for x in tops
+                    if win32gui.IsWindowVisible(x) and win32gui.GetWindowText(x).strip()]
+        else:
+            time.sleep(2)
+            out.append(f"로그인 창: '{win32gui.GetWindowText(h)}' 클래스 {win32gui.GetClassName(h)} "
+                       f"위치 {win32gui.GetWindowRect(h)} 모니터 {win.monitor_no(h)}")
+            edits, buttons = login_controls(h)
+            out.append(f"입력칸 {len(edits)}개 (위→아래):")
+            for i, (x, cls, text, r, en) in enumerate(edits, 1):
+                shown = text if i == 1 else ("(글자 있음)" if text else "")
+                out.append(f"  {i}. {cls} {r} {'사용 가능' if en else '비활성'} {shown}")
+            out.append(f"버튼 {len(buttons)}개: " + ", ".join(f"'{b[2]}'" for b in buttons))
+            try:
+                win.bring_to_front(h)
+                win.capture_screen(h).save(root / "login_diag.png")
+                out.append(f"그림: {root / 'login_diag.png'}")
+            except Exception as e:
+                out.append(f"그림 저장 실패: {e}")
+    text = "\n".join(out)
+    print("\n" + text)
+    (root / "login_diag.txt").write_text(text, encoding="utf-8")
+    print(f"\n결과 파일: {root / 'login_diag.txt'}  (이 내용을 보내 주세요. 비밀번호는 들어 있지 않습니다)")
 
 
 def fill_edits(h, c: dict) -> bool:
@@ -326,6 +502,22 @@ def main(argv=None):
     if cmd == "windows":
         list_windows()
         return 0
+    if cmd == "diag":
+        diag(cfg)
+        return 0
+    if cmd == "try":
+        print("로그인 입력 방식을 골라 시험합니다 (영웅문을 끈 상태에서):")
+        print("  1 = 입력칸마다 클릭 후 키 입력 (기본)")
+        print("  2 = 창 메시지로 글자 보내기 (키보드 보안이 키 입력을 막을 때)")
+        print("  3 = 글자 통째로 넣기")
+        print("  4 = 탭·엔터 순서 키 입력 (login_keys)")
+        m = {"1": "auto", "2": "message", "3": "settext", "4": "keys"}.get(
+            (argv[1] if len(argv) > 1 else input("번호 [1]: ")).strip() or "1", "auto")
+        ok = login(cfg, method=m)
+        print("\n결과:", "성공 ✅" if ok else "실패 ❌",
+              f"→ 성공한 번호를 config.yaml 의 autostart.login_method: {m} 로 적으세요." if ok else
+              "(다른 번호로 다시 해 보세요. 영웅문은 끄고)")
+        return 0 if ok else 1
     if cmd == "check":
         log.info("아침 점검 시작")
         ok = ensure_login(cfg, "아침 점검")

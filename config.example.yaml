@@ -161,7 +161,8 @@ autostart:
   hero_exe: 'C:\KiwoomHero4\bin\nkministarter.exe'
   # 로그인 창 제목에 들어 있는 글자 (autostart_windows.bat 로 확인)
   login_window_keyword: "영웅문"
-  # auto = 입력칸을 찾아 직접 넣기(안 되면 키 입력) / keys = 아래 순서대로 키 입력
+  # auto = 입력칸마다 클릭 후 키 입력 / message = 창 메시지로 글자 보내기(키보드 보안이 막을 때)
+  # settext = 글자 통째로 넣기 / keys = 아래 순서대로 키 입력.  어느 게 되는지는 login_try.bat 으로 시험
   login_method: auto
   login_keys: ["{id}", "{tab}", "{pw}", "{tab}", "{cert}", "{enter}"]
   # 부팅 뒤 기다림(초), 로그인 창을 기다릴 최대 시간, 로그인 뒤 차트 창을 기다릴 최대 시간
