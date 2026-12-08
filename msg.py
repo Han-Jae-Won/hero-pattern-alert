@@ -15,6 +15,8 @@ MSG = {
     "ocr_skip": " 관리자 권한이 아니라 건너뜁니다. 나중에 ocr_setup.bat 을 관리자 권한으로 실행하세요.",
     "ocr_start": "글자 인식 언어팩을 확인/설치합니다. 인터넷 연결이 필요하고 몇 분 걸릴 수 있습니다...",
     "ocr_done": "끝났습니다. sim.bat / alert.bat 을 다시 실행하세요.",
+    "fulltest_ok": "등록 완료. 이제 full_test_run.bat 을 더블클릭하면 관리자 확인 창 없이 전체 시험이 새 창에서 시작됩니다.",
+    "fulltest_missing": "예약 작업이 없습니다. full_test_setup.bat 을 마우스 오른쪽 버튼 - 관리자 권한으로 한 번 실행하세요.",
     "import_ask": "스크린샷 폴더를 이 파일 위에 끌어다 놓거나, 아래에 폴더 경로를 붙여넣으세요.",
 }
 

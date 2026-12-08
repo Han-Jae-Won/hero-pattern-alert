@@ -164,6 +164,8 @@ autostart:
   # auto = 입력칸마다 클릭 후 키 입력 / message = 창 메시지로 글자 보내기(키보드 보안이 막을 때)
   # settext = 글자 통째로 넣기 / keys = 아래 순서대로 키 입력.  어느 게 되는지는 login_try.bat 으로 시험
   login_method: auto
+  # 로그인 버튼 위치 (로그인 창 왼쪽 위 기준 픽셀). 비우면 자동으로 찾음. calibrate.bat 3번으로 기록
+  login_button_offset:
   login_keys: ["{id}", "{tab}", "{pw}", "{tab}", "{cert}", "{enter}"]
   # 부팅 뒤 기다림(초), 로그인 창을 기다릴 최대 시간, 로그인 뒤 차트 창을 기다릴 최대 시간
   boot_delay: 30
