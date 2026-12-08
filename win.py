@@ -121,10 +121,12 @@ def type_code(hwnd, offset, code: str, press_enter: bool = True):
     l, t, _, _ = window_rect(hwnd)
     x, y = l + offset[0], t + offset[1]
     click(x, y)
-    time.sleep(0.15)
+    time.sleep(0.25)
     pyautogui.hotkey("ctrl", "a")
-    pyautogui.press("backspace")
-    pyautogui.typewrite(code, interval=0.03)
+    pyautogui.press("end")                      # 전체 선택이 안 되는 입력칸도 있어 끝에서 지움
+    for _ in range(8):
+        pyautogui.press("backspace")
+    pyautogui.typewrite(code, interval=0.05)
     if press_enter:
         pyautogui.press("enter")
 

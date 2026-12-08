@@ -67,20 +67,84 @@ def safe(s: str) -> str:
 
 
 # ---------------------------------------------------------------- 캡처 한 종목
-def capture_one(win, hwnd, cfg, code, name, out_dir: Path, bar_label: str, writer):
-    old_title = win.window_title(hwnd)
-    if cfg.get("switch_mode", "type_code") == "type_code":
-        win.type_code(hwnd, cfg["code_box_offset"], code, cfg.get("press_enter", True))
-    changed = win.wait_title_change(hwnd, old_title, cfg.get("switch_timeout", 5.0))
-    if not changed:
-        # 같은 종목이 이미 떠 있었거나 제목이 안 바뀌는 경우. 기록만 남기고 진행.
-        log.info("%s: 창 제목 변화 없음 (이미 같은 종목이었을 수 있음)", code)
-    time.sleep(cfg.get("wait_after_switch", 1.5))
+_AUTO_BOX: dict = {}
 
+
+def _grab(win, hwnd, cfg):
     if cfg.get("capture_method", "screen") == "printwindow":
-        img = win.capture_printwindow(hwnd)
-    else:
-        img = win.capture_screen(hwnd)
+        return win.capture_printwindow(hwnd)
+    return win.capture_screen(hwnd)
+
+
+def _auto_code_box(img):
+    """차트 도구 줄의 흰 입력칸 줄을 찾아 종목코드 칸 가운데 (창 기준). 못 찾으면 None."""
+    try:
+        import price_ocr
+        boxes = panels.split_panels(img)
+        if not boxes:
+            return None
+        rows = price_ocr._tool_rows(img, boxes[0].top)
+        if not rows:
+            return None
+        x0, x1 = price_ocr.TOOL_FIELDS["code"]
+        return (int((x0 + x1) / 2), int((rows[0] + rows[1]) / 2))
+    except Exception:
+        return None
+
+
+def _shown_code(img, cfg):
+    """차트에 지금 떠 있는 (코드, 이름) 을 글자 인식으로. 못 읽으면 ("", "")."""
+    try:
+        import price_ocr
+        t = price_ocr.read_title(img, panels.split_panels(img), cfg) or {}
+        return (t.get("code") or "").upper(), (t.get("name") or "")
+    except Exception:
+        return "", ""
+
+
+def _switch(win, hwnd, cfg, code, name):
+    """종목코드를 넣고, 차트에 그 종목이 떴는지 글자 인식으로 확인. 안 바뀌었으면 위치를 바꿔 다시 넣는다.
+    → (그림, 상태) 상태: ok / unverified(글자 인식으로 확인 못 함) / fail"""
+    offs = [tuple(int(v) for v in cfg["code_box_offset"])]
+    tries = int(cfg.get("switch_retries", 2)) + 1
+    img = None
+    for i in range(tries):
+        off = offs[min(i, len(offs) - 1)]
+        old_title = win.window_title(hwnd)
+        if cfg.get("switch_mode", "type_code") == "type_code":
+            win.type_code(hwnd, off, code, cfg.get("press_enter", True))
+        changed = win.wait_title_change(hwnd, old_title, cfg.get("switch_timeout", 5.0))
+        time.sleep(cfg.get("wait_after_switch", 1.5))
+        img = _grab(win, hwnd, cfg)
+        if cfg.get("verify_switch", True) is False:
+            return img, "unverified"
+        got, got_name = _shown_code(img, cfg)
+        if got == code.upper() or (name and got_name and got_name.replace(" ", "") == name.replace(" ", "")):
+            if off != offs[0]:          # 자동으로 찾은 자리에서 됐으면 이번 실행 동안은 그 자리를 먼저 씀
+                cfg["code_box_offset"] = list(off)
+                log.info("종목코드 입력칸 위치 %s 에서 전환 성공 → 이번 실행은 이 위치 사용 "
+                         "(계속 쓰려면 config.yaml code_box_offset: [%d, %d])", off, off[0], off[1])
+            return img, "ok"
+        if not got and not got_name:
+            if not changed:
+                log.info("%s: 창 제목 변화 없음 (글자 인식으로도 확인 못 함)", code)
+            return img, "unverified"
+        if i == 0:                   # 두 번째부터는 입력칸을 자동으로 찾은 자리로
+            auto = _AUTO_BOX.get(img.size) or _auto_code_box(img)
+            if auto:
+                _AUTO_BOX[img.size] = auto
+                if auto != offs[0]:
+                    offs.append(auto)
+        log.warning("%s: 차트가 아직 %s %s 로 보임 → 다시 입력 (%d/%d, 입력칸 위치 %s)",
+                    code, got or "?", got_name, i + 1, tries, offs[min(i + 1, len(offs) - 1)])
+    return img, "fail"
+
+
+def capture_one(win, hwnd, cfg, code, name, out_dir: Path, bar_label: str, writer):
+    img, state = _switch(win, hwnd, cfg, code, name)
+    changed = state != "fail"
+    if state == "fail":
+        raise RuntimeError(f"종목 전환 실패: 차트가 {code} 로 안 바뀜 (calibrate.bat 1번으로 종목코드 입력칸 위치를 다시 기록해 주세요)")
 
     stem = f"{code}_{safe(name)}" if name else code
     full_path = out_dir / f"{stem}.png"
