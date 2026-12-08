@@ -161,7 +161,8 @@ db:
 # condition = 영웅문 [0150] 조건검색에서 조건식을 골라 [검색] 누르고 결과 목록을 캡처해서 읽음 (글자 인식 필요)
 # both      = 둘 다 (조건검색 종목 먼저)
 # db        = 종목 DB 에 그 날짜로 등록한 종목 (아래 stock_db, 제어판 '종목 DB' 탭 / stock_db.py)
-# 합치기     = condition,db  처럼 쉼표로 (DB 등록 종목이 먼저)
+# fixed     = 고정 종목 (날짜와 관계없이 매일, 종목 DB 의 고정 종목 표)
+# 합치기     = condition,db,fixed  처럼 쉼표로 (DB 등록·고정 종목이 먼저)
 stock_source: condition
 # 시험(full_test·test_run·제어판 시험·디스코드 !전체시험)에 쓸 종목 출처. 비우면 위 stock_source 와 같음.
 # 예: 운영은 condition, 시험은 db → test_stock_source: db  (db 만이면 조건검색 창을 열지 않음)

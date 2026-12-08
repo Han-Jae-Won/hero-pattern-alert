@@ -15,6 +15,8 @@
   python stock_db.py add 2026-12-08 006920 065440:이루온   직접 등록 (이름은 '코드:이름', 생략 가능)
   python stock_db.py remove 2026-12-08 006920      지우기 (코드 없이 날짜만 주면 그날 전부)
   python stock_db.py copy 2026-12-05 2026-12-08    그날 종목을 다른 날짜로 복사
+  python stock_db.py fixed                          고정 종목 보기 (날짜와 관계없이 매일, 종목 출처 fixed)
+  python stock_db.py fixed add 006920 065440:이루온  고정 종목 추가 / fixed remove 006920 지우기
 
 급등 조회는 네이버 증권 상승 종목 (오늘만, 장중이면 지금 기준, 키 필요 없음).
 지난 날짜 종목은 직접 골라 등록하거나(add), 다른 날짜에서 복사(copy)합니다.
@@ -47,6 +49,13 @@ CREATE TABLE IF NOT EXISTS stocks (
     UNIQUE(day, code)
 );
 CREATE INDEX IF NOT EXISTS stocks_day ON stocks(day);
+-- 고정 종목: 날짜와 관계없이 매일 판정 (종목 출처 fixed)
+CREATE TABLE IF NOT EXISTS fixed_stocks (
+    code TEXT PRIMARY KEY,      -- 종목코드 6자리
+    name TEXT,
+    memo TEXT,
+    created_at TEXT
+);
 """
 
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36"
@@ -169,6 +178,38 @@ class StockDB:
             return [(r[0], r[1]) for r in c.execute(
                 "SELECT day, COUNT(*) FROM stocks GROUP BY day ORDER BY day DESC LIMIT ?", (limit,))]
 
+    # ---- 고정 종목 (날짜 무관)
+    def fixed_add(self, items, memo: str = "") -> tuple[int, int]:
+        now = dt.datetime.now().isoformat(timespec="seconds")
+        new = old = 0
+        with self._con() as c:
+            for code, name in items:
+                code = norm_code(code)
+                if not re.fullmatch(r"[0-9A-Z]{6}", code):
+                    raise ValueError(f"종목코드는 6자리: {code}")
+                if c.execute("INSERT OR IGNORE INTO fixed_stocks (code, name, memo, created_at) VALUES (?,?,?,?)",
+                             (code, name or "", memo, now)).rowcount:
+                    new += 1
+                else:
+                    old += 1
+                    c.execute("UPDATE fixed_stocks SET name=COALESCE(NULLIF(?, ''), name) WHERE code=?",
+                              (name or "", code))
+        return new, old
+
+    def fixed_remove(self, codes: list[str] | None = None) -> int:
+        with self._con() as c:
+            if codes:
+                return sum(c.execute("DELETE FROM fixed_stocks WHERE code=?", (norm_code(x),)).rowcount
+                           for x in codes)
+            return c.execute("DELETE FROM fixed_stocks").rowcount
+
+    def fixed_rows(self) -> list[sqlite3.Row]:
+        with self._con() as c:
+            return c.execute("SELECT * FROM fixed_stocks ORDER BY created_at, code").fetchall()
+
+    def fixed_items(self) -> list[tuple[str, str]]:
+        return [(r["code"], r["name"] or "") for r in self.fixed_rows()]
+
     def copy(self, src: str, dst: str) -> tuple[int, int]:
         return self.add(dst, [dict(code=r["code"], name=r["name"], pct=r["pct"], market=r["market"])
                               for r in self.rows(src)], how="copy", ref_day=norm_day(src))
@@ -239,7 +280,7 @@ def _skip(x: dict, sc: dict) -> bool:
 
 # ------------------------------------------------------------------ 종목 출처에서 쓰기
 def source_set(src) -> set[str]:
-    """stock_source 값 → {'condition','watchlist','db'}. both = condition+watchlist. 'condition,db' 처럼 합칠 수 있음."""
+    """stock_source 값 → {'condition','watchlist','db','fixed'}. both = condition+watchlist. 'condition,db' 처럼 합칠 수 있음."""
     s = str(src or "condition").lower().replace("+", ",").replace(" ", "")
     out = set()
     for p in s.split(","):
@@ -261,6 +302,23 @@ def items_for_day(cfg: dict | None, day: str | None = None) -> list[tuple[str, s
         return StockDB.from_config(cfg).items(norm_day(day))
     except Exception:
         return []
+
+
+def fixed_items(cfg: dict | None) -> list[tuple[str, str]]:
+    try:
+        return StockDB.from_config(cfg).fixed_items()
+    except Exception:
+        return []
+
+
+def db_items(cfg: dict | None, src: set, day: str | None = None) -> list[tuple[str, str]]:
+    """종목 출처 중 DB 쪽(db = 그 날짜 등록 종목, fixed = 고정 종목)을 합친 목록 (겹치면 한 번)."""
+    out, seen = [], set()
+    for code, name in (items_for_day(cfg, day) if "db" in src else []) + (fixed_items(cfg) if "fixed" in src else []):
+        if code not in seen:
+            seen.add(code)
+            out.append((code, name))
+    return out
 
 
 # ------------------------------------------------------------------ CLI
@@ -296,6 +354,9 @@ def main(argv=None) -> int:
     p = sub.add_parser("remove")
     p.add_argument("day")
     p.add_argument("codes", nargs="*")
+    p = sub.add_parser("fixed", help="고정 종목 (날짜 무관): fixed / fixed add 006920 / fixed remove 006920")
+    p.add_argument("action", nargs="?", choices=["list", "add", "remove"], default="list")
+    p.add_argument("codes", nargs="*")
     p = sub.add_parser("copy")
     p.add_argument("src")
     p.add_argument("dst")
@@ -328,6 +389,19 @@ def main(argv=None) -> int:
             _print_rows(db, a.day)
         elif a.cmd == "remove":
             print(f"{norm_day(a.day)} {db.remove(a.day, a.codes)}종목 지움")
+        elif a.cmd == "fixed":
+            if a.action == "add":
+                n, o = db.fixed_add(fill_names([tuple((c.split(":", 1) + [""])[:2]) for c in a.codes], db))
+                print(f"고정 종목 등록: 새로 {n}, 이미 있음 {o}")
+            elif a.action == "remove":
+                if not a.codes:
+                    print("지울 종목코드를 주세요 (전부 지우기는 제어판에서)")
+                    return 1
+                print(f"고정 종목 {db.fixed_remove(a.codes)}개 지움")
+            rows = db.fixed_rows()
+            print(f"고정 종목 {len(rows)}개 (날짜와 관계없이 매일, 종목 출처에 fixed)")
+            for r in rows:
+                print(f"  {r['code']} {r['name'] or ''}")
         elif a.cmd == "copy":
             n, o = db.copy(a.src, a.dst)
             print(f"{norm_day(a.src)} → {norm_day(a.dst)} 복사: 새로 {n}, 이미 있음 {o}")
@@ -355,7 +429,8 @@ def fill_names(items: list[tuple[str, str]], db: "StockDB | None" = None) -> lis
     if db is not None:
         try:
             with db._con() as c:
-                for r in c.execute("SELECT code, name FROM stocks WHERE name != '' ORDER BY id"):
+                for r in c.execute("SELECT code, name FROM stocks WHERE name != '' UNION ALL "
+                                   "SELECT code, name FROM fixed_stocks WHERE name != ''"):
                     names.setdefault(r[0], r[1])
         except Exception:
             pass
