@@ -472,13 +472,24 @@ def ocr_name_variant(name: str) -> str:
     return "".join(out)
 
 
+def _swap_initial(t: str, a: int, b: int) -> str:
+    out = []
+    for ch in t:
+        o = ord(ch) - 0xAC00
+        if 0 <= o < 11172 and o // 588 == a:
+            ch = chr(0xAC00 + b * 588 + o % 588)
+        out.append(ch)
+    return "".join(out)
+
+
 def code_by_name_fuzzy(name: str) -> tuple[str, str]:
     """글자 인식이 몇 글자 틀린 이름 → (코드, 이름). 비슷한 후보가 하나로 뚜렷할 때만. 실패하면 ("", "")."""
     import difflib
     q = name.replace(" ", "")
     v = ocr_name_variant(q)
+    v2 = _swap_initial(v, 5, 16)          # 첫소리 ㄹ → ㅌ (아톤 → 마론 처럼)
     cands: dict[str, str] = {}
-    for query in dict.fromkeys([v, v[:3], q[:2], v[:2]]):
+    for query in dict.fromkeys([v, v2, v[:3], q[:2], v[:2]]):
         if len(query) >= 2:
             for n, c in name_candidates(query):
                 cands[c] = n
@@ -487,7 +498,7 @@ def code_by_name_fuzzy(name: str) -> tuple[str, str]:
 
     def score(n):
         n = n.replace(" ", "")
-        return max(difflib.SequenceMatcher(None, n, q).ratio(), difflib.SequenceMatcher(None, n, v).ratio())
+        return max(difflib.SequenceMatcher(None, n, x).ratio() for x in (q, v, v2))
     ranked = sorted(((score(n), c, n) for c, n in cands.items()), reverse=True)
     best = ranked[0]
     second = ranked[1][0] if len(ranked) > 1 else 0
