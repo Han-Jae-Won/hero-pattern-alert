@@ -308,9 +308,13 @@ def login(cfg: dict, method: str | None = None) -> bool:
                   "config.yaml 의 autostart.hero_exe 에 적어 주세요.", a["hero_exe"])
         return False
     c = creds()                         # 영웅문을 띄우기 전에 저장된 로그인 정보부터 확인
-    log.info("영웅문 실행: %s", exe)
-    subprocess.Popen([str(exe)], cwd=str(exe.parent))
-    h = wait_login_form(a)
+    h = wait_login_form(dict(a, wait_login_window=2))     # 로그인 창이 이미 떠 있으면 다시 실행하지 않음
+    if h:
+        log.info("이미 떠 있는 로그인 창을 사용합니다")
+    else:
+        log.info("영웅문 실행: %s", exe)
+        subprocess.Popen([str(exe)], cwd=str(exe.parent))
+        h = wait_login_form(a)
     if not h:
         log.error("로그인 창을 못 찾음 (제목에 '%s', 입력칸 2개 이상). login_diag.bat 으로 창 정보를 확인하세요.",
                   a["login_window_keyword"])
@@ -510,13 +514,17 @@ def enter_login(h, c: dict, a: dict, method: str):
             log.info("아이디 칸: 이미 채워져 있거나 비활성이라 건너뜀")
             continue
         name = {"id": "아이디", "pw": "비밀번호", "cert": "인증서 비밀번호"}[key]
-        order = [method] + [m for m in ("auto", "message", "click") if m != method]
+        if key == "id" or method == "auto":
+            order = [method] + [m for m in ("auto", "message", "click") if m != method]
+        else:
+            # 방식을 정해 두었으면 비밀번호 칸은 그 방식만 (다른 방식으로 바꾸며 칸을 비우면 친 비밀번호가 지워짐)
+            order = [method, method]
         for m in order:                       # 칸에 글자 수가 맞게 들어갈 때까지 방식을 바꿔 가며
             _put_text(win, hwnd, rect, v, m)
             time.sleep(0.3)
             got = _text_len(hwnd)
             txt = _get_text(hwnd) if key == "id" else None
-            ok = (txt == v) if key == "id" else (got in (len(v), -1, 0))
+            ok = (txt == v) if key == "id" else (got == len(v) or got <= 0 or method != "auto" and m == order[-1])
             log.info("%s 칸 입력 [%s] (%d글자 넣음, 칸 글자 수 %s%s)", name, m, len(v), got,
                      "" if key != "id" else (", 일치" if ok else f", 다름: '{txt}'"))
             if ok:
