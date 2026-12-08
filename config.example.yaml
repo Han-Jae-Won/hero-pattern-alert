@@ -16,6 +16,9 @@ switch_mode: "type_code"
 
 # 종목코드 입력칸 위치 (차트 창 왼쪽 위 기준 픽셀). calibrate.py 로 자동 기록됩니다.
 code_box_offset: [90, 45]
+# 종목을 넣은 뒤 차트 위쪽 종목코드·이름을 글자 인식으로 읽어 바뀌었는지 확인. 안 바뀌었으면 입력칸을 자동으로 찾아 다시 넣음
+verify_switch: true
+switch_retries: 2
 
 # 종목 바꾼 뒤 차트가 다 그려질 때까지 기다리는 시간(초)
 wait_after_switch: 1.5
