@@ -324,8 +324,11 @@ def main(argv=None):
     for fpath in files:
         name = Path(fpath).name
         try:
-            img, _ = screenshot_crop.crop_chart(Image.open(fpath))
+            raw = Image.open(fpath).convert("RGB")
+            img, _ = screenshot_crop.crop_chart(raw)
             boxes = panels.split_panels(img)
+            if len(boxes) < 2 and img.size != raw.size:   # 잘라내기가 틀렸으면(흰 바탕이 많은 차트) 원본 그대로
+                img, boxes = raw, panels.split_panels(raw)
             ch = M.Chart(img, boxes)
         except Exception as e:
             print(f"\n■ {name}: 읽기 실패 ({e})")
