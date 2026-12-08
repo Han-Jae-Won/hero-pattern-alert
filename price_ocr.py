@@ -442,6 +442,61 @@ def code_by_name(name: str, timeout: float = 3.0) -> tuple[str, str]:
     return "", ""
 
 
+def name_candidates(q: str, timeout: float = 3.0) -> list[tuple[str, str]]:
+    """네이버 종목 검색 후보 [(이름, 코드)] (이름만 보냄)."""
+    import json
+    import urllib.parse
+    import urllib.request
+    if not q:
+        return []
+    url = "https://ac.stock.naver.com/ac?" + urllib.parse.urlencode({"q": q, "target": "stock"})
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            items = json.loads(r.read().decode("utf-8")).get("items") or []
+        items = [(str(it.get("name") or ""), str(it.get("code") or "")) for it in items]
+        return [(n, c) for n, c in items if CODE_RE.fullmatch(c)]
+    except Exception:
+        return []
+
+
+def ocr_name_variant(name: str) -> str:
+    """한글 OCR 이 자주 틀리는 글자 바로잡기: 첫소리 ㅁ↔ㅇ (미→이, 몬→온), EI→티, 머→어 는 그대로 두고 후보로만."""
+    t = re.sub(r"E[Il1]", "티", name.replace(" ", ""))
+    out = []
+    for ch in t:
+        o = ord(ch) - 0xAC00
+        if 0 <= o < 11172 and o // 588 == 6:          # 첫소리 ㅁ → ㅇ
+            ch = chr(0xAC00 + 11 * 588 + o % 588)
+        out.append(ch)
+    return "".join(out)
+
+
+def code_by_name_fuzzy(name: str) -> tuple[str, str]:
+    """글자 인식이 몇 글자 틀린 이름 → (코드, 이름). 비슷한 후보가 하나로 뚜렷할 때만. 실패하면 ("", "")."""
+    import difflib
+    q = name.replace(" ", "")
+    v = ocr_name_variant(q)
+    cands: dict[str, str] = {}
+    for query in dict.fromkeys([v, v[:3], q[:2], v[:2]]):
+        if len(query) >= 2:
+            for n, c in name_candidates(query):
+                cands[c] = n
+    if not cands:
+        return "", ""
+
+    def score(n):
+        n = n.replace(" ", "")
+        return max(difflib.SequenceMatcher(None, n, q).ratio(), difflib.SequenceMatcher(None, n, v).ratio())
+    ranked = sorted(((score(n), c, n) for c, n in cands.items()), reverse=True)
+    best = ranked[0]
+    second = ranked[1][0] if len(ranked) > 1 else 0
+    if best[0] >= 0.6 and best[0] - second >= 0.1:
+        return best[1], best[2]
+    TRACE.append(f"  비슷한 이름 '{name}': 뚜렷한 후보 없음 {[(round(a, 2), n) for a, _, n in ranked[:3]]}")
+    return "", ""
+
+
 def name_by_code(code: str, timeout: float = 3.0) -> str:
     """종목코드 → 종목명 (네이버 증권 공개 정보, 코드만 보냄). 실패하면 ""."""
     import json
