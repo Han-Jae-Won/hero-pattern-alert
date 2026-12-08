@@ -95,6 +95,11 @@ def main(argv=None):
                     help="종목 가져올 곳 (기본 condition = 조건검색, 못 읽으면 watchlist)")
     ap.add_argument("--codes", help="쉼표로 구분한 종목코드 (조건검색 대신)")
     ap.add_argument("--bar", help="오늘 급락 기준 마지막 봉 HHMM (기본: 장 마감 뒤·주말 1530)")
+    if argv is None:
+        argv = sys.argv[1:]
+    if argv[:1] == ["@task"]:     # full_test_run.bat → 예약 작업으로 실행될 때: 옵션은 파일에서
+        f = BASE / "captures" / "full_test_args.txt"
+        argv = f.read_text(encoding="utf-8", errors="ignore").split() if f.exists() else []
     a = ap.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")

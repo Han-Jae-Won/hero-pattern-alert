@@ -373,18 +373,71 @@ def enter_login(h, c: dict, a: dict, method: str):
                 pyautogui.write(v, interval=0.04)
         log.info("%s 칸 입력 (%d글자)", {"id": "아이디", "pw": "비밀번호", "cert": "인증서 비밀번호"}[key], len(v))
         time.sleep(0.3)
-    btn = next((b for b in buttons if any(k in b[2] for k in ("로그인", "접속", "확인", "Login"))), None)
+    press_login(h, a, method, edits, buttons)
+
+
+SKIP_BTN = ("취소", "종료", "닫기", "찾기", "설정", "등록", "관리", "모의", "공지", "도움", "Cancel", "Exit", "Close")
+
+
+def pick_login_button(edits, buttons):
+    """'로그인' 글자가 있는 버튼, 없으면 입력칸 오른쪽·아래에 있는 가장 큰 버튼 (취소·종료 등 제외)."""
+    named = [b for b in buttons if any(k in b[2] for k in ("로그인", "접속", "Login", "LOGIN", "확인"))]
+    if named:
+        return named[0]
+    cand = [b for b in buttons if not any(k in b[2] for k in SKIP_BTN)]
+    if edits:
+        el, et = min(e[3][0] for e in edits), min(e[3][1] for e in edits)
+        cand = [b for b in cand if b[3][0] >= el and b[3][1] >= et] or cand
+    if not cand:
+        return None
+    return max(cand, key=lambda b: (b[3][2] - b[3][0]) * (b[3][3] - b[3][1]))
+
+
+def _gone(h) -> bool:
+    import win32gui
+    try:
+        return not (win32gui.IsWindow(h) and win32gui.IsWindowVisible(h))
+    except Exception:
+        return True
+
+
+def press_login(h, a, method, edits, buttons):
+    """로그인 버튼 누르기. 안 넘어가면 다른 방법을 차례로: 버튼 클릭 → 버튼 메시지 → 비밀번호 칸 Enter → 키보드 Enter."""
+    import pyautogui
+    import win
+    import win32api
+    import win32con
+    import win32gui
+    off = a.get("login_button_offset")
+    btn = pick_login_button(edits, buttons)
+    tries = []
+    if off:
+        l0, t0, _, _ = win.window_rect(h)
+        tries.append(("설정 위치(login_button_offset) 클릭", lambda: win.click(l0 + int(off[0]), t0 + int(off[1]))))
     if btn:
-        log.info("'%s' 버튼 클릭", btn[2])
-        if method == "message":
-            win32gui.PostMessage(btn[0], win32con.BM_CLICK, 0, 0)
-        else:
-            l, t, r, b = btn[3]
-            win.click((l + r) // 2, (t + b) // 2)
-    else:
-        log.info("로그인 버튼을 못 찾아 Enter")
-        import pyautogui
-        pyautogui.press("enter")
+        l, t, r, b = btn[3]
+        tries.append((f"'{btn[2] or '글자 없는'}' 버튼 클릭", lambda: win.click((l + r) // 2, (t + b) // 2)))
+        tries.append(("버튼 메시지(BM_CLICK)", lambda: win32gui.PostMessage(btn[0], win32con.BM_CLICK, 0, 0)))
+    if len(edits) >= 2:
+        pw = edits[1][0]
+        tries.append(("비밀번호 칸에 Enter 메시지", lambda: (
+            win32api.PostMessage(pw, win32con.WM_KEYDOWN, win32con.VK_RETURN, 0),
+            win32api.PostMessage(pw, win32con.WM_KEYUP, win32con.VK_RETURN, 0))))
+    tries.append(("키보드 Enter", lambda: (win.bring_to_front(h), pyautogui.press("enter"))))
+    for name, fn in tries:
+        if _gone(h):
+            return
+        log.info("로그인 누르기: %s", name)
+        try:
+            fn()
+        except Exception as e:
+            log.info("  실패: %s", e)
+        for _ in range(8):              # 4초 안에 로그인 창이 닫히면 성공
+            time.sleep(0.5)
+            if _gone(h):
+                log.info("로그인 창이 닫혔습니다 (%s)", name)
+                return
+    log.warning("로그인 창이 닫히지 않았습니다. calibrate.bat 3번으로 로그인 버튼 위치를 정해 주세요.")
 
 
 def diag(cfg: dict):
