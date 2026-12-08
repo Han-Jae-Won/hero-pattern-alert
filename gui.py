@@ -88,9 +88,53 @@ SETTINGS = [
 
 
 # ------------------------------------------------------------------ config
+_IMPORT_LOCK = threading.Lock()
+
+
 def load_cfg() -> dict:
-    from capture import load_config
+    with _IMPORT_LOCK:          # 여러 스레드가 capture 를 동시에 처음 불러오면 'cannot import name' 오류가 남
+        from capture import load_config
     return load_config(CFG_PATH) or {}
+
+
+# install.bat(requirements.txt) 로 설치되는 것 중 제어판·알림에 꼭 필요한 것: 모듈 이름 → pip 이름
+NEEDED = {"yaml": "PyYAML", "numpy": "numpy", "PIL": "Pillow", "pyautogui": "pyautogui", "win32gui": "pywin32"}
+
+
+def missing_modules() -> list[str]:
+    import importlib.util
+    names = NEEDED if WIN else {k: v for k, v in NEEDED.items() if k not in ("win32gui", "pyautogui")}
+    return [pip for mod, pip in names.items() if importlib.util.find_spec(mod) is None]
+
+
+def startup_check(root: tk.Tk) -> bool:
+    """라이브러리가 없는 Python 으로 열렸거나(gui.py 를 직접 더블클릭 등) 관리자가 아니면 gui.bat 으로 다시 열기.
+    False 면 이 창은 닫는다."""
+    miss = missing_modules()
+    admin = is_admin()
+    if not miss and (admin or not WIN):
+        return True
+    bat = BASE / "gui.bat"
+    via_bat = os.environ.get("HERO_GUI_BAT") == "1"     # gui.bat 으로 열렸는데도 라이브러리가 없으면
+    if miss and via_bat:
+        if messagebox.askyesno(
+                "라이브러리 없음",
+                f"이 Python 에 필요한 라이브러리가 없습니다: {', '.join(miss)}\n({sys.executable})\n\n"
+                "지금 install.bat 으로 설치할까요? (새 창, 끝나면 제어판을 다시 여세요)"):
+            subprocess.Popen(["cmd", "/c", str(BASE / "install.bat")], cwd=str(BASE), creationflags=NEW_CONSOLE)
+        return False
+    why = []
+    if miss:
+        why.append(f"이 Python 에 라이브러리가 없음: {', '.join(miss)}\n  ({sys.executable})")
+    if not admin:
+        why.append("관리자 권한이 아님 (영웅문 클릭·입력이 막힘)")
+    if WIN and bat.exists() and messagebox.askyesno(
+            "gui.bat 으로 다시 열기",
+            "제어판이 gui.bat 이 아닌 방법으로 열린 것 같습니다.\n\n" + "\n".join(why) +
+            "\n\ngui.bat 으로 다시 열까요? (install.bat 과 같은 Python, 관리자 권한)"):
+        os.startfile(str(bat))
+        return False
+    return not miss          # 라이브러리가 없으면 열어 봐야 오류만 나므로 닫음
 
 
 def get_val(cfg: dict, key: str):
@@ -1460,10 +1504,14 @@ def single_instance() -> bool:
 
 def main():
     root = tk.Tk()
+    root.withdraw()
+    if not startup_check(root):
+        root.destroy()
+        return
     if not single_instance():
-        root.withdraw()
         messagebox.showinfo("패턴 알림 제어판", "제어판이 이미 열려 있습니다 (작업 표시줄 확인).")
         return
+    root.deiconify()
     try:
         App(root)
     except Exception:

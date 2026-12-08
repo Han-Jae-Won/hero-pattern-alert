@@ -14,10 +14,14 @@ exit /b
 powershell -NoProfile -WindowStyle Hidden -Command "Start-Process -FilePath '%~f0' -Verb RunAs"
 exit /b
 :run
-where pythonw >nul 2>&1
-if errorlevel 1 (
-  python gui.py
-  if errorlevel 1 pause
+rem Use the same python as install.bat (python on PATH) so the libraries are there.
+set HERO_GUI_BAT=1
+set PYTHONIOENCODING=utf-8
+set "PYW="
+for /f "delims=" %%p in ('python -c "import sys,os;print(os.path.join(os.path.dirname(sys.executable),'pythonw.exe'))"') do set "PYW=%%p"
+if defined PYW if exist "%PYW%" (
+  start "" "%PYW%" gui.py
   exit /b
 )
-start "" pythonw gui.py
+python gui.py
+if errorlevel 1 pause
