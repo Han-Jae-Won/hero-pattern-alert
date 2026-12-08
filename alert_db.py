@@ -7,6 +7,8 @@
   python alert_db.py            오늘 기록 보기  (db_view.bat)
   python alert_db.py 2026-12-07  그날 기록
   python alert_db.py --csv      전체를 captures/alerts_db.csv 로 내보내기 (엑셀용)
+  python alert_db.py --test     시험 알림 DB(captures/alerts_test.db, test_run·full_test 가 보낸 [시험] 알림) 보기
+                                (--test --csv 는 captures/alerts_test_db.csv)
 """
 from __future__ import annotations
 
@@ -37,6 +39,21 @@ SCHEMA = (
     + "".join(f"    bar{n}_{c} {t},\n" for n in range(1, BARS + 1) for c, t in BAR_COLS)
     + "    created_at TEXT, updated_at TEXT,\n"
     "    UNIQUE(day, code, pattern_time)\n);\n")
+
+
+def add_minutes(hhmm: str, minutes: int) -> str:
+    """'0950' + 20 → '1010'."""
+    h, m = int(str(hhmm)[:2]), int(str(hhmm)[2:4])
+    t = h * 60 + m + int(minutes)
+    return f"{t // 60:02d}{t % 60:02d}"
+
+
+def db_paths(cfg: dict | None) -> tuple[Path, Path]:
+    """(운영 알림 DB, 시험 알림 DB) 경로. 시험 알림은 운영과 섞이지 않게 다른 파일."""
+    base = Path(__file__).resolve().parent
+    d = (cfg or {}).get("db") or {}
+    return (base / str(d.get("path") or "captures/alerts.db"),
+            base / str(d.get("test_path") or "captures/alerts_test.db"))
 
 
 def _num(v, cast):
@@ -94,14 +111,21 @@ class AlertDB:
 def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     base = Path(__file__).resolve().parent
-    db = AlertDB(base / "captures" / "alerts.db")
+    try:
+        from capture import load_config
+        cfg = load_config(base / "config.yaml") or {}
+    except Exception:
+        cfg = {}
+    test = "--test" in argv
+    argv = [x for x in argv if x != "--test"]
+    db = AlertDB(db_paths(cfg)[1 if test else 0])
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     except Exception:
         pass
     if "--csv" in argv:
         rows = db.rows()
-        out = base / "captures" / "alerts_db.csv"
+        out = base / "captures" / ("alerts_test_db.csv" if test else "alerts_db.csv")
         with open(out, "w", newline="", encoding="utf-8-sig") as f:
             w = csv.writer(f)
             if rows:
@@ -111,7 +135,7 @@ def main(argv=None) -> int:
         return 0
     day = argv[0] if argv else dt.date.today().isoformat()
     rows = db.rows(day)
-    print(f"{day} 알림 기록 {len(rows)}건 ({db.path})")
+    print(f"{day} {'시험 ' if test else ''}알림 기록 {len(rows)}건 ({db.path})")
     for r in rows:
         bars = []
         for n in range(1, BARS + 1):

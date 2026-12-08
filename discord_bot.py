@@ -51,7 +51,7 @@ SETTABLE = {
     "cyan_min": ("num", "하늘색 두께 기준 (0~1)"),
     "blue_bottom_min": ("num", "파란 선 바닥 기준 (0~1)"),
     "alert_threshold": ("num", "모델 점수 기준 (비우면 학습값)"),
-    "stock_source": ("word", "watchlist / condition / both"),
+    "stock_source": ("word", "watchlist / condition / both / db / condition,db"),
     "notify.channels": ("list", "알림 채널 (예: slack,discord)"),
     "condition.read_time": ("time", "조건검색 읽는 시각 (HH:MM)"),
     "condition.max_stocks": ("int", "최대 종목 수 (0=전부)"),
@@ -221,7 +221,7 @@ def fmt_value(kind: str, v: str) -> str:
         return f'"{v}"'
     if kind == "list":
         return "[" + ", ".join(x.strip() for x in v.split(",") if x.strip()) + "]"
-    if not re.fullmatch(r"[A-Za-z_]+", v):
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z_,]*", v):
         raise ValueError("영문 단어")
     return v
 

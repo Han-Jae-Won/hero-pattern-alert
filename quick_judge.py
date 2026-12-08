@@ -356,6 +356,33 @@ def send_sim(cfg: dict, text: str, image: Path) -> None:
             print("  → 카카오 전송 실패:", e)
 
 
+def record_test_db(path: Path, db_hits: list, a, tt: dict, n_bars: int, image: Path) -> None:
+    """보낸 [시험] 알림을 시험 알림 DB 에 기록 (운영 alerts.db 와 같은 형식, 다른 파일).
+    --live(따라가기)면 지금 봉 하나, 아니면 패턴 뒤 지금까지 알림이 갔을 봉들을 1봉째 INSERT, 나머지 UPDATE."""
+    import datetime as dt
+    from alert_db import AlertDB, add_minutes
+    try:
+        db = AlertDB(path)
+        code = a.code or tt.get("code") or Path(image).stem
+        name = a.name or tt.get("name") or ""
+        day = dt.date.today().isoformat()
+        quote = _TITLE.get("quote") or {}
+        for x, now_bar, r in db_hits:
+            pt = add_minutes(a.today, -10 * (now_bar - 1)) if a.today else f"x{x}"
+            bars = [now_bar] if a.live else [b for b in r["bars"] if b <= min(now_bar, n_bars)] or [min(now_bar, n_bars)]
+            for b in sorted(bars):
+                rise = r["rises"][b - 1] if r["rises"] and b <= len(r["rises"]) else None
+                db.record(day=day, code=code, name=name, pattern_time=pt,
+                          bar=add_minutes(pt, 10 * (b - 1)) if a.today else "", bar_no=min(b, 6),
+                          score=r.get("score"), price=quote.get("price") if b == now_bar else None,
+                          pct=quote.get("pct") if b == now_bar else None,
+                          surge_pct=None if rise is None or rise != rise else round(rise, 2),
+                          channels="시험", image=str(image))
+        print(f"  → 시험 알림 DB 기록: {path.name} ({code} {name})")
+    except Exception as e:
+        print(f"  → 시험 알림 DB 기록 실패: {e}")
+
+
 LAST_REASONS: list = []      # --quiet-fail 때 패턴이 아닌 종목별 탈락 사유 [(이름, [사유…])]
 
 
@@ -370,6 +397,9 @@ def main(argv=None):
     ap.add_argument("--tag", default="[시뮬 테스트]", help="알림 앞에 붙일 표시 (test_run 은 '[시험]')")
     ap.add_argument("--quiet-fail", metavar="FILE", help="패턴이 아닌 종목의 판정 내용은 검은 창 대신 이 파일에 남김 (test_run)")
     ap.add_argument("--today", metavar="HHMM", help="오늘 급락만 본다 (HHMM = 마지막 봉 시각, 예 1530)")
+    ap.add_argument("--db", metavar="FILE", help="보낸 [시험] 알림을 이 SQLite 파일(시험 알림 DB)에 기록 (test_run)")
+    ap.add_argument("--code", help="종목코드 (글자 인식 대신, test_run 이 넘김)")
+    ap.add_argument("--name", help="종목명 (글자 인식 대신)")
     ap.add_argument("--live", action="store_true",
                     help="장중처럼 '지금 봉'에 알림이 가는 패턴만 패턴으로 침 (test_run --follow)")
     a = ap.parse_args(argv)
@@ -449,6 +479,7 @@ def main(argv=None):
         dr = ImageDraw.Draw(im)
         FONT = _font()
         hits = []
+        db_hits = []        # 시험 알림 DB 에 남길 패턴 (x, 지금 몇 봉째, 판정 결과)
         for x in drops:
             r = judge_drop(ch, x, cfg, axis, model)
             ok = not r["fails"]
@@ -482,6 +513,7 @@ def main(argv=None):
                     reasons.add("바닥 미달" if f_.startswith("바닥") else "두께 부족" if "두께" in f_ and ">" not in f_
                                 else "상승률 초과" if ">" in f_ else "알림 갈 봉 없음")
             if ok:
+                db_hits.append((x, now_bar, r))
                 hits.append(f"급락 x={x}: 바닥 {r['bottom']:.0%}, 당일 두께 {r['today'][0]:.0%}"
                             + (f"\n  상승률 {rs}" if rs else "")
                             + f"\n  {verdict}")
@@ -499,6 +531,8 @@ def main(argv=None):
                 note = "" if axis else f"\n⚠ 가격축 못 읽음({price_ocr.LAST_AXIS.get('why') or '?'}) → 상승률 7% 규칙 미적용"
                 title = stock_title(img, boxes, cfg, fpath)
                 send_sim(cfg, f"🧪 {a.tag} {title}\n" + "\n".join(hits) + note, jpath)
+                if a.db:
+                    record_test_db(Path(a.db), db_hits, a, tt, n_bars, jpath)
             else:
                 say("  → 패턴이 없어 알림을 보내지 않습니다.")
         if not drops:

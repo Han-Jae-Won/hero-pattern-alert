@@ -32,6 +32,8 @@ import predict as P
 import price_ocr
 from capture import load_config, load_watchlist, next_run, parse_hm, run_round, safe
 from alert_db import AlertDB
+import stock_db
+from stock_db import source_set
 from discord_notify import Discord, DiscordError
 from kakao_notify import Kakao, KakaoError
 from slack_notify import Slack, SlackError
@@ -312,7 +314,7 @@ _COND_CACHE: dict = {}
 
 
 def uses_condition(cfg: dict) -> bool:
-    return str(cfg.get("stock_source", "condition")).lower() in ("condition", "both")
+    return "condition" in source_set(cfg.get("stock_source", "condition"))
 
 
 def condition_read_at(cfg: dict, day: dt.date):
@@ -365,21 +367,20 @@ def _condition_items(cfg: dict) -> list[tuple[str, str]]:
 
 def current_items(cfg: dict) -> list[tuple[str, str]]:
     """stock_source 에 따라 이번 바퀴 종목 목록.
-    watchlist = watchlist.txt / condition = 영웅문 [0150] 조건검색 결과 / both = 둘 합침."""
-    src = str(cfg.get("stock_source", "condition")).lower()
-    wl = load_watchlist(BASE / cfg["watchlist_file"]) if src in ("watchlist", "both") else []
-    cond = []
-    if src in ("condition", "both"):
-        cond = _condition_items(cfg)
+    watchlist = watchlist.txt / condition = 영웅문 [0150] 조건검색 결과 / both = 둘 합침
+    db = 종목 DB 에 오늘 날짜로 등록한 종목 (stock_db.py, 제어판 '종목 DB' 탭). 'condition,db' 처럼 합칠 수 있음."""
+    src = source_set(cfg.get("stock_source", "condition"))
+    wl = load_watchlist(BASE / cfg["watchlist_file"]) if "watchlist" in src else []
+    cond = _condition_items(cfg) if "condition" in src else []
+    reg = stock_db.items_for_day(cfg) if "db" in src else []
     seen, out = set(), []
-    for code, name in cond + wl:
+    for code, name in reg + cond + wl:
         if code not in seen:
             seen.add(code)
             out.append((code, name))
     return out
 
 
-# ------------------------------------------------------------------ 실행
 def replay_rows(root: Path, day: str) -> list[list[dict]]:
     """그 날짜 캡처를 봉 순서대로 묶어 돌려준다 (실제 장중처럼 한 봉씩 처리해 보기)."""
     rows = [r for r in L.load_index(BASE, root)
@@ -449,17 +450,23 @@ def main(argv=None):
         log.info("시험 끝: 알림 %d건", total)
         return 0
 
+    src: set = set()
     if a.codes:
         names = dict(load_watchlist(BASE / cfg["watchlist_file"]))
         items = [(c.strip(), names.get(c.strip(), "")) for c in a.codes.split(",") if c.strip()]
     else:
-        src = str(cfg.get("stock_source", "condition")).lower()
-        log.info("종목 출처: %s%s", src, "" if src != "watchlist" else
+        src = source_set(cfg.get("stock_source", "condition"))
+        log.info("종목 출처: %s%s", ",".join(sorted(src)), "" if src != {"watchlist"} else
                  " (조건검색 종목으로 하려면 config.yaml 의 stock_source: condition — full_test 와 같게)")
+        if "db" in src:
+            n_reg = len(stock_db.items_for_day(cfg))
+            log.info("종목 DB 오늘(%s) 등록 %d종목 (%s)%s", dt.date.today().isoformat(), n_reg,
+                     stock_db.db_path(cfg), "" if n_reg else
+                     " — 제어판 '종목 DB' 탭이나 stock_db.py 로 등록하면 다음 바퀴부터 들어갑니다")
         items = current_items(cfg)
     if not items:
-        if str(cfg.get("stock_source", "condition")).lower() == "condition":
-            log.warning("지금 조건검색 결과가 없습니다. 장중에 종목이 들어오면 그때부터 캡처합니다.")
+        if src & {"condition", "db"}:
+            log.warning("지금 판정할 종목이 없습니다 (조건검색 결과·종목 DB 등록 없음). 종목이 생기면 그때부터 캡처합니다.")
         else:
             log.error("캡처할 종목이 없습니다. watchlist.txt 를 확인하세요.")
             return 1

@@ -7,9 +7,11 @@
   python test_run.py --codes 006920,065440   이 종목만
   python test_run.py --max 5         앞에서 5종목만
   python test_run.py --no-send       알림은 보내지 않고 판정만
+  python test_run.py --source db     종목 DB 에 오늘 날짜로 등록한 종목 (--db-day 2026-12-05 로 다른 날짜)
   python test_run.py --follow        (장중) 패턴이 잡힌 종목은 10분봉마다 다시 캡처·판정해 6봉째까지 봉마다 알림
 
-장중 알림 기록(sent.json)·알림 DB·오늘 조건검색 파일(condition_날짜.txt)에는 남기지 않습니다.
+장중 알림 기록(sent.json)·운영 알림 DB·오늘 조건검색 파일(condition_날짜.txt)에는 남기지 않습니다.
+보낸 [시험] 알림은 운영 DB 와 따로 시험 알림 DB(db.test_path, 기본 captures/alerts_test.db)에 기록합니다.
 캡처 그림은 captures/날짜/test/, 판정 그림은 captures/quick_judge/ 에 저장됩니다.
 """
 from __future__ import annotations
@@ -38,22 +40,51 @@ def last_bar(now: dt.datetime) -> str:
     return f"{m // 60:02d}{m % 60:02d}"
 
 
-def items_for_test(cfg: dict, codes: str | None, source: str | None = None) -> list[tuple[str, str]]:
+def items_for_test(cfg: dict, codes: str | None, source: str | None = None,
+                   db_day: str | None = None) -> list[tuple[str, str]]:
     names = dict(load_watchlist(BASE / cfg["watchlist_file"]))
     if codes:
         return [(c.strip(), names.get(c.strip(), "")) for c in codes.split(",") if c.strip()]
-    src = str(source or cfg.get("stock_source", "condition")).lower()
+    import stock_db
+    src = stock_db.source_set(source or cfg.get("stock_source", "condition"))
     out = []
-    if src in ("condition", "both"):
+    if "db" in src:
+        day = stock_db.norm_day(db_day)
+        out = stock_db.items_for_day(cfg, day)
+        print(f"  종목 DB {day} 등록 {len(out)}종목" + ("" if out else
+              " (제어판 '종목 DB' 탭이나 stock_db.py 로 등록하세요)"))
+    if "condition" in src:
         import condition_list
         import win
         print("조건검색 창을 읽습니다 (시험이라 오늘 목록 파일에는 저장하지 않음)...")
-        out = condition_list.load_condition_items(cfg, win.find_chart_window(cfg["window_keyword"]))
-        print(f"  조건검색 {len(out)}종목")
-    if src in ("watchlist", "both") or (src == "condition" and not out):
-        if src == "condition":
+        cond = condition_list.load_condition_items(cfg, win.find_chart_window(cfg["window_keyword"]))
+        print(f"  조건검색 {len(cond)}종목")
+        out += [it for it in cond if it[0] not in {c for c, _ in out}]
+    if "watchlist" in src or (src == {"condition"} and not out):
+        if "watchlist" not in src:
             print("  조건검색 종목을 못 읽어 watchlist.txt 종목으로 대신 시험합니다.")
         out += [it for it in names.items() if it[0] not in {c for c, _ in out}]
+    return out
+
+
+TEST_DB: Path | None = None
+
+
+def test_db_path(cfg: dict) -> Path | None:
+    """시험 알림 DB (운영 alerts.db 와 다른 파일). db.test_enabled: false 면 기록 안 함."""
+    if ((cfg.get("db") or {}).get("test_enabled", True)) is False:
+        return None
+    from alert_db import db_paths
+    return db_paths(cfg)[1]
+
+
+def id_args(row: dict) -> list[str]:
+    """quick_judge 에 넘길 시험 DB·종목 정보 (캡처할 때 바꾼 종목코드가 글자 인식보다 정확)."""
+    out = ["--db", str(TEST_DB)] if TEST_DB else []
+    if row.get("code"):
+        out += ["--code", str(row["code"])]
+    if row.get("name"):
+        out += ["--name", str(row["name"])]
     return out
 
 
@@ -62,8 +93,9 @@ def main(argv=None):
     ap.add_argument("--codes", help="쉼표로 구분한 종목코드 (조건검색 대신)")
     ap.add_argument("--max", type=int, default=0, help="최대 종목 수 (0 = 전부)")
     ap.add_argument("--no-send", action="store_true", help="알림을 보내지 않고 판정만")
-    ap.add_argument("--source", choices=["watchlist", "condition", "both"],
-                    help="종목 가져올 곳 (안 주면 config 의 stock_source)")
+    ap.add_argument("--source", help="종목 가져올 곳: condition / watchlist / both / db, 합치려면 condition,db "
+                                     "(안 주면 config 의 stock_source)")
+    ap.add_argument("--db-day", help="--source db 일 때 쓸 종목 DB 날짜 (안 주면 오늘, 예 2026-12-05)")
     ap.add_argument("--follow", action="store_true",
                     help="장중에 패턴이 잡힌 종목을 10분봉마다 다시 캡처·판정해 6봉째까지 봉마다 알림 (운영 alert 처럼)")
     ap.add_argument("--bar", help="오늘 급락 기준 마지막 봉 HHMM (안 주면 지금 시각으로 계산, 장 마감 뒤·주말은 1530)")
@@ -74,11 +106,16 @@ def main(argv=None):
 
     import quick_judge
     cfg = load_config(BASE / "config.yaml")
-    items = items_for_test(cfg, a.codes, a.source)
+    global TEST_DB
+    TEST_DB = test_db_path(cfg)
+    if TEST_DB:
+        print(f"보낸 [시험] 알림은 시험 알림 DB 에 기록: {TEST_DB}")
+    items = items_for_test(cfg, a.codes, a.source, a.db_day)
     if a.max > 0:
         items = items[:a.max]
     if not items:
-        print("시험할 종목이 없습니다. 조건검색 창([0150])에 종목이 보이는지, 또는 --codes 로 지정하세요.")
+        print("시험할 종목이 없습니다. 조건검색 창([0150])에 종목이 보이는지, 종목 DB 에 그 날짜 종목이 있는지, "
+              "또는 --codes 로 지정하세요.")
         return 1
     bar = a.bar or last_bar(dt.datetime.now())
     print(f"시험 시작: {len(items)}종목, 오늘 급락 기준 마지막 봉 {bar or '하루치'}\n"
@@ -104,7 +141,7 @@ def main(argv=None):
         p = BASE / row["image"]
         done.append(row.get("code", ""))
         args = ([str(p), "--tag", "[시험]", "--quiet-fail", str(flog)] + (["--today", bar] if bar else [])
-                + ([] if a.no_send else ["--send"]))
+                + ([] if a.no_send else ["--send"]) + id_args(row))
         try:
             quick_judge.main(args)
             hits.extend(quick_judge.LAST_HITS)
@@ -165,7 +202,7 @@ def follow_bars(cfg: dict, a, follow: dict, quick_judge, still_live) -> None:
 
         def on_cap(row):
             args = [str(BASE / row["image"]), "--tag", "[시험]", "--today", label, "--live"] + \
-                   ([] if a.no_send else ["--send"])
+                   ([] if a.no_send else ["--send"]) + id_args(row)
             try:
                 quick_judge.main(args)
             except Exception as e:
