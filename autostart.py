@@ -331,8 +331,8 @@ def _post_chars(hwnd, v: str):
 
 
 def enter_login(h, c: dict, a: dict, method: str):
-    """method: auto(=focus) 입력칸마다 클릭→키 입력 / message 창 메시지로 글자 보내기 /
-    settext 글자 통째로 넣기 / keys login_keys 순서대로 키 입력.
+    """method: auto(=settext) 글자 통째로 넣기 / message 창 메시지로 한 글자씩 /
+    click 입력칸 클릭 후 키 입력 / keys login_keys 순서대로 키 입력.
     아이디 칸이 이미 채워져(아이디 저장) 있거나 비활성이면 건너뜀. 끝나면 '로그인' 버튼 클릭(없으면 Enter)."""
     import win
     import win32con
@@ -345,8 +345,6 @@ def enter_login(h, c: dict, a: dict, method: str):
             log.info("입력칸을 못 찾아 키 입력 방식으로 (login_keys)")
         type_keys(a["login_keys"], c)
         return
-    if method == "settext" and fill_edits(h, c):
-        return
     fields = [("id", edits[0]), ("pw", edits[1])] + ([("cert", edits[2])] if len(edits) >= 3 else [])
     for key, (hwnd, cls, text, rect, enabled) in fields:
         v = c.get(key) or ""
@@ -356,10 +354,12 @@ def enter_login(h, c: dict, a: dict, method: str):
             log.info("아이디 칸: 이미 채워져 있거나 비활성이라 건너뜀")
             continue
         l, t, r, b = rect
-        if method == "message":
+        if method in ("auto", "settext"):     # 글자 통째로 넣기 (키보드 보안이 키 입력을 막아도 들어가는 경우가 많음)
+            win32gui.SendMessage(hwnd, win32con.WM_SETTEXT, 0, v)
+        elif method == "message":
             win32gui.SendMessage(hwnd, win32con.WM_SETTEXT, 0, "")
             _post_chars(hwnd, v)
-        else:
+        else:                                 # click: 입력칸 클릭 후 키 입력
             win.click((l + r) // 2, (t + b) // 2)
             time.sleep(0.2)
             try:
@@ -371,7 +371,13 @@ def enter_login(h, c: dict, a: dict, method: str):
                 pyautogui.hotkey("ctrl", "a")
                 pyautogui.press("backspace")
                 pyautogui.write(v, interval=0.04)
-        log.info("%s 칸 입력 (%d글자)", {"id": "아이디", "pw": "비밀번호", "cert": "인증서 비밀번호"}[key], len(v))
+        time.sleep(0.2)
+        try:                                  # 칸에 실제로 들어간 글자 수 (비밀번호 칸은 0 으로 보일 수도 있음)
+            got = int(win32gui.SendMessage(hwnd, 0x000E, 0, 0))   # WM_GETTEXTLENGTH
+        except Exception:
+            got = -1
+        log.info("%s 칸 입력 (%d글자 넣음, 칸에 보이는 글자 수 %s)",
+                 {"id": "아이디", "pw": "비밀번호", "cert": "인증서 비밀번호"}[key], len(v), got)
         time.sleep(0.3)
     press_login(h, a, method, edits, buttons)
 
@@ -560,11 +566,11 @@ def main(argv=None):
         return 0
     if cmd == "try":
         print("로그인 입력 방식을 골라 시험합니다 (영웅문을 끈 상태에서):")
-        print("  1 = 입력칸마다 클릭 후 키 입력 (기본)")
-        print("  2 = 창 메시지로 글자 보내기 (키보드 보안이 키 입력을 막을 때)")
-        print("  3 = 글자 통째로 넣기")
+        print("  1 = 글자 통째로 넣기 (기본)")
+        print("  2 = 창 메시지로 한 글자씩 보내기")
+        print("  3 = 입력칸 클릭 후 키 입력")
         print("  4 = 탭·엔터 순서 키 입력 (login_keys)")
-        m = {"1": "auto", "2": "message", "3": "settext", "4": "keys"}.get(
+        m = {"1": "auto", "2": "message", "3": "click", "4": "keys"}.get(
             (argv[1] if len(argv) > 1 else input("번호 [1]: ")).strip() or "1", "auto")
         ok = login(cfg, method=m)
         print("\n결과:", "성공 ✅" if ok else "실패 ❌",
