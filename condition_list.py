@@ -42,28 +42,54 @@ def _fix_code(t: str) -> str:
     return t
 
 
+NUMLIKE = re.compile(r"^[+\-]?[\d,.]+%?$")
+
+
+def _codes_in(t: str) -> list[str]:
+    """한 단어에서 종목코드 후보. '369,930000210' 처럼 거래량과 코드가 붙어 읽힌 것도 뒤 6자리로 떼어냄."""
+    t = t.strip()
+    c = _fix_code(t)
+    if CODE.match(c):
+        return [c]
+    if "," in t:
+        seg = re.sub(r"[^0-9A-Za-z]", "", t.split(",")[-1]).upper()
+        if len(seg) == 9 and CODE.match(seg[3:]):      # 거래량 끝 3자리 + 코드 6자리
+            return [seg[3:]]
+    return []
+
+
 def parse_words(words: list[tuple[str, float, float]], max_n: int = 40) -> list[tuple[str, str]]:
-    """(단어, x 중심, y 중심) 목록 → [(코드, 이름)] (위에서 아래 순서, 중복 제거)."""
+    """(단어, x 중심, y 중심) 목록 → [(코드, 이름)] (위에서 아래 순서, 중복 제거).
+    코드를 못 읽은 줄도 숫자 칸이 3개 이상이면 종목 줄로 보고 ("", 이름) 으로 돌려준다 (이름으로 코드 찾기)."""
     rows: list[list[tuple[str, float, float]]] = []
     for w in sorted(words, key=lambda t: (t[2], t[1])):
-        if rows and abs(rows[-1][0][2] - w[2]) < 6:
+        if rows and abs(rows[-1][0][2] - w[2]) < 8:
             rows[-1].append(w)
         else:
             rows.append([w])
     out, seen = [], set()
     for row in rows:
+        row = sorted(row, key=lambda r: r[1])
         texts = [t.strip() for t, _, _ in row]
         if any(t in HEADER_WORDS for t in texts):      # 머리줄·상태줄(접속시각 등)은 종목 줄이 아님
             continue
-        codes = [_fix_code(t) for t in texts if CODE.match(_fix_code(t))]
+        codes = [c for t in texts for c in _codes_in(t)]
+        hn = [t for t in texts if HANGUL.search(t)]
+        name = hn[0] if hn else ""
         if not codes:
+            nums = sum(1 for t in texts if NUMLIKE.match(t))
+            first = texts[0] if texts else ""
+            if nums >= 3 and first and not NUMLIKE.match(first) and first not in NAME_SKIP:
+                key = "name:" + first
+                if key not in seen:
+                    seen.add(key)
+                    out.append(("", first))     # 이름은 맨 왼쪽 칸 (DL 처럼 영문 이름 포함)
             continue
         code = codes[0]
         if code in seen:
             continue
         seen.add(code)
-        name = " ".join(t for t, _, _ in sorted(row, key=lambda r: r[1]) if HANGUL.search(t)).strip()
-        out.append((code, name.split()[0] if name else ""))
+        out.append((code, name))
         if len(out) >= max_n:
             break
     return out
@@ -73,6 +99,23 @@ NAME_SKIP = {"종목명", "종목코드", "현재가", "등락률", "대비", "�
              "편입", "이탈", "시간", "전일", "매수", "매도", "필드설정", "조회", "다음", "종목",
              "접속시각", "접속", "시각", "현재시각", "서버시간", "검색시간", "편입시간"}
 HEADER_WORDS = NAME_SKIP
+
+
+def fill_codes(items: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """코드를 못 읽은 줄은 이름으로 네이버 증권에서 코드를 찾는다 (이름만 보냄)."""
+    out, seen = [], {c for c, _ in items if c}
+    for c, n in items:
+        if c:
+            out.append((c, n))
+            continue
+        code, exact = price_ocr.code_by_name(n)
+        if code and code not in seen:
+            seen.add(code)
+            out.append((code, exact or n))
+            log.info("  코드 못 읽은 줄 '%s' → 이름으로 %s 찾음", n, code)
+        elif not code:
+            log.info("  코드 못 읽은 줄 '%s' 의 코드를 이름으로도 못 찾음", n)
+    return out
 
 
 def verify_items(items: list[tuple[str, str]]) -> list[tuple[str, str]]:
@@ -387,21 +430,40 @@ def _has_digits(img: Image.Image) -> bool:
                                         for ln in (price_ocr._get(res, "lines", []) or [])))
 
 
-def grid_crop(img: Image.Image) -> Image.Image:
-    """결과 표의 '종목명' 머리칸 아래만 잘라낸다 (왼쪽 조건식 목록 등을 빼려고). 못 찾으면 그대로."""
-    words, _ = _ocr(img)
-    hs = [w for w in words if w[0] in ("종목명", "종목코드")]
+def _nospace(t: str) -> str:
+    return re.sub(r"\s+", "", t)
+
+
+def grid_crop(img: Image.Image, words=None, lines=None) -> Image.Image:
+    """결과 표의 머리줄('종목명'·'종목코드') 아래, 아래쪽 버튼 줄 위만 잘라낸다. 못 찾으면 그대로."""
+    if words is None:
+        words, lines = _ocr(img)
+    # 글자 사이가 벌어진 머리줄('종 목 명')도 찾도록 줄 단위로, 띄어쓰기 없이 비교
+    hs = [ln for ln in lines if ("종목명" in _nospace(ln[0]) or "종목코드" in _nospace(ln[0]))]
+    hs += [(w[0], w[1], w[2]) for w in words if w[0] in ("종목명", "종목코드")]
     if not hs:
         return img
-    # 머리줄 = '종목명'·'종목코드' 가 같은 높이에 있는 줄 (둘 다 있으면 그 줄, 아니면 가장 위)
-    rows = sorted(hs, key=lambda w: w[2])
-    y = next((w[2] for w in rows if any(abs(o[2] - w[2]) < 8 and o[0] != w[0] for o in hs)), rows[0][2])
-    row = [w for w in hs if abs(w[2] - y) < 8]
-    x = min(w[1] for w in row)
-    # 아래쪽 버튼 줄('관심저장', '검색결과' 등) 위에서 자름
-    foot = [w[2] for w in words if w[2] > y + 20 and w[0] in ("관심저장", "조건만족종목", "검색결과", "비교분석", "성과검증")]
+    y = min(h[2] for h in hs)
+    # 같은 높이의 머리줄 단어들 중 가장 왼쪽 (줄 가운데가 아니라 단어 위치로)
+    row = [w for w in words if abs(w[2] - y) < 8]
+    x = min([w[1] for w in row] or [min(h[1] for h in hs)])
+    foot_keys = ("관심저장", "조건만족", "검색결과", "전체검색", "비교분석", "성과검증")
+    foot = [ln[2] for ln in lines if ln[2] > y + 20 and any(k in _nospace(ln[0]) for k in foot_keys)]
     bottom = int(min(foot)) - 12 if foot else img.height
-    return img.crop((max(0, int(x) - 130), int(y) + 10, img.width, max(int(y) + 20, bottom)))
+    return img.crop((max(0, int(x) - 60), int(y) + 10, img.width, max(int(y) + 20, bottom)))
+
+
+def result_count(words, lines) -> int | None:
+    """아래쪽 '검색결과 22' 의 숫자. 못 읽으면 None."""
+    for key in ("검색결과", "조건만족종목"):
+        lab = [w for w in words if _nospace(w[0]) == key] or [ln for ln in lines if key in _nospace(ln[0])]
+        if not lab:
+            continue
+        lx, ly = lab[0][1], lab[0][2]
+        nums = [w for w in words if abs(w[2] - ly) < 10 and w[1] > lx and re.fullmatch(r"\d{1,4}", w[0])]
+        if nums:
+            return int(min(nums, key=lambda w: w[1])[0])
+    return None
 
 
 def load_condition_items(cfg: dict, chart_hwnd=None) -> list[tuple[str, str]]:
@@ -437,7 +499,12 @@ def load_condition_items(cfg: dict, chart_hwnd=None) -> list[tuple[str, str]]:
     img.save(root / "condition_last.png")
     mx = int(c.get("max_stocks") or 0)          # 0 = 화면에 보이는 종목 모두
     full = img
-    img = grid_crop(img)
+    fw, fl = _ocr(full)
+    total = result_count(fw, fl)
+    if total == 0:
+        log.warning("검색결과 0종목 (조건에 맞는 종목 없음)")
+        return []
+    img = grid_crop(full, fw, fl)
     if img is not full:
         img.save(root / "condition_grid.png")
         if not any(w[0] for w in _ocr(img)[0]) and not _has_digits(img):
@@ -450,10 +517,17 @@ def load_condition_items(cfg: dict, chart_hwnd=None) -> list[tuple[str, str]]:
     if not items:
         log.info("종목코드 칸이 안 보여 종목명으로 읽어 코드를 찾습니다")
         items = read_by_names(img, mx if mx > 0 else 10_000)
+    if any(not c for c, _ in items):
+        items = fill_codes(items)
     if items and (cfg.get("condition") or {}).get("name_lookup", True) is not False:
         # 글자 인식으로 읽은 이름이 틀릴 수 있어, 코드로 네이버 증권 이름을 찾아 바꾸고
         # 없는 코드(시각 등을 코드로 잘못 읽은 것)는 뺀다 (코드만 보냄)
         items = verify_items(items)
+    if total and len(items) < total:
+        log.warning("검색결과 %d종목 중 %d종목만 읽음 (빠진 종목은 condition_grid.png 확인, 결과가 많으면 창을 늘려 한 화면에 보이게)",
+                    total, len(items))
+    elif total:
+        log.info("검색결과 %d종목 모두 읽음", total)
     if not items:
         log.warning("조건검색 목록에서 종목코드를 못 읽음 ([필드설정]에서 종목코드 칸을 켜 주세요). "
                     "그림: %s", root / "condition_last.png")
