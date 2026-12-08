@@ -42,6 +42,9 @@ def _fix_code(t: str) -> str:
     return t
 
 
+ROW_Y: dict[str, float] = {}        # 코드 못 읽은 줄의 세로 위치 (표 그림 기준)
+GRID_OFF = [0, 0]                   # 표 그림이 창 그림에서 잘린 위치
+CODE_COL: list[int] = []            # 종목코드 칸 x 범위 (창 그림 기준)
 NUMLIKE = re.compile(r"^[+\-]?[\d,.]+%?$")
 
 
@@ -84,6 +87,7 @@ def parse_words(words: list[tuple[str, float, float]], max_n: int = 40) -> list[
                 if key not in seen:
                     seen.add(key)
                     out.append(("", first))     # 이름은 맨 왼쪽 칸 (DL 처럼 영문 이름 포함)
+                    ROW_Y[first] = sum(w[2] for w in row) / len(row)
             continue
         code = codes[0]
         if code in seen:
@@ -101,15 +105,36 @@ NAME_SKIP = {"종목명", "종목코드", "현재가", "등락률", "대비", "�
 HEADER_WORDS = NAME_SKIP
 
 
-def fill_codes(items: list[tuple[str, str]]) -> list[tuple[str, str]]:
-    """코드를 못 읽은 줄은 이름으로 네이버 증권에서 코드를 찾는다 (이름만 보냄)."""
+def read_code_cell(full: Image.Image, y: float) -> str:
+    """종목코드 칸의 한 칸(y 줄)만 잘라 크게 읽는다. 못 읽으면 ""."""
+    if not CODE_COL or full is None:
+        return ""
+    cx0, cx1 = CODE_COL
+    for scale, thr in ((4, 170), (5, 150), (3, 190)):
+        cell = full.crop((cx0, int(y) - 12, cx1, int(y) + 12))
+        txt = "".join(t for t, _, _ in _ocr_words(cell, scale, r"\d", thr))
+        c = _fix_code(re.sub(r"\s", "", txt))
+        if len(c) > 6:
+            c = c[-6:]
+        if CODE.match(c):
+            return c
+    return ""
+
+
+def fill_codes(items: list[tuple[str, str]], full: Image.Image | None = None) -> list[tuple[str, str]]:
+    """코드를 못 읽은 줄은 그 줄의 코드 칸만 다시 읽고, 그래도 없으면 이름으로 네이버 증권에서 찾는다 (이름만 보냄)."""
     out, seen = [], {c for c, _ in items if c}
     for c, n in items:
         if c:
             out.append((c, n))
             continue
-        code, exact = price_ocr.code_by_name(n)
-        how = "이름으로"
+        code, exact, how = "", "", ""
+        if n in ROW_Y:
+            code = read_code_cell(full, ROW_Y[n] + GRID_OFF[1])
+            how = "코드 칸 다시 읽어"
+        if not code:
+            code, exact = price_ocr.code_by_name(n)
+            how = "이름으로"
         if not code:
             code, exact = price_ocr.code_by_name_fuzzy(n)
             how = "비슷한 이름으로"
@@ -475,6 +500,7 @@ def grid_crop(img: Image.Image, words=None, lines=None) -> Image.Image:
     x = _table_left(words, row, img.width)
     fy = _foot_y(words, lines, y)
     bottom = int(fy) - 12 if fy else img.height
+    GRID_OFF[:] = [x, int(y) + 10]
     return img.crop((x, int(y) + 10, img.width, max(int(y) + 20, bottom)))
 
 
@@ -484,8 +510,8 @@ def _prep(img: Image.Image, scale: int = 3, thr: int = 170) -> Image.Image:
     return big.point(lambda v: 255 if v > thr else 0).convert("RGB")
 
 
-def _ocr_words(img: Image.Image, scale: int, need) -> list[tuple[str, float, float]]:
-    res = price_ocr.ocr_raw(_prep(img, scale), need=need)
+def _ocr_words(img: Image.Image, scale: int, need, thr: int = 170) -> list[tuple[str, float, float]]:
+    res = price_ocr.ocr_raw(_prep(img, scale, thr), need=need)
     out = []
     for line in (price_ocr._get(res, "lines", []) or []) if res is not None else []:
         for w in price_ocr._get(line, "words", []) or []:
@@ -538,6 +564,7 @@ def read_columns(full: Image.Image, words, lines, dump: Path | None = None) -> l
     v = _vline(full, cx0, int(code_h[0][1]) - 20, y0, y1)   # 거래량 칸 숫자가 섞이지 않게 칸막이 선 오른쪽부터
     if v:
         cx0 = v + 2
+    CODE_COL[:] = [cx0, cx1]
     ccrop = full.crop((cx0, y0, cx1, y1))
     cw = _ocr_words(ccrop, 3, r"\d")
     name_h = [w for w in head if "종목명" in _nospace(w[0])]
@@ -614,6 +641,9 @@ def load_condition_items(cfg: dict, chart_hwnd=None) -> list[tuple[str, str]]:
     img.save(root / "condition_last.png")
     mx = int(c.get("max_stocks") or 0)          # 0 = 화면에 보이는 종목 모두
     full = img
+    ROW_Y.clear()
+    GRID_OFF[:] = [0, 0]
+    CODE_COL.clear()
     fw, fl = _ocr(full)
     total = result_count(fw, fl)
     if total == 0:
@@ -647,7 +677,7 @@ def load_condition_items(cfg: dict, chart_hwnd=None) -> list[tuple[str, str]]:
         log.info("종목코드 칸이 안 보여 종목명으로 읽어 코드를 찾습니다")
         items = read_by_names(img, mx if mx > 0 else 10_000)
     if any(not c for c, _ in items):
-        items = fill_codes(items)
+        items = fill_codes(items, full)
     if items and (cfg.get("condition") or {}).get("name_lookup", True) is not False:
         # 글자 인식으로 읽은 이름이 틀릴 수 있어, 코드로 네이버 증권 이름을 찾아 바꾸고
         # 없는 코드(시각 등을 코드로 잘못 읽은 것)는 뺀다 (코드만 보냄)
