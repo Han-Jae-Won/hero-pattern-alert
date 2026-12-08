@@ -151,12 +151,29 @@ discord_bot:
 db:
   enabled: false
   path: captures/alerts.db
+  # 시험(test_run·full_test·제어판 '시험' 탭)으로 보낸 [시험] 알림은 운영 DB 와 섞이지 않게 이 파일에 따로 기록
+  # 보기: python alert_db.py --test  (제어판 '운영' 탭 '시험 알림 DB')
+  test_enabled: true
+  test_path: captures/alerts_test.db
 
 # ---- 종목 선정 ----
 # watchlist = watchlist.txt 에 적은 종목
 # condition = 영웅문 [0150] 조건검색에서 조건식을 골라 [검색] 누르고 결과 목록을 캡처해서 읽음 (글자 인식 필요)
 # both      = 둘 다 (조건검색 종목 먼저)
+# db        = 종목 DB 에 그 날짜로 등록한 종목 (아래 stock_db, 제어판 '종목 DB' 탭 / stock_db.py)
+# 합치기     = condition,db  처럼 쉼표로 (DB 등록 종목이 먼저)
 stock_source: condition
+
+# ---- 날짜별 종목 DB (stock_source 에 db 를 넣으면 운영·시험 모두 그 날짜의 등록 종목을 판정) ----
+# 등록: 제어판 '종목 DB' 탭 → 오늘 급등 종목 조회해 등록 / 종목코드 직접 등록 / 다른 날짜에서 복사
+stock_db:
+  path: captures/stocks.db
+  # 급등 종목 기준 (오늘 등락률 이 % 이상). 조회는 네이버 증권 상승 종목 (오늘만, 장중이면 지금 기준)
+  surge_pct: 15
+  # 우선주 빼기
+  exclude_preferred: true
+  # 이름에 이 글자가 있으면 빼기 (스팩·ETF·ETN)
+  exclude_words: ["스팩", "ETN", "KODEX", "TIGER", "KBSTAR", "RISE", "ACE", "SOL", "HANARO", "ARIRANG", "KOSEF", "PLUS"]
 condition:
   # 조건검색 화면 (제목에 들어 있는 글자). 예전 [0156] 을 쓰려면 keep_0156: true 도 함께
   window_keyword: "[0150]"

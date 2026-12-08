@@ -12,6 +12,7 @@
   python full_test.py --no-send          알림은 안 보내고 판정만
   python full_test.py --check            1~4 단계만 (캡처·알림 없이 창 열기·모니터 점검)
   python full_test.py --source watchlist 조건검색 대신 watchlist.txt 종목
+  python full_test.py --source db        종목 DB 에 오늘 날짜로 등록한 종목 (--db-day 로 다른 날짜)
 
 장중 알림 기록(sent.json)·알림 DB·오늘 조건검색 파일에는 남기지 않습니다.
 """
@@ -91,8 +92,10 @@ def main(argv=None):
     ap.add_argument("--max", type=int, default=0, help="최대 종목 수 (0 = 전부)")
     ap.add_argument("--no-send", action="store_true", help="알림을 보내지 않고 판정만")
     ap.add_argument("--check", action="store_true", help="창 열기·모니터 점검만 (캡처·판정·알림 없음)")
-    ap.add_argument("--source", choices=["watchlist", "condition", "both"], default="condition",
-                    help="종목 가져올 곳 (기본 condition = 조건검색, 못 읽으면 watchlist)")
+    ap.add_argument("--source", default="condition",
+                    help="종목 가져올 곳 (기본 condition = 조건검색, 못 읽으면 watchlist). "
+                         "watchlist / both / db(종목 DB 등록 종목) / condition,db 처럼 합치기")
+    ap.add_argument("--db-day", help="--source db 일 때 종목 DB 날짜 (안 주면 오늘)")
     ap.add_argument("--codes", help="쉼표로 구분한 종목코드 (조건검색 대신)")
     ap.add_argument("--bar", help="오늘 급락 기준 마지막 봉 HHMM (기본: 장 마감 뒤·주말 1530)")
     ap.add_argument("--follow", action="store_true",
@@ -208,7 +211,7 @@ def main(argv=None):
     # 5) 시험 판정·알림 (test_run 그대로)
     log.info("[5/5] 종목마다 캡처 → 판정 → [시험] 알림")
     import test_run
-    args = ["--source", a.source]
+    args = ["--source", a.source] + (["--db-day", a.db_day] if a.db_day else [])
     if a.codes:
         args += ["--codes", a.codes]
     if a.max:

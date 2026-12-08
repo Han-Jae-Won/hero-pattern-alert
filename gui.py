@@ -1,0 +1,1347 @@
+"""영웅문 패턴 알림 제어판 (GUI): .bat 파일 대신 창 하나에서 실행·중지·시험·설정·로그 보기.
+
+  gui.bat 더블클릭 (관리자 권한으로 자동 실행. 바로가기·확인 창 없애기는 '자동 시작·도구' 탭)
+
+탭
+  운영        알림 시작/중지/재시작, 영웅문 로그인 점검, 오늘 보낸 알림, 알림 DB
+  시험        전체 흐름 시험(full_test), 한 바퀴 시험(test_run), 조건검색만, 알림 채널 시험, 그림 판정
+  종목 DB     날짜별 판정 종목 등록 (오늘 급등 종목 조회 / 직접 등록 / 날짜 복사), stock_source 에 db
+  설정        자주 바꾸는 config.yaml 값 (주석은 그대로 둠), 메모장으로 열기
+  자동 시작·도구  예약 작업 켜기/끄기, 로그인 정보 저장, 보정(calibrate), 카카오 로그인, 학습 등
+  로그 보기   alert.log·autostart.log·full_test.log·판정기록.txt 등을 실시간으로
+
+아래 '실행 출력' 칸에는 이 창에서 시작한 작업의 출력이 나오고 [작업 중지] 로 멈춥니다.
+알림 프로그램(alert.py)은 창 없이 따로 돌아서, 이 제어판을 닫아도 계속 돕니다.
+추가 설치 없음 (tkinter 는 Python 기본).
+"""
+from __future__ import annotations
+
+import dpi  # noqa: F401  모니터별 화면 배율 (글자가 흐리지 않게)
+
+import datetime as dt
+import json
+import os
+import queue
+import re
+import subprocess
+import sys
+import threading
+import time
+import traceback
+from pathlib import Path
+
+import tkinter as tk
+from tkinter import filedialog, messagebox, ttk
+
+BASE = Path(__file__).resolve().parent
+sys.path.insert(0, str(BASE))
+CFG_PATH = BASE / "config.yaml"
+
+WIN = sys.platform == "win32"
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+NEW_CONSOLE = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
+NEW_GROUP = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+
+
+def _python_exe() -> str:
+    """pythonw.exe 로 떠 있어도 자식은 python.exe 로 (출력·콘솔이 있어야 함)."""
+    exe = Path(sys.executable or "python")
+    if exe.name.lower() == "pythonw.exe":
+        p = exe.with_name("python.exe")
+        if p.exists():
+            return str(p)
+    return str(exe)
+
+
+PY = _python_exe()
+
+TASK_ALERT = "HeroPatternAlert"
+TASK_CHECK = "HeroPatternAlert_Check"
+TASK_BOT = "HeroPatternBot"
+TASK_GUI = "HeroPatternGUI"
+
+# 설정 탭: 이름 → (종류, 설명, 고를 값)
+SETTINGS = [
+    ("stock_source", "choice", "종목 출처 (db = 종목 DB 등록 종목)",
+     ["condition", "watchlist", "both", "db", "condition,db"]),
+    ("condition.name", "str", "조건식 이름 (비우면 내조건식 1번째)", None),
+    ("condition.total_max", "int", "하루 판정 종목 수 (0=제한 없음)", None),
+    ("condition.use_second", "bool", "모자라면 두 번째 조건식으로 채움", None),
+    ("condition.read_time", "time", "조건검색 읽는 시각 (HH:MM)", None),
+    ("alert.end_time", "time", "알림 끝내는 시각 (HH:MM, 비우면 장 마감까지)", None),
+    ("notify.channels", "list", "알림 채널 (쉼표로: slack,discord,kakao)", None),
+    ("surge_max_pct", "num", "알림 중단 상승률 %", None),
+    ("surge_bars", "int", "패턴 뒤 알림 봉 수", None),
+    ("cyan_min", "num", "하늘색 두께 기준 (0~1)", None),
+    ("blue_bottom_min", "num", "파란 선 바닥 기준 (0~1)", None),
+    ("chart_monitor", "monitor", "영웅문 둘 모니터 (auto / 0=안 옮김 / 번호)", ["auto", "0", "1", "2", "3"]),
+    ("autostart.login_method", "choice", "로그인 입력 방식", ["auto", "message", "click", "keys"]),
+    ("db.enabled", "bool", "알림 DB 기록", None),
+    ("db.test_enabled", "bool", "시험 알림을 시험 DB 에 기록", None),
+    ("stock_db.surge_pct", "num", "급등 종목 기준 % (종목 DB)", None),
+]
+
+
+# ------------------------------------------------------------------ config
+def load_cfg() -> dict:
+    from capture import load_config
+    return load_config(CFG_PATH) or {}
+
+
+def get_val(cfg: dict, key: str):
+    v = cfg
+    for k in key.split("."):
+        v = v.get(k) if isinstance(v, dict) else None
+    return v
+
+
+def show_val(v) -> str:
+    if v is None:
+        return ""
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, list):
+        return ", ".join(str(x) for x in v)
+    return str(v)
+
+
+def fmt_val(kind: str, v: str) -> str:
+    v = v.strip()
+    if kind == "num":
+        x = float(v)
+        return str(int(x)) if x.is_integer() and "." not in v else str(x)
+    if kind == "int":
+        return str(int(v))
+    if kind == "bool":
+        if v.lower() not in ("true", "false"):
+            raise ValueError("true 또는 false")
+        return v.lower()
+    if kind == "time":
+        if v == "":
+            return '""'
+        if not re.fullmatch(r"\d{1,2}:\d{2}", v):
+            raise ValueError("HH:MM 형식")
+        return f'"{v}"'
+    if kind == "list":
+        return "[" + ", ".join(x.strip() for x in v.split(",") if x.strip()) + "]"
+    if kind == "monitor":
+        if v != "auto" and not v.isdigit():
+            raise ValueError("auto 또는 숫자")
+        return v
+    if kind == "str":
+        return '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z_,]*", v):
+        raise ValueError("영문 단어")
+    return v
+
+
+def set_config(key: str, value: str) -> None:
+    from discord_bot import set_config as _set   # 주석을 지키며 한 줄만 바꿈 (!설정 과 같은 방식)
+    _set(key, value)
+
+
+# ------------------------------------------------------------------ 프로세스·Windows 상태
+def run_quiet(cmd: list[str], timeout: float = 20) -> subprocess.CompletedProcess:
+    return subprocess.run(cmd, capture_output=True, text=True, encoding="cp949" if WIN else "utf-8",
+                          errors="replace", timeout=timeout, creationflags=NO_WINDOW, cwd=str(BASE))
+
+
+def is_admin() -> bool:
+    if not WIN:
+        return True
+    try:
+        import ctypes
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
+
+
+def pid_alive(pid: int) -> bool:
+    if not WIN:
+        try:
+            os.kill(pid, 0)
+            return True
+        except OSError:
+            return False
+    try:
+        r = run_quiet(["tasklist", "/FI", f"PID eq {pid}", "/NH"], 10)
+        return str(pid) in r.stdout
+    except Exception:
+        return False
+
+
+def kill_tree(pid: int) -> None:
+    if WIN:
+        run_quiet(["taskkill", "/PID", str(pid), "/T", "/F"])
+    else:
+        try:
+            os.kill(pid, 9)
+        except OSError:
+            pass
+
+
+def root_dir(cfg: dict | None = None) -> Path:
+    try:
+        cfg = cfg if cfg is not None else load_cfg()
+    except Exception:
+        cfg = {}
+    return BASE / (cfg.get("output_dir") or "captures")
+
+
+def read_pid(name: str) -> int | None:
+    p = root_dir() / name
+    try:
+        pid = int(p.read_text().strip())
+    except Exception:
+        return None
+    return pid if pid_alive(pid) else None
+
+
+def task_exists(name: str) -> bool:
+    if not WIN:
+        return False
+    try:
+        return run_quiet(["schtasks", "/Query", "/TN", name], 15).returncode == 0
+    except Exception:
+        return False
+
+
+def top_window_titles() -> list[str]:
+    if not WIN:
+        return []
+    import ctypes
+    from ctypes import wintypes
+    u = ctypes.windll.user32
+    out: list[str] = []
+    proto = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def cb(h, _):
+        if u.IsWindowVisible(h):
+            n = u.GetWindowTextLengthW(h)
+            if n:
+                b = ctypes.create_unicode_buffer(n + 1)
+                u.GetWindowTextW(h, b, n + 1)
+                out.append(b.value)
+        return True
+    u.EnumWindows(proto(cb), 0)
+    return out
+
+
+def hero_state(cfg: dict) -> str:
+    titles = top_window_titles()
+    if not WIN:
+        return "알 수 없음 (Windows 아님)"
+    main_kw = get_val(cfg, "autostart.main_window_keyword") or "영웅문"
+    if not any(main_kw in t for t in titles):
+        return "꺼짐"
+    # 차트 창은 영웅문 본창 안(MDI)이라 위 목록에 안 나올 수 있어 win 모듈로 확인
+    try:
+        import win
+        if win.find_chart_window(cfg.get("window_keyword", "[0600]")):
+            return "실행 중 (차트 창 있음)"
+    except Exception:
+        pass
+    return "실행 중"
+
+
+# ------------------------------------------------------------------ 화면
+ANSI = re.compile(r"\x1b\[([0-9;]*)m")
+
+
+class App:
+    def __init__(self, root: tk.Tk):
+        self.root = root
+        self.q: queue.Queue = queue.Queue()
+        self.job: subprocess.Popen | None = None
+        self.job_name = ""
+        self.job_then = None
+        self.job_started = 0.0
+        self.status: dict = {}
+        self.tail_path: Path | None = None
+        self.tail_pos = 0
+        self.vars: dict[str, tk.StringVar] = {}
+
+        root.title("영웅문 패턴 알림 제어판" + ("" if is_admin() else "  (관리자 아님)"))
+        root.geometry("1180x800")
+        root.minsize(900, 600)
+        try:
+            ttk.Style().theme_use("vista" if WIN else "clam")
+        except tk.TclError:
+            pass
+        self.font = ("맑은 고딕", 10) if WIN else ("TkDefaultFont", 10)
+        self.mono = ("맑은 고딕", 9) if WIN else ("TkFixedFont", 9)
+        ttk.Style().configure(".", font=self.font)
+        ttk.Style().configure("Big.TButton", font=(self.font[0], 11, "bold"), padding=6)
+
+        self._status_bar()
+        pane = ttk.PanedWindow(root, orient=tk.VERTICAL)
+        pane.pack(fill=tk.BOTH, expand=True, padx=6, pady=(0, 6))
+        self.nb = ttk.Notebook(pane)
+        pane.add(self.nb, weight=3)
+        self._tab_run()
+        self._tab_test()
+        self._tab_stocks()
+        self._tab_settings()
+        self._tab_tools()
+        self._tab_logs()
+        pane.add(self._output_frame(pane), weight=2)
+        root.after(50, lambda: pane.sashpos(0, 470))
+
+        root.protocol("WM_DELETE_WINDOW", self.on_close)
+        root.after(100, self.pump)
+        root.after(500, self.refresh_status)
+        root.after(1000, self.tail_tick)
+        if not is_admin() and WIN:
+            self.out("⚠ 관리자 권한이 아닙니다. 영웅문(관리자)에 클릭·입력이 막힐 수 있으니 gui.bat 으로 여세요.\n", "err")
+        self.out(f"제어판 시작 ({BASE})\n", "dim")
+
+    # ---------------------------------------------------------- 위: 상태 줄
+    def _status_bar(self):
+        f = ttk.Frame(self.root, padding=(8, 6))
+        f.pack(fill=tk.X)
+        self.st_alert = ttk.Label(f, text="알림: 확인 중…", font=(self.font[0], 11, "bold"))
+        self.st_alert.pack(side=tk.LEFT, padx=(0, 18))
+        self.st_hero = ttk.Label(f, text="영웅문: …")
+        self.st_hero.pack(side=tk.LEFT, padx=(0, 18))
+        self.st_auto = ttk.Label(f, text="자동 시작: …")
+        self.st_auto.pack(side=tk.LEFT, padx=(0, 18))
+        self.st_bot = ttk.Label(f, text="명령봇: …")
+        self.st_bot.pack(side=tk.LEFT, padx=(0, 18))
+        ttk.Button(f, text="새로고침", command=lambda: self.refresh_status(force=True)).pack(side=tk.RIGHT)
+        self.st_time = ttk.Label(f, text="")
+        self.st_time.pack(side=tk.RIGHT, padx=8)
+
+    def refresh_status(self, force: bool = False):
+        def work():
+            s = {}
+            try:
+                cfg = load_cfg()
+            except Exception as e:
+                cfg = {}
+                s["cfg_err"] = str(e)
+            s["alert"] = read_pid("alert.pid")
+            s["bot"] = read_pid("discord_bot.pid")
+            try:
+                s["hero"] = hero_state(cfg)
+            except Exception as e:
+                s["hero"] = f"확인 실패 ({e})"
+            now = time.time()
+            if force or now - self.status.get("_tasks_at", 0) > 60:
+                s["tasks"] = {n: task_exists(n) for n in (TASK_ALERT, TASK_CHECK, TASK_BOT, TASK_GUI)}
+                s["_tasks_at"] = now
+            self.q.put(("status", s))
+        threading.Thread(target=work, daemon=True).start()
+        if not force:
+            self.root.after(5000, self.refresh_status)
+
+    def show_status(self, s: dict):
+        self.status.update(s)
+        pid = self.status.get("alert")
+        self.st_alert.configure(text=f"● 알림 실행 중 (PID {pid})" if pid else "○ 알림 꺼짐",
+                                foreground="#0a7d2c" if pid else "#b00020")
+        self.st_hero.configure(text="영웅문: " + str(self.status.get("hero", "")))
+        t = self.status.get("tasks") or {}
+        self.st_auto.configure(text="자동 시작: " + ("켜짐" if t.get(TASK_ALERT) else "꺼짐") +
+                               (" (+08:30 점검)" if t.get(TASK_CHECK) else ""))
+        self.st_bot.configure(text="명령봇: " + ("실행 중" if self.status.get("bot") else "꺼짐") +
+                              (" / 자동 시작" if t.get(TASK_BOT) else ""))
+        self.st_time.configure(text=dt.datetime.now().strftime("%H:%M:%S"))
+        if hasattr(self, "task_labels"):
+            for n, lab in self.task_labels.items():
+                lab.configure(text="등록됨" if t.get(n) else "없음",
+                              foreground="#0a7d2c" if t.get(n) else "#666")
+        if s.get("cfg_err"):
+            self.out(f"config.yaml 읽기 오류: {s['cfg_err']}\n", "err")
+
+    # ---------------------------------------------------------- 아래: 실행 출력
+    def _output_frame(self, parent):
+        f = ttk.Frame(parent)
+        top = ttk.Frame(f)
+        top.pack(fill=tk.X, pady=(4, 2))
+        self.job_label = ttk.Label(top, text="실행 출력 (작업 없음)", font=(self.font[0], 10, "bold"))
+        self.job_label.pack(side=tk.LEFT)
+        ttk.Button(top, text="지우기", command=lambda: self.text_out.delete("1.0", tk.END)).pack(side=tk.RIGHT)
+        self.stop_btn = ttk.Button(top, text="■ 작업 중지", command=self.stop_job, state=tk.DISABLED)
+        self.stop_btn.pack(side=tk.RIGHT, padx=6)
+        self.text_out = self._text(f)
+        return f
+
+    def _text(self, parent) -> tk.Text:
+        box = ttk.Frame(parent)
+        box.pack(fill=tk.BOTH, expand=True)
+        t = tk.Text(box, wrap=tk.WORD, font=self.mono, height=8, bg="#1e1e1e", fg="#dcdcdc", insertbackground="white",
+                    undo=False)
+        sb = ttk.Scrollbar(box, command=t.yview)
+        t.configure(yscrollcommand=sb.set)
+        sb.pack(side=tk.RIGHT, fill=tk.Y)
+        t.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        t.tag_configure("red", foreground="#ff5c5c")
+        t.tag_configure("err", foreground="#ff5c5c")
+        t.tag_configure("warn", foreground="#f0c674")
+        t.tag_configure("star", foreground="#7ee787", font=(self.mono[0], self.mono[1], "bold"))
+        t.tag_configure("dim", foreground="#8a8a8a")
+        t.tag_configure("head", foreground="#79c0ff")
+        return t
+
+    def write(self, t: tk.Text, line: str, tag: str | None = None, follow: bool = True):
+        """ANSI 빨강(quick_judge 통과 수치)과 ERROR/WARNING/★ 줄 색을 입혀 넣는다."""
+        base = tag
+        if base is None:
+            if " ERROR " in line or "Traceback" in line or "❌" in line:
+                base = "err"
+            elif " WARNING " in line or "⚠" in line:
+                base = "warn"
+            elif "★" in line or "✅" in line:
+                base = "star"
+            elif line.startswith(("=====", "[", "---")):
+                base = "head"
+        at_end = t.yview()[1] > 0.999
+        pos, cur = 0, base
+        for m in ANSI.finditer(line):
+            if m.start() > pos:
+                t.insert(tk.END, line[pos:m.start()], cur or ())
+            codes = m.group(1).split(";")
+            if any(c in ("31", "91") for c in codes):
+                cur = "red"
+            elif "0" in codes or m.group(1) == "":
+                cur = base
+            pos = m.end()
+        t.insert(tk.END, line[pos:], cur or ())
+        n = int(t.index("end-1c").split(".")[0])
+        if n > 20000:
+            t.delete("1.0", f"{n - 15000}.0")
+        if follow and at_end:
+            t.see(tk.END)
+
+    def out(self, line: str, tag: str | None = None):
+        self.write(self.text_out, line, tag)
+
+    # ---------------------------------------------------------- 작업 실행
+    def run_job(self, title: str, script: str, args: list[str] | None = None, confirm_busy: bool = False,
+                then=None):
+        """스크립트를 창 없이 실행하고 출력을 아래 칸에 보여 준다 (한 번에 하나). then(종료코드) 는 끝난 뒤."""
+        if self.job and self.job.poll() is None:
+            messagebox.showwarning("작업 중", f"'{self.job_name}' 이(가) 아직 실행 중입니다.\n끝나거나 [작업 중지] 뒤에 다시 누르세요.")
+            return
+        if confirm_busy and self.status.get("alert") and self._market_busy():
+            if not messagebox.askyesno("알림 실행 중", "장중에 알림 프로그램이 돌고 있습니다.\n"
+                                       "시험이 같은 영웅문 차트를 움직여 알림 캡처와 겹칠 수 있습니다.\n그래도 할까요?"):
+                return
+        args = args or []
+        env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
+        cmd = [PY, "-u", str(BASE / script), *args]
+        self.text_out.insert(tk.END, "\n")
+        self.out(f"===== {title}  ({dt.datetime.now():%H:%M:%S})  python {script} {' '.join(args)}\n", "head")
+        try:
+            self.job = subprocess.Popen(cmd, cwd=str(BASE), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                        stdin=subprocess.DEVNULL, env=env, creationflags=NO_WINDOW)
+        except Exception as e:
+            self.out(f"실행 실패: {e}\n", "err")
+            self.job = None
+            return
+        self.job_name, self.job_started, self.job_then = title, time.time(), then
+        self.job_label.configure(text=f"실행 중: {title}")
+        self.stop_btn.configure(state=tk.NORMAL)
+        threading.Thread(target=self._reader, args=(self.job,), daemon=True).start()
+
+    def _reader(self, p: subprocess.Popen):
+        for raw in iter(p.stdout.readline, b""):
+            self.q.put(("out", raw.decode("utf-8", errors="replace").replace("\r\n", "\n")))
+        rc = p.wait()
+        self.q.put(("end", rc))
+
+    def stop_job(self):
+        if self.job and self.job.poll() is None:
+            self.out(f"\n[중지] {self.job_name}\n", "warn")
+            kill_tree(self.job.pid)
+
+    def console(self, bat: str, *args: str):
+        """입력이 필요한 도구는 따로 검은 창(bat)으로 (번호 고르기, 카운트다운 등)."""
+        if not WIN:
+            self.out(f"(Windows 에서만) {bat}\n", "warn")
+            return
+        subprocess.Popen(["cmd", "/c", str(BASE / bat), *args], cwd=str(BASE), creationflags=NEW_CONSOLE)
+        self.out(f"새 창에서 실행: {bat} {' '.join(args)}\n", "dim")
+
+    def pump(self):
+        try:
+            while True:
+                kind, val = self.q.get_nowait()
+                if kind == "out":
+                    self.out(val)
+                elif kind == "end":
+                    took = time.time() - self.job_started
+                    self.out(f"===== 끝: {self.job_name} (종료 코드 {val}, {took:.0f}초)\n",
+                             "head" if val == 0 else "err")
+                    self.job_label.configure(text=f"실행 출력 (마지막: {self.job_name})")
+                    self.stop_btn.configure(state=tk.DISABLED)
+                    self.refresh_status(force=True)
+                    then, self.job_then = self.job_then, None
+                    if then:
+                        then(val)
+                elif kind == "status":
+                    self.show_status(val)
+                elif kind == "msg":
+                    self.out(val[0], val[1])
+                elif kind == "alerts":
+                    self._fill_alerts(val)
+                elif kind == "call":
+                    val()
+        except queue.Empty:
+            pass
+        self.root.after(100, self.pump)
+
+    def bg(self, fn, done_msg: str | None = None):
+        """오래 걸리는 짧은 명령(schtasks 등)을 화면이 멈추지 않게."""
+        def work():
+            try:
+                r = fn()
+                if r:
+                    self.q.put(("msg", (str(r) + "\n", None)))
+                elif done_msg:
+                    self.q.put(("msg", (done_msg + "\n", None)))
+            except Exception as e:
+                self.q.put(("msg", (f"오류: {e}\n", "err")))
+            self.refresh_status(force=True)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _market_busy(self) -> bool:
+        try:
+            cfg = load_cfg()
+        except Exception:
+            cfg = {}
+        now = dt.datetime.now()
+        hm = now.strftime("%H:%M")
+        return now.weekday() < 5 and str(cfg.get("market_open", "09:00")) <= hm <= str(cfg.get("market_close", "15:30"))
+
+    # ---------------------------------------------------------- 탭: 운영
+    def _tab_run(self):
+        f = ttk.Frame(self.nb, padding=10)
+        self.nb.add(f, text="  운영  ")
+        g = ttk.LabelFrame(f, text="알림 프로그램 (alert.py)", padding=10)
+        g.pack(fill=tk.X)
+        ttk.Button(g, text="▶ 알림 시작", style="Big.TButton", command=self.start_alert).pack(side=tk.LEFT, padx=4)
+        ttk.Button(g, text="■ 알림 중지", style="Big.TButton", command=self.stop_alert).pack(side=tk.LEFT, padx=4)
+        ttk.Button(g, text="↻ 재시작", command=self.restart_alert).pack(side=tk.LEFT, padx=4)
+        ttk.Button(g, text="알림 로그 보기", command=lambda: self.open_log("alert.log")).pack(side=tk.LEFT, padx=16)
+        ttk.Label(g, text="창 없이 따로 돌아서 이 제어판을 닫아도 계속 돕니다.\n"
+                          "평일 alert.end_time 에 스스로 끝납니다.", foreground="#555").pack(side=tk.LEFT, padx=10)
+
+        g2 = ttk.LabelFrame(f, text="영웅문", padding=10)
+        g2.pack(fill=tk.X, pady=8)
+        ttk.Button(g2, text="영웅문 실행·로그인", command=lambda: self.run_job("영웅문 로그인", "autostart.py", ["login"])
+                   ).pack(side=tk.LEFT, padx=4)
+        ttk.Button(g2, text="영웅문 로그인 → 알림 시작", command=self.morning_check).pack(side=tk.LEFT, padx=4)
+        ttk.Button(g2, text="열린 창 목록", command=lambda: self.run_job("창 목록", "autostart.py", ["windows"])
+                   ).pack(side=tk.LEFT, padx=4)
+
+        g3 = ttk.LabelFrame(f, text="오늘 보낸 알림", padding=10)
+        g3.pack(fill=tk.BOTH, expand=True)
+        bar = ttk.Frame(g3)
+        bar.pack(fill=tk.X)
+        ttk.Button(bar, text="새로고침", command=self.load_alerts).pack(side=tk.LEFT)
+        ttk.Button(bar, text="알림 DB (오늘)", command=lambda: self.run_job("알림 DB", "alert_db.py")).pack(side=tk.LEFT, padx=4)
+        ttk.Button(bar, text="알림 DB → CSV", command=lambda: self.run_job("알림 DB CSV", "alert_db.py", ["--csv"])
+                   ).pack(side=tk.LEFT, padx=4)
+        ttk.Button(bar, text="시험 알림 DB (오늘)", command=lambda: self.run_job("시험 알림 DB", "alert_db.py", ["--test"])
+                   ).pack(side=tk.LEFT, padx=4)
+        ttk.Button(bar, text="오늘 캡처 폴더", command=self.open_today).pack(side=tk.LEFT, padx=4)
+        self.alerts_list = tk.Listbox(g3, height=6, font=self.mono)
+        self.alerts_list.pack(fill=tk.BOTH, expand=True, pady=(6, 0))
+        self.root.after(1500, self.load_alerts)
+
+    def start_alert(self):
+        if self.status.get("alert") or read_pid("alert.pid"):
+            self.out("알림은 이미 실행 중입니다.\n", "warn")
+            return
+        root = root_dir()
+        root.mkdir(parents=True, exist_ok=True)
+        if not WIN:
+            self.out("(Windows 에서만 실행)\n", "warn")
+            return
+        con = open(root / "alert_console.log", "a", encoding="utf-8")
+        con.write(f"\n===== {dt.datetime.now():%Y-%m-%d %H:%M:%S} 제어판에서 시작\n")
+        con.flush()
+        env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
+        subprocess.Popen([PY, "-u", str(BASE / "alert.py")], cwd=str(BASE), stdout=con, stderr=subprocess.STDOUT,
+                         stdin=subprocess.DEVNULL, env=env, creationflags=NO_WINDOW | NEW_GROUP)
+        con.close()
+        self.out("알림 시작 → '로그 보기' 탭에서 alert.log 를 띄웠습니다.\n", "star")
+        self.open_log("alert.log")
+        self.root.after(3000, lambda: self.refresh_status(force=True))
+
+    def stop_alert(self, quiet: bool = False) -> bool:
+        pid = read_pid("alert.pid")
+        if not pid:
+            if not quiet:
+                self.out("알림이 실행 중이 아닙니다.\n", "warn")
+            return False
+        if not quiet and not messagebox.askyesno("알림 중지", f"알림 프로그램(PID {pid})을 중지할까요?"):
+            return False
+        kill_tree(pid)
+        (root_dir() / "alert.pid").unlink(missing_ok=True)
+        self.out(f"알림 중지 (PID {pid})\n", "warn")
+        self.refresh_status(force=True)
+        return True
+
+    def restart_alert(self):
+        self.stop_alert(quiet=True)
+        self.root.after(2000, self.start_alert)
+
+    def morning_check(self):
+        if read_pid("alert.pid"):
+            self.out("알림이 이미 실행 중이라 로그인 점검만 합니다.\n", "dim")
+            self.run_job("영웅문 로그인", "autostart.py", ["login"])
+            return
+        def after(rc):
+            if rc == 0:
+                self.start_alert()
+            else:
+                self.out("로그인 실패라 알림은 시작하지 않았습니다 (autostart.log 확인).\n", "err")
+        self.run_job("영웅문 로그인", "autostart.py", ["login"], then=after)
+
+    def load_alerts(self):
+        def work():
+            try:
+                p = root_dir() / "alerts" / "sent.json"
+                data = {}
+                if p.exists():
+                    data = json.loads(p.read_text(encoding="utf-8")).get(dt.date.today().isoformat()) or {}
+                rows = []
+                for code, ents in data.items():
+                    if code == "_notes":
+                        continue
+                    for e in ents if isinstance(ents, list) else [ents]:
+                        rows.append(f"{str(e.get('sent_at', ''))[11:16]}  {code} {e.get('name', '')}  "
+                                    f"패턴 {e.get('pattern', '')}  {e.get('bar_no', '')}봉째  "
+                                    f"{e.get('price', '')} {e.get('pct', '')}")
+                self.q.put(("alerts", sorted(rows) or ["(오늘 보낸 알림 없음)"]))
+            except Exception as e:
+                self.q.put(("alerts", [f"읽기 실패: {e}"]))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _fill_alerts(self, rows):
+        self.alerts_list.delete(0, tk.END)
+        for r in rows:
+            self.alerts_list.insert(tk.END, r)
+
+    def open_today(self):
+        p = root_dir() / dt.date.today().isoformat()
+        self.open_path(p if p.exists() else root_dir())
+
+    def open_path(self, p: Path):
+        try:
+            if WIN:
+                os.startfile(str(p))
+            else:
+                self.out(f"열기: {p}\n", "dim")
+        except Exception as e:
+            self.out(f"열기 실패 {p}: {e}\n", "err")
+
+    # ---------------------------------------------------------- 탭: 시험
+    def _tab_test(self):
+        f = ttk.Frame(self.nb, padding=10)
+        self.nb.add(f, text="  시험  ")
+        o = ttk.LabelFrame(f, text="시험 옵션", padding=10)
+        o.pack(fill=tk.X)
+        self.t_max = tk.StringVar(value="0")
+        self.t_nosend = tk.BooleanVar(value=False)
+        self.t_source = tk.StringVar(value="condition")
+        self.t_codes = tk.StringVar()
+        self.t_bar = tk.StringVar()
+        self.t_at = tk.StringVar()
+        r = 0
+        ttk.Label(o, text="최대 종목 수 (0=전부)").grid(row=r, column=0, sticky="w")
+        ttk.Spinbox(o, from_=0, to=200, textvariable=self.t_max, width=6).grid(row=r, column=1, sticky="w", padx=6)
+        ttk.Checkbutton(o, text="알림 안 보냄 (판정만)", variable=self.t_nosend).grid(row=r, column=2, sticky="w", padx=12)
+        ttk.Label(o, text="종목 출처").grid(row=r, column=3, sticky="e")
+        ttk.Combobox(o, textvariable=self.t_source, values=["condition", "watchlist", "both", "db", "condition,db"],
+                     width=11, state="readonly").grid(row=r, column=4, sticky="w", padx=6)
+        r += 1
+        ttk.Label(o, text="종목코드 (쉼표, 비우면 출처대로)").grid(row=r, column=0, sticky="w", pady=4)
+        ttk.Entry(o, textvariable=self.t_codes, width=28).grid(row=r, column=1, columnspan=2, sticky="w", padx=6)
+        ttk.Label(o, text="기준 봉 HHMM (비우면 자동)").grid(row=r, column=3, sticky="e")
+        ttk.Entry(o, textvariable=self.t_bar, width=8).grid(row=r, column=4, sticky="w", padx=6)
+        r += 1
+        ttk.Label(o, text="시작 시각 HH:MM (전체 시험만, 비우면 바로)").grid(row=r, column=0, sticky="w")
+        ttk.Entry(o, textvariable=self.t_at, width=8).grid(row=r, column=1, sticky="w", padx=6)
+        self.t_dbday = tk.StringVar()
+        ttk.Label(o, text="종목 DB 날짜 (출처 db, 비우면 오늘)").grid(row=r, column=3, sticky="e")
+        ttk.Entry(o, textvariable=self.t_dbday, width=11).grid(row=r, column=4, sticky="w", padx=6)
+        r += 1
+        ttk.Label(o, text="보낸 [시험] 알림은 운영 알림 DB 와 따로 시험 알림 DB(captures/alerts_test.db)에 기록합니다.",
+                  foreground="#555").grid(row=r, column=0, columnspan=5, sticky="w", pady=(4, 0))
+
+        b = ttk.LabelFrame(f, text="영웅문으로 시험 (관리자 권한 필요)", padding=10)
+        b.pack(fill=tk.X, pady=8)
+        ttk.Button(b, text="▶ 전체 흐름 시험", style="Big.TButton", command=lambda: self.test_full(False)).grid(row=0, column=0, padx=4, sticky="we")
+        ttk.Label(b, text="로그인 → 조건검색·차트 창 열기 → 모니터 점검 → 판정·[시험] 알림 (full_test)").grid(row=0, column=1, sticky="w")
+        ttk.Button(b, text="창·모니터 점검만", command=lambda: self.test_full(True)).grid(row=1, column=0, padx=4, pady=3, sticky="we")
+        ttk.Label(b, text="1~4단계만, 캡처·판정 없이 (full_test --check)").grid(row=1, column=1, sticky="w")
+        ttk.Button(b, text="한 바퀴 시험", command=self.test_round).grid(row=2, column=0, padx=4, sticky="we")
+        ttk.Label(b, text="창은 열려 있다고 보고 종목마다 캡처 → 판정 → [시험] 알림 (test_run, 판정기록.txt)").grid(row=2, column=1, sticky="w")
+        ttk.Button(b, text="조건검색만 읽기", command=lambda: self.run_job("조건검색 읽기", "condition_list.py", confirm_busy=True)
+                   ).grid(row=3, column=0, padx=4, pady=3, sticky="we")
+        ttk.Label(b, text="[0150] 조건식 검색 결과 종목 목록만 (condition_test)").grid(row=3, column=1, sticky="w")
+
+        c = ttk.LabelFrame(f, text="알림 채널·그림 판정 (영웅문 필요 없음)", padding=10)
+        c.pack(fill=tk.X)
+        ttk.Button(c, text="Slack 시험", command=lambda: self.run_job("Slack 시험", "slack_notify.py")).pack(side=tk.LEFT, padx=4)
+        ttk.Button(c, text="디스코드 시험", command=lambda: self.run_job("디스코드 시험", "discord_notify.py")).pack(side=tk.LEFT, padx=4)
+        ttk.Button(c, text="카카오 시험", command=lambda: self.run_job("카카오 시험", "kakao_notify.py", ["test"])).pack(side=tk.LEFT, padx=4)
+        ttk.Separator(c, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=10)
+        self.j_send = tk.BooleanVar(value=False)
+        ttk.Button(c, text="차트 그림 판정…", command=self.judge_files).pack(side=tk.LEFT, padx=4)
+        ttk.Checkbutton(c, text="패턴이면 [시뮬] 알림 보내기", variable=self.j_send).pack(side=tk.LEFT, padx=4)
+
+    def _test_args(self, full: bool) -> list[str] | None:
+        a: list[str] = []
+        try:
+            n = int(self.t_max.get() or 0)
+        except ValueError:
+            messagebox.showerror("옵션", "최대 종목 수는 숫자로")
+            return None
+        if n:
+            a += ["--max", str(n)]
+        if self.t_nosend.get():
+            a.append("--no-send")
+        a += ["--source", self.t_source.get()]
+        dbday = self.t_dbday.get().strip()
+        if dbday and "db" in self.t_source.get():
+            try:
+                import stock_db
+                a += ["--db-day", stock_db.norm_day(dbday)]
+            except ValueError as e:
+                messagebox.showerror("옵션", str(e))
+                return None
+        codes = re.sub(r"\s+", "", self.t_codes.get())
+        if codes:
+            a += ["--codes", codes]
+        bar = self.t_bar.get().strip()
+        if bar:
+            if not re.fullmatch(r"\d{4}", bar):
+                messagebox.showerror("옵션", "기준 봉은 HHMM 네 자리 (예 1530)")
+                return None
+            a += ["--bar", bar]
+        at = self.t_at.get().strip()
+        if full and at:
+            if not re.fullmatch(r"\d{1,2}:\d{2}", at):
+                messagebox.showerror("옵션", "시작 시각은 HH:MM (예 16:30)")
+                return None
+            a += ["--at", at]
+        return a
+
+    def test_full(self, check: bool):
+        a = self._test_args(True)
+        if a is None:
+            return
+        if check:
+            a = ["--check"] + [x for x in a if x == "--no-send"]
+        self.run_job("창·모니터 점검" if check else "전체 흐름 시험", "full_test.py", a, confirm_busy=True)
+
+    def test_round(self):
+        a = self._test_args(False)
+        if a is not None:
+            self.run_job("한 바퀴 시험", "test_run.py", a, confirm_busy=True)
+
+    def pick_and_run(self, title: str, script: str):
+        files = filedialog.askopenfilenames(title=title + ": 차트 그림 고르기", initialdir=str(root_dir()),
+                                            filetypes=[("그림", "*.png *.jpg *.jpeg *.bmp"), ("모든 파일", "*.*")])
+        if files:
+            self.run_job(title, script, list(files))
+
+    def judge_files(self):
+        files = filedialog.askopenfilenames(title="판정할 차트 그림", initialdir=str(root_dir()),
+                                            filetypes=[("그림", "*.png *.jpg *.jpeg *.bmp"), ("모든 파일", "*.*")])
+        if files:
+            self.run_job("그림 판정", "quick_judge.py", list(files) + (["--send"] if self.j_send.get() else []))
+
+    # ---------------------------------------------------------- 탭: 종목 DB
+    def _tab_stocks(self):
+        import stock_db
+        f = ttk.Frame(self.nb, padding=10)
+        self.nb.add(f, text="  종목 DB  ")
+        top = ttk.Frame(f)
+        top.pack(fill=tk.X)
+        ttk.Label(top, text="날짜").pack(side=tk.LEFT)
+        self.s_day = tk.StringVar(value=dt.date.today().isoformat())
+        e = ttk.Entry(top, textvariable=self.s_day, width=11)
+        e.pack(side=tk.LEFT, padx=4)
+        e.bind("<Return>", lambda _e: self.stocks_load())
+        ttk.Button(top, text="◀", width=3, command=lambda: self.stocks_shift(-1)).pack(side=tk.LEFT)
+        ttk.Button(top, text="▶", width=3, command=lambda: self.stocks_shift(1)).pack(side=tk.LEFT)
+        ttk.Button(top, text="오늘", command=lambda: self.stocks_goto(dt.date.today())).pack(side=tk.LEFT, padx=4)
+        ttk.Button(top, text="다음 평일", command=lambda: self.stocks_goto(stock_db.next_weekday(dt.date.today()))
+                   ).pack(side=tk.LEFT)
+        ttk.Button(top, text="보기", command=self.stocks_load).pack(side=tk.LEFT, padx=8)
+        self.s_src = ttk.Label(top, text="", foreground="#555")
+        self.s_src.pack(side=tk.LEFT, padx=12)
+
+        body = ttk.Frame(f)
+        body.pack(fill=tk.BOTH, expand=True, pady=6)
+        # 왼쪽: 등록된 날짜
+        lf = ttk.LabelFrame(body, text="등록된 날짜", padding=4)
+        lf.pack(side=tk.LEFT, fill=tk.Y)
+        self.s_days = tk.Listbox(lf, width=18, font=self.mono, exportselection=False)
+        self.s_days.pack(fill=tk.Y, expand=True)
+        self.s_days.bind("<<ListboxSelect>>", self._stocks_pick_day)
+        # 가운데: 그 날짜 등록 종목
+        mf = ttk.LabelFrame(body, text="이 날짜의 판정 종목", padding=4)
+        mf.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=6)
+        cols = ("code", "name", "how", "pct")
+        self.s_tree = ttk.Treeview(mf, columns=cols, show="headings", height=10, selectmode="extended")
+        for c, t, w in zip(cols, ("코드", "종목명", "등록", "등락률"), (70, 140, 110, 70)):
+            self.s_tree.heading(c, text=t)
+            self.s_tree.column(c, width=w, anchor="w" if c in ("name", "how") else "center")
+        self.s_tree.pack(fill=tk.BOTH, expand=True)
+        mb = ttk.Frame(mf)
+        mb.pack(fill=tk.X, pady=(4, 0))
+        ttk.Button(mb, text="선택 지우기", command=self.stocks_remove).pack(side=tk.LEFT)
+        ttk.Button(mb, text="이 날짜 전부 지우기", command=lambda: self.stocks_remove(all_=True)).pack(side=tk.LEFT, padx=4)
+        ttk.Label(mb, text="복사해 올 날짜").pack(side=tk.LEFT, padx=(12, 2))
+        self.s_copy = tk.StringVar()
+        ttk.Entry(mb, textvariable=self.s_copy, width=11).pack(side=tk.LEFT)
+        ttk.Button(mb, text="→ 이 날짜로 복사", command=self.stocks_copy).pack(side=tk.LEFT, padx=4)
+        # 오른쪽: 등록하기
+        rf = ttk.Frame(body)
+        rf.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        g1 = ttk.LabelFrame(rf, text="오늘 급등 종목 조회 (네이버 증권, 장중이면 지금 기준)", padding=6)
+        g1.pack(fill=tk.BOTH, expand=True)
+        r1 = ttk.Frame(g1)
+        r1.pack(fill=tk.X)
+        ttk.Label(r1, text="기준 %").pack(side=tk.LEFT)
+        self.s_pct = tk.StringVar(value="15")
+        ttk.Entry(r1, textvariable=self.s_pct, width=5).pack(side=tk.LEFT, padx=4)
+        ttk.Label(r1, text="이상").pack(side=tk.LEFT)
+        ttk.Button(r1, text="조회", command=self.stocks_surge).pack(side=tk.LEFT, padx=8)
+        self.s_res = ttk.Treeview(g1, columns=("code", "name", "pct"), show="headings", height=7, selectmode="extended")
+        for c, t, w in (("code", "코드", 70), ("name", "종목명", 140), ("pct", "등락률", 70)):
+            self.s_res.heading(c, text=t)
+            self.s_res.column(c, width=w, anchor="w" if c == "name" else "center")
+        self.s_res.pack(fill=tk.BOTH, expand=True, pady=4)
+        r2 = ttk.Frame(g1)
+        r2.pack(fill=tk.X)
+        ttk.Button(r2, text="선택 등록", command=lambda: self.stocks_add_surge(False)).pack(side=tk.LEFT)
+        ttk.Button(r2, text="전부 등록", command=lambda: self.stocks_add_surge(True)).pack(side=tk.LEFT, padx=4)
+        ttk.Label(r2, text="→ 위 '날짜'에 등록 (장 마감 뒤 다음 날 판정용이면 [다음 평일] 먼저)",
+                  foreground="#555").pack(side=tk.LEFT, padx=6)
+        g2 = ttk.LabelFrame(rf, text="종목 직접 등록", padding=6)
+        g2.pack(fill=tk.X, pady=(6, 0))
+        self.s_codes = tk.StringVar()
+        ttk.Entry(g2, textvariable=self.s_codes, width=34).pack(side=tk.LEFT)
+        ttk.Button(g2, text="등록", command=self.stocks_add_manual).pack(side=tk.LEFT, padx=4)
+        ttk.Label(g2, text="006920 065440:이루온  (쉼표·띄어쓰기)", foreground="#555").pack(side=tk.LEFT, padx=4)
+        self.s_found: list[dict] = []
+        self.root.after(400, self.stocks_load)
+
+    def _sdb(self):
+        import stock_db
+        return stock_db, stock_db.StockDB.from_config(load_cfg())
+
+    def _sday(self) -> str | None:
+        import stock_db
+        try:
+            d = stock_db.norm_day(self.s_day.get())
+        except ValueError as e:
+            messagebox.showerror("날짜", str(e))
+            return None
+        self.s_day.set(d)
+        return d
+
+    def stocks_goto(self, d: dt.date):
+        self.s_day.set(d.isoformat())
+        self.stocks_load()
+
+    def stocks_shift(self, n: int):
+        d = self._sday()
+        if d:
+            self.stocks_goto(dt.date.fromisoformat(d) + dt.timedelta(days=n))
+
+    def _stocks_pick_day(self, _e=None):
+        sel = self.s_days.curselection()
+        if sel:
+            self.s_day.set(self.s_days.get(sel[0]).split()[0])
+            self.stocks_load()
+
+    def stocks_load(self):
+        d = self._sday()
+        if not d:
+            return
+        try:
+            sdb, db = self._sdb()
+            cfg = load_cfg()
+            rows, days = db.rows(d), db.days()
+        except Exception as e:
+            self.out(f"종목 DB 읽기 실패: {e}\n", "err")
+            return
+        self.s_tree.delete(*self.s_tree.get_children())
+        for r in rows:
+            how = {"surge": f"급등 {r['ref_day'] or ''}", "manual": "직접", "copy": f"복사 {r['ref_day'] or ''}"
+                   }.get(r["how"], r["how"] or "")
+            self.s_tree.insert("", tk.END, iid=r["code"], values=(r["code"], r["name"] or "", how,
+                               "" if r["pct"] is None else f"{r['pct']:+.1f}%"))
+        self.s_days.delete(0, tk.END)
+        for day, n in days:
+            self.s_days.insert(tk.END, f"{day}  {n:>3}")
+            if day == d:
+                self.s_days.selection_set(tk.END)
+        if not getattr(self, "_s_pct_set", False):
+            self._s_pct_set = True
+            self.s_pct.set(show_val((cfg.get("stock_db") or {}).get("surge_pct") or 15))
+        src = sdb.source_set(cfg.get("stock_source", "condition"))
+        self.s_src.configure(text=f"{d}: {len(rows)}종목.  지금 종목 출처 = {cfg.get('stock_source', 'condition')}"
+                             + ("" if "db" in src else "  (운영에 쓰려면 설정 탭에서 종목 출처를 db 또는 condition,db 로)"),
+                             foreground="#555" if "db" in src else "#b35900")
+
+    def stocks_surge(self):
+        try:
+            pct = float(self.s_pct.get())
+        except ValueError:
+            messagebox.showerror("급등 조회", "기준 %는 숫자로")
+            return
+        self.out(f"오늘 {pct:g}% 이상 급등 종목 조회 중 (네이버)…\n", "dim")
+
+        def work():
+            try:
+                sdb, _ = self._sdb()
+                lst, _src = sdb.find_surge(dt.date.today().isoformat(), load_cfg(), pct)
+                self.q.put(("call", lambda: self._show_surge(lst, pct)))
+            except Exception as e:
+                self.q.put(("msg", (f"급등 조회 실패: {e}\n", "err")))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _show_surge(self, lst: list[dict], pct: float):
+        self.s_found = lst
+        self.s_res.delete(*self.s_res.get_children())
+        for x in lst:
+            self.s_res.insert("", tk.END, iid=x["code"], values=(x["code"], x["name"], f"{x['pct']:+.2f}%"))
+        self.out(f"오늘 {pct:g}% 이상 급등 {len(lst)}종목 (스팩·ETF·우선주 뺌)\n", "star")
+
+    def stocks_add_surge(self, all_: bool):
+        d = self._sday()
+        if not d:
+            return
+        sel = set(self.s_res.selection())
+        items = [x for x in self.s_found if all_ or x["code"] in sel]
+        if not items:
+            messagebox.showinfo("등록", "먼저 [조회] 하고 종목을 고르세요." if not all_ else "조회된 종목이 없습니다.")
+            return
+        _, db = self._sdb()
+        n, o = db.add(d, items, how="surge", ref_day=dt.date.today().isoformat())
+        self.out(f"{d} 판정 종목 등록 (오늘 급등): 새로 {n}, 이미 있음 {o}\n", "star")
+        self.stocks_load()
+
+    def stocks_add_manual(self):
+        d = self._sday()
+        if not d:
+            return
+        toks = [t for t in re.split(r"[\s,]+", self.s_codes.get().strip()) if t]
+        if not toks:
+            return
+        self.s_codes.set("")
+
+        def work():           # 이름 찾기(네이버)가 느릴 수 있어 화면이 멈추지 않게
+            try:
+                sdb, db = self._sdb()
+                items = sdb.fill_names([tuple(t.partition(":")[::2]) for t in toks], db)
+                n, o = db.add(d, items, how="manual")
+                self.q.put(("msg", (f"{d} 직접 등록: 새로 {n}, 이미 있음 {o}\n", "star")))
+            except Exception as e:
+                self.q.put(("msg", (f"등록 실패: {e}\n", "err")))
+            self.q.put(("call", self.stocks_load))
+        threading.Thread(target=work, daemon=True).start()
+
+    def stocks_remove(self, all_: bool = False):
+        d = self._sday()
+        if not d:
+            return
+        _, db = self._sdb()
+        if all_:
+            if not messagebox.askyesno("지우기", f"{d} 등록 종목을 전부 지울까요?"):
+                return
+            n = db.remove(d)
+        else:
+            codes = list(self.s_tree.selection())
+            if not codes:
+                return
+            n = db.remove(d, codes)
+        self.out(f"{d} {n}종목 지움\n", "warn")
+        self.stocks_load()
+
+    def stocks_copy(self):
+        d = self._sday()
+        if not d:
+            return
+        sdb, db = self._sdb()
+        try:
+            src = sdb.norm_day(self.s_copy.get())
+        except ValueError as e:
+            messagebox.showerror("복사", str(e))
+            return
+        n, o = db.copy(src, d)
+        self.out(f"{src} → {d} 복사: 새로 {n}, 이미 있음 {o}\n", "star")
+        self.stocks_load()
+
+    # ---------------------------------------------------------- 탭: 설정
+    def _tab_settings(self):
+        f = ttk.Frame(self.nb, padding=10)
+        self.nb.add(f, text="  설정  ")
+        g = ttk.LabelFrame(f, text="config.yaml 자주 바꾸는 값 (주석·다른 값은 그대로)", padding=10)
+        g.pack(fill=tk.X)
+        for i, (key, kind, desc, choices) in enumerate(SETTINGS):
+            row, col = i % 7, (i // 7) * 3
+            ttk.Label(g, text=desc).grid(row=row, column=col, sticky="w", pady=3)
+            v = tk.StringVar()
+            self.vars[key] = v
+            if kind == "bool":
+                w = ttk.Combobox(g, textvariable=v, values=["true", "false"], width=16, state="readonly")
+            elif choices:
+                w = ttk.Combobox(g, textvariable=v, values=choices, width=16,
+                                 state="normal" if kind == "monitor" else "readonly")
+            else:
+                w = ttk.Entry(g, textvariable=v, width=24 if kind in ("str", "list") else 18)
+            w.grid(row=row, column=col + 1, sticky="w", padx=(6, 24))
+        b = ttk.Frame(f)
+        b.pack(fill=tk.X, pady=8)
+        ttk.Button(b, text="저장", style="Big.TButton", command=self.save_settings).pack(side=tk.LEFT, padx=4)
+        ttk.Button(b, text="다시 읽기", command=self.load_settings).pack(side=tk.LEFT, padx=4)
+        ttk.Button(b, text="config.yaml 메모장으로 열기", command=self.edit_config).pack(side=tk.LEFT, padx=16)
+        ttk.Button(b, text="watchlist.txt 열기", command=lambda: self.notepad(BASE / "watchlist.txt")).pack(side=tk.LEFT, padx=4)
+        ttk.Label(f, text="토큰·채널 ID·좌표 같은 나머지 값은 메모장으로 고치세요. "
+                          "저장할 때 알림이 돌고 있으면 재시작할지 묻습니다.", foreground="#555").pack(anchor="w")
+        self.root.after(300, self.load_settings)
+
+    def load_settings(self):
+        try:
+            cfg = load_cfg()
+        except Exception as e:
+            self.out(f"config.yaml 읽기 실패: {e}\n", "err")
+            return
+        for key, *_ in SETTINGS:
+            self.vars[key].set(show_val(get_val(cfg, key)))
+
+    def save_settings(self):
+        try:
+            cfg = load_cfg()
+        except Exception as e:
+            messagebox.showerror("설정", f"config.yaml 읽기 실패: {e}")
+            return
+        changes = []
+        for key, kind, desc, _ in SETTINGS:
+            new = self.vars[key].get().strip()
+            if new == show_val(get_val(cfg, key)):
+                continue
+            try:
+                changes.append((key, fmt_val(kind, new), show_val(get_val(cfg, key)), new))
+            except ValueError as e:
+                messagebox.showerror("설정", f"{desc} ({key}) 값이 이상합니다: {e}")
+                return
+        if not changes:
+            self.out("바뀐 설정이 없습니다.\n", "dim")
+            return
+        backup = CFG_PATH.read_text(encoding="utf-8")
+        try:
+            for key, val, *_ in changes:
+                set_config(key, val)
+            load_cfg()                              # 문법 확인
+        except Exception as e:
+            CFG_PATH.write_text(backup, encoding="utf-8")
+            messagebox.showerror("설정", f"저장 실패, 되돌렸습니다: {e}")
+            return
+        for key, _, old, new in changes:
+            self.out(f"설정 {key}: {old or '(없음)'} → {new}\n", "star")
+        self.load_settings()
+        if read_pid("alert.pid") and messagebox.askyesno("설정 저장", "알림 프로그램이 돌고 있습니다.\n새 설정으로 재시작할까요?"):
+            self.restart_alert()
+
+    def edit_config(self):
+        try:
+            load_cfg()                               # 없으면 예시에서 만들어 둠
+        except Exception:
+            pass
+        self.notepad(CFG_PATH)
+
+    def notepad(self, p: Path):
+        if WIN:
+            subprocess.Popen(["notepad.exe", str(p)])
+        else:
+            self.out(f"열기: {p}\n", "dim")
+
+    # ---------------------------------------------------------- 탭: 자동 시작·도구
+    def _tab_tools(self):
+        f = ttk.Frame(self.nb, padding=10)
+        self.nb.add(f, text="  자동 시작·도구  ")
+        a = ttk.LabelFrame(f, text="Windows 예약 작업", padding=10)
+        a.pack(fill=tk.X)
+        self.task_labels = {}
+        rows = [
+            (TASK_ALERT, "PC 로그인 때 영웅문 자동 시작·로그인 → 알림 (+ 평일 08:30 접속 점검)",
+             self.autostart_on, lambda: self.task_off([TASK_ALERT, TASK_CHECK])),
+            (TASK_BOT, "PC 로그인 때 디스코드 명령봇 자동 시작",
+             self.bot_auto_on, lambda: self.task_off([TASK_BOT])),
+            (TASK_GUI, "제어판을 관리자 확인 창(UAC) 없이 열기 (gui.bat 이 이 작업으로 엶)",
+             self.gui_task_on, lambda: self.task_off([TASK_GUI])),
+        ]
+        for i, (name, desc, on, off) in enumerate(rows):
+            ttk.Label(a, text=desc).grid(row=i, column=0, sticky="w", pady=3)
+            lab = ttk.Label(a, text="…", width=8)
+            lab.grid(row=i, column=1, padx=8)
+            self.task_labels[name] = lab
+            ttk.Button(a, text="켜기", command=on).grid(row=i, column=2, padx=3)
+            ttk.Button(a, text="끄기", command=off).grid(row=i, column=3, padx=3)
+        ttk.Button(a, text="바탕화면에 제어판 바로가기 만들기", command=self.make_shortcut
+                   ).grid(row=len(rows), column=0, sticky="w", pady=(8, 0))
+
+        b = ttk.LabelFrame(f, text="영웅문 로그인 정보", padding=10)
+        b.pack(fill=tk.X, pady=8)
+        ttk.Button(b, text="로그인 정보 저장 (창이 뜸)", command=lambda: self.run_job("로그인 정보 저장", "autostart.py", ["setup"])
+                   ).pack(side=tk.LEFT, padx=4)
+        ttk.Button(b, text="저장 여부 확인", command=lambda: self.run_job("로그인 정보 확인", "autostart.py", ["creds"])
+                   ).pack(side=tk.LEFT, padx=4)
+        ttk.Button(b, text="로그인 창 진단", command=lambda: self.run_job("로그인 창 진단", "autostart.py", ["diag"])
+                   ).pack(side=tk.LEFT, padx=4)
+        ttk.Button(b, text="입력 방식 시험 (새 창)", command=lambda: self.console("login_try.bat")).pack(side=tk.LEFT, padx=4)
+
+        c = ttk.LabelFrame(f, text="도구 (번호를 고르거나 마우스를 쓰는 것은 새 창에서)", padding=10)
+        c.pack(fill=tk.X)
+        tools = [
+            ("위치 보정 (calibrate)", lambda: self.console("calibrate.bat")),
+            ("카카오 로그인", lambda: self.console("kakao_login.bat")),
+            ("Slack 메시지 지우기", lambda: self.console("slack_clear.bat")),
+            ("명령봇 실행 (새 창)", lambda: self.console("discord_bot.bat")),
+            ("명령봇 중지", self.stop_bot),
+            ("라벨링 도구", lambda: self.run_job("라벨링 도구", "label_tool.py")),
+            ("모델 학습", lambda: self.run_job("모델 학습", "train.py")),
+            ("임계값 계산", lambda: self.run_job("임계값 계산", "find_threshold.py")),
+            ("현재가 읽기 시험…", lambda: self.pick_and_run("현재가 읽기", "price_ocr.py")),
+            ("프로그램 업데이트 (git pull)", self.git_pull),
+            ("라이브러리 설치 (install)", lambda: self.console("install.bat")),
+            ("프로그램 폴더 열기", lambda: self.open_path(BASE)),
+        ]
+        for i, (t, fn) in enumerate(tools):
+            ttk.Button(c, text=t, command=fn).grid(row=i // 6, column=i % 6, padx=3, pady=3, sticky="we")
+        for i in range(6):
+            c.columnconfigure(i, weight=1)
+
+    def _schtasks(self, args: list[str]) -> str:
+        if not WIN:
+            return "(Windows 에서만)"
+        r = run_quiet(["schtasks", *args], 30)
+        msg = (r.stdout + r.stderr).strip()
+        if r.returncode != 0 and not is_admin():
+            msg += "\n→ 관리자 권한이 필요합니다. 제어판을 gui.bat 으로 다시 여세요."
+        return msg
+
+    def autostart_on(self):
+        def go():
+            m1 = self._schtasks(["/Create", "/TN", TASK_ALERT, "/TR", f'"{BASE / "autostart_run.bat"}"',
+                                 "/SC", "ONLOGON", "/RL", "HIGHEST", "/F"])
+            m2 = self._schtasks(["/Create", "/TN", TASK_CHECK, "/TR", f'"{BASE / "autostart_check.bat"}"',
+                                 "/SC", "WEEKLY", "/D", "MON,TUE,WED,THU,FRI", "/ST", "08:30", "/RL", "HIGHEST", "/F"])
+            return m1 + "\n" + m2
+        self.bg(go)
+
+    def bot_auto_on(self):
+        self.bg(lambda: self._schtasks(["/Create", "/TN", TASK_BOT, "/TR", f'"{BASE / "discord_bot.bat"}"',
+                                        "/SC", "ONLOGON", "/RL", "HIGHEST", "/F"]))
+
+    def gui_task_on(self):
+        self.bg(lambda: self._schtasks(["/Create", "/TN", TASK_GUI, "/TR", f'"{BASE / "gui.bat"}"',
+                                        "/SC", "ONCE", "/ST", "00:00", "/RL", "HIGHEST", "/IT", "/F"]))
+
+    def task_off(self, names: list[str]):
+        if not messagebox.askyesno("예약 작업 끄기", "예약 작업을 지울까요?\n" + "\n".join(names)):
+            return
+        self.bg(lambda: "\n".join(self._schtasks(["/Delete", "/TN", n, "/F"]) for n in names))
+
+    def make_shortcut(self):
+        if not WIN:
+            self.out("(Windows 에서만)\n", "warn")
+            return
+        ps = ("$d=[Environment]::GetFolderPath('Desktop');"
+              "$s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $d '영웅문 패턴 알림.lnk'));"
+              f"$s.TargetPath='{BASE / 'gui.bat'}';$s.WorkingDirectory='{BASE}';"
+              "$s.WindowStyle=7;$s.IconLocation='imageres.dll,109';$s.Save()")
+
+        def go():
+            r = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True,
+                               encoding="cp949", errors="replace", creationflags=NO_WINDOW)
+            return "바탕화면에 '영웅문 패턴 알림' 바로가기를 만들었습니다." if r.returncode == 0 else \
+                "바로가기 만들기 실패: " + (r.stderr or r.stdout)
+        self.bg(go)
+
+    def stop_bot(self):
+        pid = read_pid("discord_bot.pid")
+        if not pid:
+            self.out("명령봇이 실행 중이 아닙니다 (또는 이번 업데이트 전에 켠 봇이라 PID 를 모름).\n", "warn")
+            return
+        kill_tree(pid)
+        (root_dir() / "discord_bot.pid").unlink(missing_ok=True)
+        self.out(f"명령봇 중지 (PID {pid})\n", "warn")
+        self.refresh_status(force=True)
+
+    def git_pull(self):
+        def go():
+            r = subprocess.run(["git", "pull", "--ff-only"], cwd=str(BASE), capture_output=True, text=True,
+                               encoding="utf-8", errors="replace", creationflags=NO_WINDOW)
+            msg = (r.stdout + r.stderr).strip()
+            if r.returncode == 0:
+                msg += "\n업데이트 끝. 알림이 돌고 있으면 [재시작], 제어판은 닫았다 다시 여세요."
+            return msg
+        self.bg(go)
+
+    # ---------------------------------------------------------- 탭: 로그 보기
+    def log_choices(self) -> dict[str, Path]:
+        root = root_dir()
+        today = dt.date.today().isoformat()
+        ch = {
+            "알림 (alert.log)": root / "alert.log",
+            "알림 화면 출력 (alert_console.log)": root / "alert_console.log",
+            "자동 시작·로그인 (autostart.log)": root / "autostart.log",
+            "전체 시험 (full_test.log)": root / "full_test.log",
+            "캡처 (capture.log)": root / "capture.log",
+            "명령봇 (discord_bot.log)": root / "discord_bot.log",
+            f"오늘 판정기록 ({today})": root / today / "test" / "판정기록.txt",
+        }
+        try:
+            for d in sorted((p for p in root.iterdir() if p.is_dir() and re.fullmatch(r"\d{4}-\d{2}-\d{2}", p.name)),
+                            reverse=True)[:7]:
+                if d.name != today and (d / "test" / "판정기록.txt").exists():
+                    ch[f"판정기록 ({d.name})"] = d / "test" / "판정기록.txt"
+        except Exception:
+            pass
+        return ch
+
+    def _tab_logs(self):
+        f = ttk.Frame(self.nb, padding=6)
+        self.nb.add(f, text="  로그 보기  ")
+        self.log_tab = f
+        bar = ttk.Frame(f)
+        bar.pack(fill=tk.X, pady=(0, 4))
+        self.log_sel = tk.StringVar()
+        self.log_combo = ttk.Combobox(bar, textvariable=self.log_sel, width=40, state="readonly",
+                                      postcommand=lambda: self.log_combo.configure(values=list(self.log_choices())))
+        self.log_combo.pack(side=tk.LEFT)
+        self.log_combo.bind("<<ComboboxSelected>>", lambda e: self.load_log())
+        self.follow = tk.BooleanVar(value=True)
+        ttk.Checkbutton(bar, text="실시간 따라가기", variable=self.follow).pack(side=tk.LEFT, padx=10)
+        ttk.Label(bar, text="찾기").pack(side=tk.LEFT, padx=(10, 2))
+        self.find_var = tk.StringVar()
+        e = ttk.Entry(bar, textvariable=self.find_var, width=16)
+        e.pack(side=tk.LEFT)
+        e.bind("<Return>", lambda ev: self.find_next())
+        ttk.Button(bar, text="다음", command=self.find_next).pack(side=tk.LEFT, padx=2)
+        ttk.Button(bar, text="폴더 열기", command=lambda: self.open_path(root_dir())).pack(side=tk.RIGHT)
+        ttk.Button(bar, text="메모장", command=lambda: self.tail_path and self.notepad(self.tail_path)).pack(side=tk.RIGHT, padx=4)
+        ttk.Button(bar, text="다시 읽기", command=self.load_log).pack(side=tk.RIGHT)
+        self.log_text = self._text(f)
+        self.log_text.tag_configure("found", background="#5a4a00")
+        self.log_sel.set("알림 (alert.log)")
+        self.root.after(400, self.load_log)
+
+    def open_log(self, fname: str):
+        for k, p in self.log_choices().items():
+            if p.name == fname:
+                self.log_sel.set(k)
+                break
+        self.nb.select(self.log_tab)
+        self.load_log()
+
+    def load_log(self):
+        p = self.log_choices().get(self.log_sel.get())
+        self.tail_path, self.tail_pos = p, 0
+        self.log_text.delete("1.0", tk.END)
+        if not p or not p.exists():
+            self.write(self.log_text, f"(아직 파일 없음: {p})\n", "dim")
+            return
+        size = p.stat().st_size
+        start = max(0, size - 400_000)                   # 마지막 약 400KB
+        with open(p, "rb") as fh:
+            fh.seek(start)
+            data = fh.read()
+        self.tail_pos = start + len(data)
+        text = data.decode("utf-8", errors="replace")
+        if start:
+            text = text.split("\n", 1)[-1]
+        for line in text.splitlines(True):
+            self.write(self.log_text, line, follow=False)
+        self.log_text.see(tk.END)
+
+    def tail_tick(self):
+        try:
+            p = self.tail_path
+            if p and self.follow.get() and p.exists():
+                size = p.stat().st_size
+                if size < self.tail_pos:                  # 새 파일로 바뀜
+                    self.load_log()
+                elif size > self.tail_pos:
+                    with open(p, "rb") as fh:
+                        fh.seek(self.tail_pos)
+                        data = fh.read()
+                    cut = data.rfind(b"\n") + 1           # 줄이 다 써진 데까지만
+                    if cut:
+                        self.tail_pos += cut
+                        for line in data[:cut].decode("utf-8", errors="replace").splitlines(True):
+                            self.write(self.log_text, line)
+            elif p and not p.exists() and self.tail_pos:
+                self.tail_pos = 0
+        except Exception:
+            pass
+        self.root.after(1000, self.tail_tick)
+
+    def find_next(self):
+        word = self.find_var.get()
+        t = self.log_text
+        t.tag_remove("found", "1.0", tk.END)
+        if not word:
+            return
+        start = t.index(tk.INSERT + "+1c")
+        pos = t.search(word, start, stopindex=tk.END, nocase=True) or t.search(word, "1.0", stopindex=tk.END, nocase=True)
+        if pos:
+            end = f"{pos}+{len(word)}c"
+            t.tag_add("found", pos, end)
+            t.mark_set(tk.INSERT, end)
+            t.see(pos)
+            self.follow.set(False)
+
+    # ---------------------------------------------------------- 닫기
+    def on_close(self):
+        if self.job and self.job.poll() is None:
+            if not messagebox.askyesno("닫기", f"'{self.job_name}' 이(가) 실행 중입니다.\n중지하고 닫을까요?"):
+                return
+            kill_tree(self.job.pid)
+        self.root.destroy()
+
+
+def single_instance() -> bool:
+    if not WIN:
+        return True
+    import ctypes
+    global _MUTEX
+    _MUTEX = ctypes.windll.kernel32.CreateMutexW(None, False, "HeroPatternAlert_gui")
+    return ctypes.windll.kernel32.GetLastError() != 183      # ERROR_ALREADY_EXISTS
+
+
+def main():
+    root = tk.Tk()
+    if not single_instance():
+        root.withdraw()
+        messagebox.showinfo("영웅문 패턴 알림", "제어판이 이미 열려 있습니다 (작업 표시줄 확인).")
+        return
+    try:
+        App(root)
+    except Exception:
+        err = traceback.format_exc()
+        try:
+            (BASE / "captures").mkdir(exist_ok=True)
+            (BASE / "captures" / "gui_error.log").write_text(err, encoding="utf-8")
+        except Exception:
+            pass
+        root.withdraw()
+        messagebox.showerror("제어판 오류", err[-1500:])
+        return
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()
