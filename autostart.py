@@ -51,13 +51,84 @@ def _backend() -> str:
         return f"keyring 없음 ({e})"
 
 
+def _ask_form():
+    """작은 Windows 입력 창(아이디·비밀번호·인증서 비밀번호). 창을 못 띄우면 None."""
+    try:
+        import tkinter as tk
+    except Exception:
+        return None
+    res = {}
+    try:
+        root = tk.Tk()
+    except Exception:
+        return None
+    root.title("영웅문 로그인 정보 저장")
+    root.attributes("-topmost", True)
+    tk.Label(root, text="Windows 자격 증명 관리자에 암호화해 저장합니다 (파일에 안 남음)").grid(
+        row=0, column=0, columnspan=2, padx=10, pady=(10, 6))
+    rows = [("아이디 (영웅문이 기억하면 비워도 됨)", "id", ""), ("비밀번호", "pw", "*"),
+            ("인증서 비밀번호 (없으면 비움)", "cert", "*")]
+    ents = {}
+    for i, (label, key, show) in enumerate(rows, 1):
+        tk.Label(root, text=label).grid(row=i, column=0, sticky="e", padx=(10, 4), pady=3)
+        e = tk.Entry(root, width=28, show=show)
+        e.grid(row=i, column=1, padx=(0, 10), pady=3)
+        ents[key] = e
+    msg = tk.Label(root, text="", fg="red")
+    msg.grid(row=4, column=0, columnspan=2)
+
+    def ok(_=None):
+        if not ents["pw"].get():
+            msg.config(text="비밀번호를 입력하세요")
+            return
+        res.update({k: e.get() for k, e in ents.items()})
+        root.destroy()
+    tk.Button(root, text="저장", width=10, command=ok).grid(row=5, column=0, columnspan=2, pady=(4, 10))
+    root.bind("<Return>", ok)
+    root.after(200, lambda: (root.focus_force(), ents["id"].focus_set()))
+    root.after(300_000, root.destroy)       # 5분 동안 아무도 없으면 닫기 (자동 시작 중 멈춤 방지)
+    root.mainloop()
+    return res or None
+
+
+def _ask_console(prompt: str, secret: bool) -> str:
+    """콘솔에서 한 글자씩 읽기 (비밀번호는 * 로 보여 줌). getpass 가 안 되는 창 대비."""
+    try:
+        import msvcrt
+    except Exception:
+        return getpass.getpass(prompt) if secret else input(prompt)
+    print(prompt, end="", flush=True)
+    buf = []
+    while True:
+        ch = msvcrt.getwch()
+        if ch in ("\r", "\n"):
+            print()
+            return "".join(buf)
+        if ch == "\x03":
+            raise KeyboardInterrupt
+        if ch == "\b":
+            if buf:
+                buf.pop()
+                print("\b \b", end="", flush=True)
+            continue
+        if ch in ("\x00", "\xe0"):          # 화살표 등 특수키는 무시
+            msvcrt.getwch()
+            continue
+        buf.append(ch)
+        print("*" if secret else ch, end="", flush=True)
+
+
 def setup():
     import keyring
     print("영웅문 로그인 정보를 Windows 자격 증명 관리자에 저장합니다 (화면에 안 보이고 파일에도 안 남습니다).")
-    print("  비밀번호를 칠 때 화면에 아무것도 안 보이는 게 정상입니다. 다 치고 Enter.")
-    uid = input("아이디 (영웅문이 아이디를 기억하면 Enter 만 눌러도 됨): ").strip()
-    pw = getpass.getpass("비밀번호: ")
-    cert = getpass.getpass("인증서 비밀번호 (없으면 Enter): ")
+    print("작은 입력 창이 뜹니다. 안 보이면 작업 표시줄에서 '영웅문 로그인 정보 저장' 창을 찾아 주세요.")
+    f = _ask_form()
+    if f is None:
+        print("입력 창을 못 띄워 여기서 입력합니다. 비밀번호는 * 로 보입니다.")
+        f = {"id": _ask_console("아이디 (영웅문이 기억하면 Enter): ", False).strip(),
+             "pw": _ask_console("비밀번호: ", True),
+             "cert": _ask_console("인증서 비밀번호 (없으면 Enter): ", True)}
+    uid, pw, cert = f.get("id", "").strip(), f.get("pw", ""), f.get("cert", "")
     if not pw:
         print("❌ 비밀번호가 비어 있어 저장하지 않았습니다. 다시 실행하세요.")
         return 1
@@ -98,7 +169,7 @@ def forget():
 def creds() -> dict:
     import keyring
     c = {k: keyring.get_password(SERVICE, k) or "" for k in ("id", "pw", "cert")}
-    if not c["pw"] and sys.stdin and sys.stdin.isatty():
+    if not c["pw"]:
         print("\n저장된 영웅문 비밀번호가 없습니다 (" + creds_status() + "). 지금 저장합니다.")
         setup()
         c = {k: keyring.get_password(SERVICE, k) or "" for k in ("id", "pw", "cert")}
