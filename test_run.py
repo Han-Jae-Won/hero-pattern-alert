@@ -75,7 +75,7 @@ def main(argv=None):
     if a.max > 0:
         items = items[:a.max]
     if not items:
-        print("시험할 종목이 없습니다. 조건검색 창([0156])에 종목이 보이는지, 또는 --codes 로 지정하세요.")
+        print("시험할 종목이 없습니다. 조건검색 창([0150])에 종목이 보이는지, 또는 --codes 로 지정하세요.")
         return 1
     bar = a.bar or last_bar(dt.datetime.now())
     print(f"시험 시작: {len(items)}종목, 오늘 급락 기준 마지막 봉 {bar or '하루치'}\n"

@@ -66,8 +66,11 @@ def window_rect(hwnd):
 def bring_to_front(hwnd):
     """영웅문 본창을 앞으로, 그 안의 차트(MDI 자식)를 활성화."""
     root = win32gui.GetAncestor(hwnd, 2)  # GA_ROOT
-    if win32gui.IsIconic(root):
-        win32gui.ShowWindow(root, win32con.SW_RESTORE)
+    try:
+        if win32gui.IsIconic(root):
+            win32gui.ShowWindow(root, win32con.SW_RESTORE)
+    except Exception:
+        pass
     try:
         # Alt 키를 한 번 눌러야 SetForegroundWindow가 막히지 않는 경우가 많다
         pyautogui.press("alt")
@@ -75,10 +78,14 @@ def bring_to_front(hwnd):
     except Exception:
         pass
     if root != hwnd:
-        parent = win32gui.GetParent(hwnd)
-        if parent:
-            win32gui.SendMessage(parent, WM_MDIACTIVATE, hwnd, 0)
-        win32gui.BringWindowToTop(hwnd)
+        # 영웅문이 관리자 권한이고 이 프로그램은 아니면 '액세스 거부' 가 날 수 있음 → 무시하고 계속
+        try:
+            parent = win32gui.GetParent(hwnd)
+            if parent:
+                win32gui.SendMessage(parent, WM_MDIACTIVATE, hwnd, 0)
+            win32gui.BringWindowToTop(hwnd)
+        except Exception:
+            pass
     time.sleep(0.3)
 
 
@@ -154,7 +161,10 @@ def maximize(hwnd):
             else:
                 win32gui.ShowWindow(hwnd, win32con.SW_MAXIMIZE)
         except Exception:
-            win32gui.ShowWindow(hwnd, win32con.SW_MAXIMIZE)
+            try:
+                win32gui.ShowWindow(hwnd, win32con.SW_MAXIMIZE)
+            except Exception:
+                pass
     time.sleep(0.8)   # 차트가 새 크기로 다시 그려질 때까지
 
 
@@ -345,7 +355,7 @@ def open_screen(cfg: dict, keyword: str, timeout: float = 20.0, log=None):
     num = screen_number(keyword)
     so = cfg.get("screen_open") or {}
     root = find_main_window(cfg, [cfg.get("window_keyword", "[0600]"),
-                                  (cfg.get("condition") or {}).get("window_keyword", "[0156]")])
+                                  (cfg.get("condition") or {}).get("window_keyword", "[0150]"), "[0150]"])
     if not num or not root:
         if log:
             log.warning("화면 %s 열기 실패: %s", keyword, "번호 없음" if not num else "영웅문 본창 못 찾음")

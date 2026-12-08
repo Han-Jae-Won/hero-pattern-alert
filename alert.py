@@ -361,7 +361,7 @@ def _condition_items(cfg: dict) -> list[tuple[str, str]]:
 
 def current_items(cfg: dict) -> list[tuple[str, str]]:
     """stock_source 에 따라 이번 바퀴 종목 목록.
-    watchlist = watchlist.txt / condition = 영웅문 [0156] 조건검색실시간 결과 / both = 둘 합침."""
+    watchlist = watchlist.txt / condition = 영웅문 [0150] 조건검색 결과 / both = 둘 합침."""
     src = str(cfg.get("stock_source", "watchlist")).lower()
     wl = load_watchlist(BASE / cfg["watchlist_file"]) if src in ("watchlist", "both") else []
     cond = []

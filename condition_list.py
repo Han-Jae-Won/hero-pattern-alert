@@ -1,4 +1,8 @@
-"""관심종목 자동 선정: 영웅문 [0156] 조건검색실시간 화면의 결과 목록을 캡처해서 종목코드를 읽습니다.
+"""관심종목 자동 선정: 영웅문 [0150] 조건검색 화면에서 조건식을 골라 [검색] 을 누르고, 결과 목록을 캡처해서 종목을 읽습니다.
+(예전 방식 [0156] 조건검색실시간 창은 condition.keep_0156: true 일 때만 씁니다.)
+
+  [0150] 순서: condition.name 이 들어간 조건식 이름을 글자 인식으로 찾아 클릭 → '검색' 버튼 클릭 → 결과 표('종목명' 머리줄 아래) 읽기
+  자동으로 못 찾으면 calibrate.bat 5번(조건식 위치), 6번(검색 버튼 위치)으로 기록해 두세요.
 
   python condition_list.py      지금 화면에서 읽은 종목 목록 보기 (condition_test.bat)
 
@@ -240,11 +244,126 @@ def select_by_click(hwnd, cfg: dict) -> bool:
     return True
 
 
+def cond_keyword(cfg: dict) -> str:
+    """조건검색 화면 제목 글자. 기본 [0150]. 예전 설정 [0156] 은 keep_0156: true 가 아니면 [0150] 으로 바꿔 씀."""
+    c = cfg.get("condition") or {}
+    kw = str(c.get("window_keyword") or "[0150]")
+    if "0156" in kw and not c.get("keep_0156"):
+        kw = "[0150]"
+    return kw
+
+
+def _ocr(img: Image.Image, scale: int = 2):
+    """→ (단어 목록, 줄 목록). 각 항목 (글자, x 중심, y 중심), 창 기준 좌표."""
+    big = img.convert("RGB").resize((img.width * scale, img.height * scale), Image.LANCZOS)
+    res = price_ocr.ocr_raw(big, need=r"[가-힣]")
+    words, lines = [], []
+    if res is None:
+        return words, lines
+    for line in price_ocr._get(res, "lines", []) or []:
+        ws = []
+        for w in price_ocr._get(line, "words", []) or []:
+            r = price_ocr._get(w, "bounding_rect", {}) or {}
+            x0, y0 = float(price_ocr._get(r, "x", 0)), float(price_ocr._get(r, "y", 0))
+            x1 = x0 + float(price_ocr._get(r, "width", 0))
+            y1 = y0 + float(price_ocr._get(r, "height", 0))
+            ws.append((str(price_ocr._get(w, "text", "")).strip(), x0 / scale, y0 / scale, x1 / scale, y1 / scale))
+        for t, x0, y0, x1, y1 in ws:
+            words.append((t, (x0 + x1) / 2, (y0 + y1) / 2))
+        if ws:
+            text = "".join(t for t, *_ in ws)
+            lines.append((text, (min(w[1] for w in ws) + max(w[3] for w in ws)) / 2,
+                          (min(w[2] for w in ws) + max(w[4] for w in ws)) / 2))
+    return words, lines
+
+
+def run_search(win, hwnd, cfg: dict) -> str:
+    """[0150] 에서 조건식을 고르고 [검색] 을 누른다. 결과 문장을 돌려준다."""
+    import time
+    c = cfg.get("condition") or {}
+    l, t, _, _ = win.window_rect(hwnd)
+    name = str(c.get("name") or "").replace(" ", "")
+    img = win.capture_screen(hwnd)
+    words, lines = _ocr(img)
+    msg = []
+    if c.get("condition_offset"):
+        off = c["condition_offset"]
+        win.click(l + int(off[0]), t + int(off[1]))
+        msg.append("조건식 클릭(설정 위치)")
+    elif name:
+        tab = [w for w in words if w[0] == "내조건식"]
+        if tab and not any(name in ln[0].replace(" ", "") for ln in lines):
+            win.click(l + int(tab[0][1]), t + int(tab[0][2]))      # 왼쪽 '내조건식' 탭을 먼저 연다
+            time.sleep(1.0)
+            words, lines = _ocr(win.capture_screen(hwnd))
+        hit = [ln for ln in lines if name in ln[0].replace(" ", "")]
+        if hit:
+            x, y = hit[0][1], hit[0][2]
+            win.click(l + int(x), t + int(y))
+            msg.append(f"조건식 '{hit[0][0]}' 클릭")
+        else:
+            msg.append(f"조건식 '{c.get('name')}' 을 화면에서 못 찾음 (calibrate.bat 5번)")
+    else:
+        # 이름이 없으면 '내조건식' 탭 아래 첫 번째 조건식
+        tab = [w for w in words if w[0] == "내조건식"]
+        first = []
+        if tab:
+            tx, ty = tab[0][1], tab[0][2]
+            first = sorted([ln for ln in lines if ty + 30 < ln[2] < ty + 400 and ln[1] < tx + 120
+                            and HANGUL.search(ln[0]) and ln[0] not in NAME_SKIP], key=lambda ln: ln[2])
+        if first:
+            win.click(l + int(first[0][1]), t + int(first[0][2]))
+            msg.append(f"condition.name 이 비어 있어 첫 조건식 '{first[0][0]}' 클릭")
+        else:
+            msg.append("condition.name 이 비어 있어 지금 골라진 조건식으로 검색")
+    time.sleep(1.0)
+    if c.get("search_button_offset"):
+        off = c["search_button_offset"]
+        win.click(l + int(off[0]), t + int(off[1]))
+        msg.append("검색 클릭(설정 위치)")
+    else:
+        if msg and "클릭" in msg[0]:                    # 조건식을 누른 뒤 화면이 바뀌었을 수 있어 다시 읽음
+            words, lines = _ocr(win.capture_screen(hwnd))
+        btns = [w for w in words if w[0] in ("검색", "조건검색", "검색실행")]
+        exact = [w for w in btns if w[0] in ("검색", "검색실행")] or btns
+        anchor = [w for w in words if w[0] in ("다음", "초기화")]    # [검색] 은 [다음]·[초기화] 와 같은 줄
+        if exact and anchor:
+            b = min(exact, key=lambda w: abs(w[2] - anchor[0][2]) + abs(w[1] - anchor[0][1]) / 1000)
+        elif exact:
+            b = max(exact, key=lambda w: w[2])
+        if exact:
+            win.click(l + int(b[1]), t + int(b[2]))
+            msg.append(f"'{b[0]}' 버튼 클릭")
+        else:
+            msg.append("'검색' 버튼을 못 찾음 (calibrate.bat 6번)")
+    time.sleep(float(c.get("wait_after_search", 3.0)))
+    out = ", ".join(msg)
+    log.info("조건검색: %s", out)
+    return out
+
+
+def grid_crop(img: Image.Image) -> Image.Image:
+    """결과 표의 '종목명' 머리칸 아래만 잘라낸다 (왼쪽 조건식 목록 등을 빼려고). 못 찾으면 그대로."""
+    words, _ = _ocr(img)
+    hs = [w for w in words if w[0] in ("종목명", "종목코드")]
+    if not hs:
+        return img
+    # 머리줄 = '종목명'·'종목코드' 가 같은 높이에 있는 줄 (둘 다 있으면 그 줄, 아니면 가장 위)
+    rows = sorted(hs, key=lambda w: w[2])
+    y = next((w[2] for w in rows if any(abs(o[2] - w[2]) < 8 and o[0] != w[0] for o in hs)), rows[0][2])
+    row = [w for w in hs if abs(w[2] - y) < 8]
+    x = min(w[1] for w in row)
+    # 아래쪽 버튼 줄('관심저장', '검색결과' 등) 위에서 자름
+    foot = [w[2] for w in words if w[2] > y + 20 and w[0] in ("관심저장", "조건만족종목", "검색결과", "비교분석", "성과검증")]
+    bottom = int(min(foot)) - 12 if foot else img.height
+    return img.crop((max(0, int(x) - 130), int(y) + 10, img.width, max(int(y) + 20, bottom)))
+
+
 def load_condition_items(cfg: dict, chart_hwnd=None) -> list[tuple[str, str]]:
-    """[0156] 창을 찾아 캡처하고 종목 목록을 돌려준다. 못 읽으면 []."""
+    """조건검색 창([0150])을 찾아 검색하고 캡처해서 종목 목록을 돌려준다. 못 읽으면 []."""
     import win
     c = cfg.get("condition") or {}
-    kw = c.get("window_keyword", "[0156]")
+    kw = cond_keyword(cfg)
     hwnd = win.find_chart_window(kw)
     if not hwnd and (cfg.get("screen_open") or {}).get("auto", True):
         log.info("조건검색 창이 없어 화면번호 %s 로 엽니다", win.screen_number(kw))
@@ -257,12 +376,14 @@ def load_condition_items(cfg: dict, chart_hwnd=None) -> list[tuple[str, str]]:
         return []
     win.bring_to_front(hwnd)
     try:
-        if (c.get("combo_offset") and select_by_click(hwnd, cfg)) or \
+        if "0150" in kw:
+            run_search(win, hwnd, cfg)
+        elif (c.get("combo_offset") and select_by_click(hwnd, cfg)) or \
                 (not c.get("combo_offset") and select_condition(hwnd, c.get("name", ""))):
             import time
             time.sleep(float(c.get("wait_after_open", 3.0)))   # 조건 결과가 채워질 때까지
     except Exception as e:
-        log.info("조건식 자동 선택 건너뜀: %s", e)
+        log.info("조건식 자동 선택·검색 건너뜀: %s", e)
     img = win.capture_screen(hwnd)
     if chart_hwnd:
         win.bring_to_front(chart_hwnd)
@@ -270,6 +391,7 @@ def load_condition_items(cfg: dict, chart_hwnd=None) -> list[tuple[str, str]]:
     root.mkdir(parents=True, exist_ok=True)
     img.save(root / "condition_last.png")
     mx = int(c.get("max_stocks") or 0)          # 0 = 화면에 보이는 종목 모두
+    img = grid_crop(img)
     items = read_list(img, mx if mx > 0 else 10_000)
     if not items:
         log.info("종목코드 칸이 안 보여 종목명으로 읽어 코드를 찾습니다")
