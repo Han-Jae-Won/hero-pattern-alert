@@ -76,9 +76,48 @@ def _grab(win, hwnd, cfg):
     return win.capture_screen(hwnd)
 
 
+def _find_code_box(img, y_max=70, x0=40, x1=320):
+    """차트 맨 위 도구 줄에서 흰 종목코드 입력칸 가운데 (창 기준). 못 찾으면 None.
+    도구 줄 = 맨 위에서 처음 나오는 긴 가로 테두리 두 줄 사이, 입력칸 = 그 안에서 왼쪽에서 처음 나오는 흰 칸."""
+    import numpy as np
+    a = np.asarray(img.convert("L")).astype(int)
+    h, w = a.shape
+    x1 = min(x1, w)
+    dark_row = (a[:min(y_max, h), x0:x1] < 170).mean(axis=1)
+    lines = [y for y in range(len(dark_row)) if dark_row[y] > 0.8]
+    band = None
+    for i, ya in enumerate(lines):
+        for yb in lines[i + 1:]:
+            if 14 <= yb - ya <= 34:
+                band = (ya, yb)
+                break
+        if band:
+            break
+    if not band:
+        return None
+    ya, yb = band
+    sub = a[ya + 2:yb - 1, x0:x1]
+    vcol = (sub < 170).mean(axis=0) > 0.85            # 세로 칸막이
+    edges = [x for x in range(sub.shape[1]) if vcol[x]]
+    best = None
+    for l, r in zip(edges, edges[1:]):
+        if r - l < 35:
+            continue
+        white = (sub[:, l + 1:r] > 235).mean()
+        if white > 0.4 and r - l <= 120:          # 왼쪽에서 처음 나오는 흰 입력칸 = 종목코드 칸
+            best = (l, r)
+            break
+    if not best:
+        return None
+    return (x0 + (best[0] + best[1]) // 2, (ya + yb) // 2)
+
+
 def _auto_code_box(img):
-    """차트 도구 줄의 흰 입력칸 줄을 찾아 종목코드 칸 가운데 (창 기준). 못 찾으면 None."""
+    """종목코드 입력칸 자리: 도구 줄의 흰 칸을 그림에서 찾고, 못 찾으면 예전 방식(패널 위 입력칸 줄)."""
     try:
+        p = _find_code_box(img)
+        if p:
+            return p
         import price_ocr
         boxes = panels.split_panels(img)
         if not boxes:
@@ -102,42 +141,70 @@ def _shown_code(img, cfg):
         return "", ""
 
 
+def _name_area(img, box):
+    """도구 줄의 종목명 칸 부분 (종목코드 칸 오른쪽). 종목이 바뀔 때만 바뀌는 곳."""
+    cx, cy = box if box else (130, 19)
+    return img.convert("L").crop((cx + 45, max(0, cy - 12), min(img.width, cx + 230), cy + 12))
+
+
+def _area_changed(a, b) -> bool:
+    import numpy as np
+    x, y = np.asarray(a).astype(int), np.asarray(b).astype(int)
+    return x.shape == y.shape and float(np.abs(x - y).mean()) > 3.0
+
+
+def _mark(img, pt, path):
+    try:
+        from PIL import ImageDraw
+        m = img.convert("RGB").copy()
+        d = ImageDraw.Draw(m)
+        d.ellipse((pt[0] - 10, pt[1] - 10, pt[0] + 10, pt[1] + 10), outline=(255, 0, 0), width=3)
+        m.save(path)
+    except Exception:
+        pass
+
+
 def _switch(win, hwnd, cfg, code, name):
-    """종목코드를 넣고, 차트에 그 종목이 떴는지 글자 인식으로 확인. 안 바뀌었으면 위치를 바꿔 다시 넣는다.
-    → (그림, 상태) 상태: ok / unverified(글자 인식으로 확인 못 함) / fail"""
-    offs = [tuple(int(v) for v in cfg["code_box_offset"])]
+    """종목코드를 넣고 바뀌었는지 확인. 안 바뀌었으면 입력칸 자리를 바꿔 다시 넣는다.
+    입력칸 자리: 차트 도구 줄의 흰 종목코드 칸을 그림에서 찾은 자리 → 설정값(code_box_offset) 차례.
+    바뀜 판단: 차트 위쪽 글자 인식이 목표 코드·이름과 같거나, 종목명 칸 그림이 입력 전과 달라짐.
+    → (그림, 상태) 상태: ok / unverified(확인 못 함) / fail"""
+    img0 = _grab(win, hwnd, cfg)
+    auto = _AUTO_BOX.get(img0.size) or _auto_code_box(img0)
+    if auto:
+        _AUTO_BOX[img0.size] = auto
+    conf = tuple(int(v) for v in cfg["code_box_offset"])
+    offs = [o for o in dict.fromkeys([auto, conf]) if o]
+    if cfg.get("code_box_fixed"):            # 설정값만 쓰기
+        offs = [conf]
+    before = _name_area(img0, auto)
     tries = int(cfg.get("switch_retries", 2)) + 1
-    img = None
+    img, got, got_name = img0, "", ""
     for i in range(tries):
         off = offs[min(i, len(offs) - 1)]
         old_title = win.window_title(hwnd)
         if cfg.get("switch_mode", "type_code") == "type_code":
             win.type_code(hwnd, off, code, cfg.get("press_enter", True))
-        changed = win.wait_title_change(hwnd, old_title, cfg.get("switch_timeout", 5.0))
+        win.wait_title_change(hwnd, old_title, cfg.get("switch_timeout", 5.0))
         time.sleep(cfg.get("wait_after_switch", 1.5))
         img = _grab(win, hwnd, cfg)
         if cfg.get("verify_switch", True) is False:
             return img, "unverified"
         got, got_name = _shown_code(img, cfg)
-        if got == code.upper() or (name and got_name and got_name.replace(" ", "") == name.replace(" ", "")):
-            if off != offs[0]:          # 자동으로 찾은 자리에서 됐으면 이번 실행 동안은 그 자리를 먼저 씀
-                cfg["code_box_offset"] = list(off)
-                log.info("종목코드 입력칸 위치 %s 에서 전환 성공 → 이번 실행은 이 위치 사용 "
-                         "(계속 쓰려면 config.yaml code_box_offset: [%d, %d])", off, off[0], off[1])
+        import difflib           # 글자 인식이 한두 글자 틀려도 (롯데시주 ↔ 롯데지주) 같은 이름으로
+        same_name = bool(name and got_name and difflib.SequenceMatcher(
+            None, got_name.replace(" ", ""), name.replace(" ", "")).ratio() >= 0.7)
+        if got == code.upper() or same_name or _area_changed(before, _name_area(img, auto)):
+            if i:
+                log.info("%s: %d번째 입력에서 바뀜 (입력칸 위치 %s)", code, i + 1, off)
+            if off != conf and not cfg.get("_box_noted"):
+                cfg["_box_noted"] = True
+                log.info("종목코드 입력칸을 그림에서 찾은 자리 %s 를 씀 (설정값 %s)", off, list(conf))
             return img, "ok"
-        if not got and not got_name:
-            if not changed:
-                log.info("%s: 창 제목 변화 없음 (글자 인식으로도 확인 못 함)", code)
-            return img, "unverified"
-        if i == 0:                   # 두 번째부터는 입력칸을 자동으로 찾은 자리로
-            auto = _AUTO_BOX.get(img.size) or _auto_code_box(img)
-            if auto:
-                _AUTO_BOX[img.size] = auto
-                if auto != offs[0]:
-                    offs.append(auto)
-        log.warning("%s: 차트가 아직 %s %s 로 보임 → 다시 입력 (%d/%d, 입력칸 위치 %s)",
-                    code, got or "?", got_name, i + 1, tries, offs[min(i + 1, len(offs) - 1)])
-    return img, "fail"
+        _mark(img0, off, BASE / cfg.get("output_dir", "captures") / "switch_click.png")
+        log.warning("%s: 차트 종목명 칸이 그대로임 (%s %s) → 다시 입력 (%d/%d, 누른 자리 %s, 그림 captures\\switch_click.png)",
+                    code, got or "?", got_name, i + 1, tries, off)
+    return img, ("fail" if (got or got_name) else "unverified")
 
 
 def capture_one(win, hwnd, cfg, code, name, out_dir: Path, bar_label: str, writer):
