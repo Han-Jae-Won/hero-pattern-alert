@@ -9,6 +9,8 @@
   !상태            알림 프로그램·영웅문 실행 여부, 오늘 알림 수
   !시작 / !중지 / !재시작   알림 프로그램(alert.py)
   !시험 [종목수]   test_run (장 마감 뒤 한 바퀴 시험, [시험] 알림)
+  !전체시험 [종목수]  full_test (영웅문 로그인 → 조건검색·차트 창 열기 → 판정·알림, 시간 무관)
+  !점검            full_test --check (창 열기·모니터 점검만)
   !화면            지금 PC 화면 캡처를 보냄
   !로그 [줄수]     alert.log 마지막 줄
   !알림            오늘 보낸 알림 목록
@@ -310,6 +312,24 @@ def c_test(bot, args):
     bot.say(f"시험 끝 (코드 {r.returncode})\n```\n{tail[-1700:]}\n```")
 
 
+def c_full(bot, args, check=False):
+    cfg = load_config(CFG_PATH)
+    if alert_pid() and market_busy(cfg):
+        bot.say("장중에 알림 프로그램이 돌고 있어 시험하지 않습니다 (화면을 같이 씁니다). `!중지` 뒤에 하세요.")
+        return
+    n = args[0] if args and args[0].isdigit() else "0"
+    cmd = [PY, str(BASE / "full_test.py")] + (["--check"] if check else ["--max", n])
+    bot.say("🧪 " + ("점검" if check else "전체 흐름 시험") + " 시작. 끝나면 결과가 옵니다.")
+    r = subprocess.run(cmd, cwd=str(BASE), capture_output=True, text=True, encoding="utf-8",
+                       errors="replace", timeout=5400)
+    tail = "\n".join((r.stdout or "").strip().splitlines()[-20:])
+    bot.say(f"끝 (코드 {r.returncode})\n```\n{tail[-1700:]}\n```")
+
+
+def c_check(bot, args):
+    c_full(bot, args, check=True)
+
+
 def c_screen(bot, args):
     from PIL import ImageGrab
     p = root_dir() / "bot_screen.png"
@@ -394,6 +414,8 @@ COMMANDS = {
     "중지": c_stop, "stop": c_stop,
     "재시작": c_restart, "restart": c_restart,
     "시험": c_test, "test": c_test,
+    "전체시험": c_full, "fulltest": c_full,
+    "점검": c_check, "check": c_check,
     "화면": c_screen, "screen": c_screen,
     "로그": c_log, "log": c_log,
     "알림": c_alerts, "alerts": c_alerts,
@@ -403,7 +425,7 @@ COMMANDS = {
     "봇재시작": c_bot_restart,
 }
 
-LONG = {c_test, c_relogin}
+LONG = {c_test, c_relogin, c_full, c_check}
 
 
 def main():

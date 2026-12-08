@@ -11,6 +11,7 @@
 """
 from __future__ import annotations
 
+import dpi  # noqa: F401  멀티 모니터·화면 배율 좌표 (화면 모듈보다 먼저)
 import getpass
 import logging
 import subprocess
@@ -190,13 +191,49 @@ def login(cfg: dict) -> bool:
         type_keys(a["login_keys"], c)
     log.info("로그인 입력 완료, 차트 창(%s)이 뜨기를 기다립니다 (최대 %d초)...",
              cfg["window_keyword"], a["wait_after_login"])
-    if wait_window(cfg["window_keyword"], a["wait_after_login"], top_only=False):
-        log.info("차트 창 확인. 로그인 성공")
-        time.sleep(10)                  # 화면·시세가 다 뜰 때까지
-        return True
+    deadline = time.time() + a["wait_after_login"]
+    if wait_logged_in(cfg, h, a["wait_after_login"]):
+        log.info("로그인 확인 (영웅문 본창)")
+        time.sleep(10)                  # 저장된 화면·시세가 다 뜰 때까지
+        auto = (cfg.get("screen_open") or {}).get("auto", True)
+        deadline = max(deadline, time.time() + 60)
+        while True:
+            if hero_running(cfg):
+                log.info("차트 창 확인. 로그인 성공")
+                return True
+            if time.time() > deadline:
+                break
+            if auto:                    # 저장된 화면에 차트가 없으면 [0600] 직접 열기
+                win.open_screen(cfg, cfg["window_keyword"], log=log)
+            time.sleep(5)
     log.error("로그인 뒤 차트 창이 안 뜸. 영웅문 [기능 > 종합환경설정 > 기본환경]에서 "
               "'종료시 모든 가상화면상의 화면 저장하기'를 켜고, 차트·조건검색 화면을 연 채로 종료해 두세요. "
               "로그인 자체가 안 됐다면 키보드 보안 때문일 수 있습니다 (README 참고).")
+    return False
+
+
+def logged_in(cfg: dict, login_hwnd=None) -> bool:
+    """차트 창이 있거나, 로그인 창이 사라지고 영웅문 본창이 떠 있으면 True."""
+    import win
+    import win32gui
+    if hero_running(cfg):
+        return True
+    if login_hwnd:
+        try:
+            if win32gui.IsWindow(login_hwnd) and win32gui.IsWindowVisible(login_hwnd):
+                return False
+        except Exception:
+            pass
+    m = win.find_main_window(cfg)
+    return bool(m and m != login_hwnd)
+
+
+def wait_logged_in(cfg: dict, login_hwnd, timeout: float) -> bool:
+    end = time.time() + timeout
+    while time.time() < end:
+        if logged_in(cfg, login_hwnd):
+            return True
+        time.sleep(2)
     return False
 
 

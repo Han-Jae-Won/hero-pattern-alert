@@ -13,6 +13,7 @@
 """
 from __future__ import annotations
 
+import dpi  # noqa: F401  멀티 모니터·화면 배율 좌표 (화면 모듈보다 먼저)
 import argparse
 import csv
 import datetime as dt

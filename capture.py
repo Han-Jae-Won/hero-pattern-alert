@@ -19,6 +19,7 @@ import sys
 import time
 from pathlib import Path
 
+import dpi  # noqa: F401  멀티 모니터·화면 배율 좌표 (다른 화면 모듈보다 먼저)
 import yaml
 
 import panels
@@ -136,9 +137,15 @@ def run_round(cfg, items, bar_label: str | None = None, collect: list | None = N
     import win  # Windows 전용 모듈은 실행 시점에 불러온다
 
     hwnd = win.find_chart_window(cfg["window_keyword"])
+    if not hwnd and (cfg.get("screen_open") or {}).get("auto", True):
+        log.info("차트 창이 없어 화면번호 %s 로 엽니다", win.screen_number(cfg["window_keyword"]))
+        hwnd = win.open_screen(cfg, cfg["window_keyword"], log=log)
     if not hwnd:
         log.error("차트 창을 찾지 못함: 제목에 '%s' 가 들어간 창을 열어 두세요.", cfg["window_keyword"])
         return False
+    mon = win.pick_monitor(cfg.get("chart_monitor", "auto"))
+    if mon and win.move_to_monitor(hwnd, mon):
+        log.info("영웅문을 %d번 모니터로 옮겼습니다", mon)
     win.bring_to_front(hwnd)
     if cfg.get("chart_maximize", True):
         win.maximize(hwnd)      # 차트 창을 전체창으로 (조건검색 창을 읽은 뒤에도 다시 전체창)
