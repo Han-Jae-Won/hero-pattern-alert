@@ -172,7 +172,12 @@ def main(argv=None):
     win.bring_to_front(h_chart)
     if cfg.get("chart_maximize", True):
         win.maximize(h_chart)
-    steps.append("3 차트 창: " + ("이미 열려 있음" if had else "자동으로 엶") +
+    try:
+        import chart_period
+        period = chart_period.ensure(win, h_chart, cfg)
+    except Exception as e:
+        period = f"확인 실패 {e}"
+    steps.append("3 차트 창: " + ("이미 열려 있음" if had else "자동으로 엶") + f", 주기: {period}" +
                  (f", 모니터 {mon}" + ("로 옮김" if moved else "") if mon else "") +
                  (", 전체창" if cfg.get("chart_maximize", True) else ""))
 
