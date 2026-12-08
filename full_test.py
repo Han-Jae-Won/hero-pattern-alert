@@ -2,7 +2,7 @@
 
   1) 영웅문 자동 실행·로그인 (이미 로그인돼 있으면 건너뜀)
   2) 조건검색 창 [0156] 자동으로 열기
-  3) 차트 창 [0600] 자동으로 열고 전체창(최대화)  - chart_monitor 를 정하면 그 모니터로 옮김
+  3) 차트 창 [0600] 자동으로 열고 전체창(최대화)  - 기본: 주 모니터가 아닌 것 중 세로 해상도가 가장 작은 모니터로 옮김
   4) 멀티 모니터 점검: 모니터·배율·창 위치를 보여 주고, 전체 화면에 창 위치를 표시한 그림 저장
   5) 조건검색 종목마다 차트 바꿔 캡처 → 판정 → '🧪 [시험]' 알림 (test_run.py 와 같음)
 
@@ -53,6 +53,8 @@ def monitor_report(cfg: dict, marks: dict) -> list[str]:
         l, t, r, b = m["rect"]
         lines.append(f"모니터 {m['no']}{' (주)' if m['primary'] else ''}: {r - l}x{b - t}, "
                      f"배율 {m['scale']}%, 위치 ({l},{t})")
+    sel = win.pick_monitor(cfg.get("chart_monitor", "auto"))
+    lines.append(f"영웅문 둘 모니터: {sel if sel else '옮기지 않음'} (chart_monitor: {cfg.get('chart_monitor', 'auto')})")
     for name, h in marks.items():
         if h:
             l, t, r, b = win.window_rect(h)
@@ -122,6 +124,15 @@ def main(argv=None):
             return finish(cfg, a, steps, 1)
         steps.append("1 로그인: 자동 실행·로그인 완료")
 
+    # 영웅문 본창을 먼저 정한 모니터로 (조건검색·차트 둘 다 그 모니터에서 열리도록)
+    mon = win.pick_monitor(cfg.get("chart_monitor", "auto"))
+    main_w = win.find_main_window(cfg, [chart_kw, cond_kw])
+    moved = bool(mon and main_w and win.move_to_monitor(main_w, mon))
+    if main_w and cfg.get("chart_maximize", True):
+        win.maximize(main_w)
+    if moved:
+        log.info("영웅문을 %d번 모니터로 옮김", mon)
+
     # 2) 조건검색 창
     log.info("[2/5] 조건검색 창 %s", cond_kw)
     had = bool(win.find_chart_window(cond_kw))
@@ -139,13 +150,14 @@ def main(argv=None):
         steps.append("3 차트 창: ❌ 못 엶 (calibrate.bat 2번으로 화면번호 입력칸 위치 지정)")
         steps += monitor_report(cfg, {"조건검색 " + cond_kw: h_cond})
         return finish(cfg, a, steps, 1)
-    mon = int(cfg.get("chart_monitor") or 0)
-    if mon and win.move_to_monitor(h_chart, mon):
-        log.info("영웅문을 %d번 모니터로 옮김", mon)
+    if mon and win.move_to_monitor(h_chart, mon):     # 차트가 따로 뜬 창이면 그것도 옮김
+        moved = True
+        log.info("차트를 %d번 모니터로 옮김", mon)
     win.bring_to_front(h_chart)
     if cfg.get("chart_maximize", True):
         win.maximize(h_chart)
     steps.append("3 차트 창: " + ("이미 열려 있음" if had else "자동으로 엶") +
+                 (f", 모니터 {mon}" + ("로 옮김" if moved else "") if mon else "") +
                  (", 전체창" if cfg.get("chart_maximize", True) else ""))
 
     # 4) 멀티 모니터 점검 (캡처 전에 창 위치 기록)

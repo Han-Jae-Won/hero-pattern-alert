@@ -207,6 +207,26 @@ def monitor_no(hwnd) -> int:
     return 0
 
 
+def pick_monitor(setting) -> int:
+    """config chart_monitor 값 → 모니터 번호.
+    auto(기본) = 주 모니터가 아닌 것 중 세로 해상도가 가장 작은 모니터, 모니터가 하나면 그 모니터.
+    0 = 옮기지 않음, 1·2… = 그 번호."""
+    s = str(setting if setting is not None else "auto").strip().lower()
+    if s in ("", "auto", "작은", "small"):
+        mons = monitors()
+        if len(mons) <= 1:
+            return 1 if mons else 0
+        others = [m for m in mons if not m["primary"]]
+
+        def height(m):
+            return m["rect"][3] - m["rect"][1]
+        return min(others, key=lambda m: (height(m), m["no"]))["no"]
+    try:
+        return int(s)
+    except ValueError:
+        return 0
+
+
 def move_to_monitor(hwnd, no: int) -> bool:
     """영웅문 본창을 no 번 모니터로 옮긴다 (최대화 상태면 풀었다가 옮김). 0 이면 그대로."""
     if not no:
