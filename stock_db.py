@@ -250,6 +250,12 @@ def source_set(src) -> set[str]:
     return out or {"condition"}
 
 
+def test_source(cfg: dict | None) -> str:
+    """시험(test_run·full_test·제어판 시험)에 쓸 종목 출처: test_stock_source, 비었으면 운영과 같은 stock_source."""
+    cfg = cfg or {}
+    return str(cfg.get("test_stock_source") or cfg.get("stock_source") or "condition")
+
+
 def items_for_day(cfg: dict | None, day: str | None = None) -> list[tuple[str, str]]:
     try:
         return StockDB.from_config(cfg).items(norm_day(day))

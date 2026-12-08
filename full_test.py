@@ -1,10 +1,10 @@
 """전체 흐름 한 번에 시험 (시간 상관없이, 장 마감 뒤·주말에도).
 
   1) 영웅문 자동 실행·로그인 (이미 로그인돼 있으면 건너뜀)
-  2) 조건검색 창 [0150] 자동으로 열기
+  2) 조건검색 창 [0150] 자동으로 열기 (종목 출처에 condition 이 있을 때만. db 만이면 안 엶)
   3) 차트 창 [0600] 자동으로 열고 전체창(최대화)  - 기본: 주 모니터가 아닌 것 중 세로 해상도가 가장 작은 모니터로 옮김
   4) 멀티 모니터 점검: 모니터·배율·창 위치를 보여 주고, 전체 화면에 창 위치를 표시한 그림 저장
-  5) 조건검색 종목마다 차트 바꿔 캡처 → 판정 → '🧪 [시험]' 알림 (test_run.py 와 같음)
+  5) 종목(출처: test_stock_source)마다 차트 바꿔 캡처 → 판정 → '🧪 [시험]' 알림 (test_run.py 와 같음)
 
   python full_test.py                    지금 바로
   python full_test.py --at 16:30         16시 30분까지 기다렸다가 (창을 켜 둔 채 자리 비워도 됨)
@@ -92,9 +92,10 @@ def main(argv=None):
     ap.add_argument("--max", type=int, default=0, help="최대 종목 수 (0 = 전부)")
     ap.add_argument("--no-send", action="store_true", help="알림을 보내지 않고 판정만")
     ap.add_argument("--check", action="store_true", help="창 열기·모니터 점검만 (캡처·판정·알림 없음)")
-    ap.add_argument("--source", default="condition",
-                    help="종목 가져올 곳 (기본 condition = 조건검색, 못 읽으면 watchlist). "
-                         "watchlist / both / db(종목 DB 등록 종목) / condition,db 처럼 합치기")
+    ap.add_argument("--source",
+                    help="종목 가져올 곳 (안 주면 config 의 test_stock_source, 비었으면 stock_source). "
+                         "condition / watchlist / both / db(종목 DB 등록 종목) / condition,db 처럼 합치기. "
+                         "조건검색(condition)이 없으면 조건검색 창은 열지 않음")
     ap.add_argument("--db-day", help="--source db 일 때 종목 DB 날짜 (안 주면 오늘)")
     ap.add_argument("--codes", help="쉼표로 구분한 종목코드 (조건검색 대신)")
     ap.add_argument("--bar", help="오늘 급락 기준 마지막 봉 HHMM (기본: 장 마감 뒤·주말 1530)")
@@ -125,7 +126,12 @@ def main(argv=None):
     steps: list[str] = []
     chart_kw = cfg["window_keyword"]
     import condition_list
+    import stock_db
     cond_kw = condition_list.cond_keyword(cfg)
+    if not a.source:
+        a.source = stock_db.test_source(cfg)
+    use_cond = "condition" in stock_db.source_set(a.source) and not a.codes
+    log.info("종목 출처(시험): %s%s", a.source, "" if use_cond else " → 조건검색 창은 열지 않음")
 
     # 1) 영웅문 실행·로그인
     log.info("[1/5] 영웅문 실행·로그인")
@@ -158,9 +164,13 @@ def main(argv=None):
     # 2) 조건검색 창
     log.info("[2/5] 조건검색 창 %s", cond_kw)
     had = bool(win.find_chart_window(cond_kw))
-    h_cond = win.open_screen(cfg, cond_kw, log=log)
-    steps.append("2 조건검색 창: " + ("이미 열려 있음" if had else ("자동으로 엶" if h_cond else
-                 "❌ 못 엶 (calibrate.bat 에서 2번 '화면번호 입력칸' 위치를 정해 주세요)")))
+    if use_cond:
+        h_cond = win.open_screen(cfg, cond_kw, log=log)
+        steps.append("2 조건검색 창: " + ("이미 열려 있음" if had else ("자동으로 엶" if h_cond else
+                     "❌ 못 엶 (calibrate.bat 에서 2번 '화면번호 입력칸' 위치를 정해 주세요)")))
+    else:
+        h_cond = None
+        steps.append(f"2 조건검색 창: 안 엶 (종목 출처 {a.codes and '--codes' or a.source})")
     if h_cond and not had:
         time.sleep(float((cfg.get("condition") or {}).get("wait_after_open", 3.0)))
 
@@ -170,7 +180,7 @@ def main(argv=None):
     h_chart = win.open_screen(cfg, chart_kw, log=log)
     if not h_chart:
         steps.append("3 차트 창: ❌ 못 엶 (calibrate.bat 2번으로 화면번호 입력칸 위치 지정)")
-        steps += monitor_report(cfg, {"조건검색 " + cond_kw: h_cond})
+        steps += monitor_report(cfg, {"조건검색 " + cond_kw: h_cond} if use_cond else {})
         return finish(cfg, a, steps, 1)
     if mon and win.move_to_monitor(h_chart, mon):     # 차트가 따로 뜬 창이면 그것도 옮김
         moved = True
@@ -189,7 +199,10 @@ def main(argv=None):
 
     # 4) 멀티 모니터 점검 (캡처 전에 창 위치 기록)
     log.info("[4/5] 모니터·창 위치 점검")
-    rep = monitor_report(cfg, {"차트 " + chart_kw: h_chart, "조건검색 " + cond_kw: win.find_chart_window(cond_kw)})
+    marks = {"차트 " + chart_kw: h_chart}
+    if use_cond:
+        marks["조건검색 " + cond_kw] = win.find_chart_window(cond_kw)
+    rep = monitor_report(cfg, marks)
     for line in rep:
         log.info("  %s", line)
     try:
