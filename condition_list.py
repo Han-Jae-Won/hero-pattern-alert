@@ -109,10 +109,14 @@ def fill_codes(items: list[tuple[str, str]]) -> list[tuple[str, str]]:
             out.append((c, n))
             continue
         code, exact = price_ocr.code_by_name(n)
+        how = "이름으로"
+        if not code:
+            code, exact = price_ocr.code_by_name_fuzzy(n)
+            how = "비슷한 이름으로"
         if code and code not in seen:
             seen.add(code)
             out.append((code, exact or n))
-            log.info("  코드 못 읽은 줄 '%s' → 이름으로 %s 찾음", n, code)
+            log.info("  코드 못 읽은 줄 '%s' → %s %s %s 찾음", n, how, code, exact)
         elif not code:
             log.info("  코드 못 읽은 줄 '%s' 의 코드를 이름으로도 못 찾음", n)
     return out
@@ -511,12 +515,20 @@ def read_columns(full: Image.Image, words, lines, dump: Path | None = None) -> l
     hy = min(w[2] for w in hs)
     head = sorted([w for w in words if abs(w[2] - hy) < 8], key=lambda w: w[1])
     code_h = [w for w in head if "코드" in w[0]]
-    if not code_h:
-        return None
+    if not code_h:       # 머리칸이 '코 드' 처럼 갈라져 읽혔으면 줄 단위로
+        code_h = [(ln[0], ln[1], ln[2]) for ln in lines if "종목코드" in _nospace(ln[0]) and abs(ln[2] - hy) < 8]
+    if not code_h:       # 그래도 없으면 이미 읽힌 코드들의 x 위치(중앙값)
+        xs = sorted(w[1] for w in words if w[2] > hy and CODE.match(_fix_code(w[0])))
+        if not xs:
+            return None
+        code_h = [("종목코드", xs[len(xs) // 2], hy)]
+        head = sorted(head + code_h, key=lambda w: w[1])
     fy = _foot_y(words, lines, hy)
     y0, y1 = int(hy) + 12, (int(fy) - 12 if fy else full.height)
 
     def bounds(w):
+        if w not in head:
+            return int(max(0, w[1] - 90)), int(min(full.width, w[1] + 90))
         i = head.index(w)
         left = (head[i - 1][1] + w[1]) / 2 if i > 0 else w[1] - 90
         right = (head[i + 1][1] + w[1]) / 2 if i + 1 < len(head) else w[1] + 90
