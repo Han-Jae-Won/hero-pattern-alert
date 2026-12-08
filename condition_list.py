@@ -359,13 +359,46 @@ def _is_admin() -> bool:
         return True
 
 
-def run_search(win, hwnd, cfg: dict) -> str:
+def condition_specs(cfg: dict) -> list[tuple[str, int]]:
+    """검색할 조건식 차례. (이름, 내조건식 탭 안 순번 0부터) 목록.
+    condition.names 가 있으면 그대로(이름 또는 "#2" 같은 순번), 없으면 [name 또는 첫 조건식, 두 번째 조건식]."""
+    c = cfg.get("condition") or {}
+    names = c.get("names")
+    if isinstance(names, str):
+        names = [n.strip() for n in names.split(",")]
+    if not names:
+        names = [str(c.get("name") or "#1")]
+        if c.get("use_second", True) is not False:
+            names.append("#2")
+    out = []
+    for n in names:
+        n = str(n or "").strip()
+        m = re.fullmatch(r"#(\d+)", n)
+        out.append(("", int(m.group(1)) - 1) if m else (n, 0))
+    return [x for i, x in enumerate(out) if x not in out[:i]]
+
+
+def total_limit(cfg: dict) -> int:
+    """하루 판정할 총 종목 수 (조건식 여러 개를 합친 수). 0 = 제한 없음."""
+    c = cfg.get("condition") or {}
+    lim = int(c.get("total_max", 50) or 0)
+    mx = int(c.get("max_stocks") or 0)
+    if mx > 0:
+        lim = min(lim, mx) if lim > 0 else mx
+    return lim
+
+
+def run_search(win, hwnd, cfg: dict, name=None, idx: int = 0, use_offset: bool = True) -> str:
     """[0150] 에서 조건식을 고르고 [검색] 을 누른다. 결과 문장을 돌려준다.
+    name 이 None 이면 condition.name. 이름이 비면 내조건식 탭의 idx 번째(0부터) 조건식.
     누른 자리는 captures/condition_clicks.png 에 빨간 원으로 남긴다."""
     import time
     c = cfg.get("condition") or {}
     l, t, _, _ = win.window_rect(hwnd)
-    name = str(c.get("name") or "").replace(" ", "")
+    if name is None:
+        name = str(c.get("name") or "")
+    shown = name
+    name = str(name).replace(" ", "")
     img = win.capture_screen(hwnd)
     words, lines = _ocr(img)
     msg = []
@@ -384,7 +417,7 @@ def run_search(win, hwnd, cfg: dict) -> str:
             log.info("  클릭 화면좌표 (%d,%d) = 창 안 (%d,%d)", x, y, x - l, y - t)
             _click0(x, y)
     win = _W()
-    if c.get("condition_offset"):
+    if use_offset and c.get("condition_offset"):
         off = c["condition_offset"]
         win.click(l + int(off[0]), t + int(off[1]))
         if dbl:
@@ -403,18 +436,27 @@ def run_search(win, hwnd, cfg: dict) -> str:
             win.click(l + int(x), t + int(y))
             msg.append(f"조건식 '{hit[0][0]}' 클릭")
         else:
-            msg.append(f"조건식 '{c.get('name')}' 을 화면에서 못 찾음 (calibrate.bat 5번)")
+            msg.append(f"조건식 '{shown}' 을 화면에서 못 찾음 (calibrate.bat 5번)")
     else:
         # 이름이 없으면 '내조건식' 탭 아래 첫 번째 조건식
         tab = [w for w in words if w[0] == "내조건식"]
+        if tab and idx > 0:            # 두 번째 이후는 탭을 먼저 눌러 목록을 확실히 펼침
+            win.click(l + int(tab[0][1]), t + int(tab[0][2]))
+            time.sleep(1.0)
+            words, lines = _ocr(win.capture_screen(hwnd))
+            tab = [w for w in words if w[0] == "내조건식"] or tab
         first = []
         if tab:
             tx, ty = tab[0][1], tab[0][2]
             first = sorted([ln for ln in lines if ty + 30 < ln[2] < ty + 400 and ln[1] < tx + 120
                             and HANGUL.search(ln[0]) and ln[0] not in NAME_SKIP], key=lambda ln: ln[2])
-        if first:
-            win.click(l + int(first[0][1]), t + int(first[0][2]))
-            msg.append(f"condition.name 이 비어 있어 첫 조건식 '{first[0][0]}' 클릭")
+        if len(first) > idx:
+            win.click(l + int(first[idx][1]), t + int(first[idx][2]))
+            msg.append(f"내조건식 {idx + 1}번째 조건식 '{first[idx][0]}' 클릭")
+        elif idx > 0:
+            msg.append(f"내조건식 {idx + 1}번째 조건식을 못 찾음 (조건식이 {len(first)}개)")
+            log.info("조건검색: %s", msg[-1])
+            return "없음"
         else:
             msg.append("condition.name 이 비어 있어 지금 골라진 조건식으로 검색")
     time.sleep(1.0)
@@ -444,7 +486,8 @@ def run_search(win, hwnd, cfg: dict) -> str:
         d = ImageDraw.Draw(mark)
         for x, y, _ in pts:
             d.ellipse((x - 12, y - 12, x + 12, y + 12), outline=(255, 0, 0), width=3)
-        p = Path(__file__).resolve().parent / "captures" / "condition_clicks.png"
+        p = Path(__file__).resolve().parent / "captures" / (
+            "condition_clicks.png" if idx == 0 and use_offset else f"condition_clicks_{idx + 1}.png")
         mark.save(p)
         msg.append(f"누른 자리 그림 {p.name}")
     except Exception:
@@ -624,22 +667,58 @@ def load_condition_items(cfg: dict, chart_hwnd=None) -> list[tuple[str, str]]:
         log.warning("조건검색 창을 못 찾음: 제목에 '%s' 가 들어간 창을 열어 두세요.", kw)
         return []
     win.bring_to_front(hwnd)
-    try:
-        if "0150" in kw:
-            run_search(win, hwnd, cfg)
-        elif (c.get("combo_offset") and select_by_click(hwnd, cfg)) or \
-                (not c.get("combo_offset") and select_condition(hwnd, c.get("name", ""))):
-            import time
-            time.sleep(float(c.get("wait_after_open", 3.0)))   # 조건 결과가 채워질 때까지
-    except Exception as e:
-        log.info("조건식 자동 선택·검색 건너뜀: %s", e)
-    img = win.capture_screen(hwnd)
-    if chart_hwnd:
-        win.bring_to_front(chart_hwnd)
     root = Path(__file__).resolve().parent / cfg.get("output_dir", "captures")
     root.mkdir(parents=True, exist_ok=True)
-    img.save(root / "condition_last.png")
-    mx = int(c.get("max_stocks") or 0)          # 0 = 화면에 보이는 종목 모두
+    lim = total_limit(cfg)
+    if "0150" not in kw:          # 예전 [0156] 방식: 조건식 하나만
+        try:
+            if (c.get("combo_offset") and select_by_click(hwnd, cfg)) or \
+                    (not c.get("combo_offset") and select_condition(hwnd, c.get("name", ""))):
+                import time
+                time.sleep(float(c.get("wait_after_open", 3.0)))
+        except Exception as e:
+            log.info("조건식 자동 선택 건너뜀: %s", e)
+        items = _read_results(win, hwnd, cfg, root, "")
+        if chart_hwnd:
+            win.bring_to_front(chart_hwnd)
+        return items[:lim] if lim > 0 else items
+    specs = condition_specs(cfg)
+    items: list[tuple[str, str]] = []
+    for i, (name, idx) in enumerate(specs):
+        if lim > 0 and len(items) >= lim:
+            break
+        label = name or f"내조건식 {idx + 1}번째"
+        if i > 0:
+            log.info("종목 %d개 < %d개 → %d번째 조건식(%s)으로 더 찾습니다", len(items), lim, i + 1, label)
+        try:
+            r = run_search(win, hwnd, cfg, name=name if (name or i > 0) else None, idx=idx, use_offset=(i == 0))
+        except Exception as e:
+            log.info("조건식 자동 선택·검색 건너뜀: %s", e)
+            r = ""
+        if r == "없음":
+            continue
+        got = _read_results(win, hwnd, cfg, root, "" if i == 0 else f"_{i + 1}")
+        have = {cd for cd, _ in items}
+        add = [(cd, n) for cd, n in got if cd not in have]
+        if i > 0:
+            log.info("%d번째 조건식에서 %d종목 (겹치지 않는 새 종목 %d개)", i + 1, len(got), len(add))
+        items += add
+    if chart_hwnd:
+        win.bring_to_front(chart_hwnd)
+    if lim > 0 and len(items) > lim:
+        log.info("조건검색 종목 %d개 중 앞 %d개만 판정 (condition.total_max)", len(items), lim)
+        items = items[:lim]
+    if len(specs) > 1:
+        log.info("조건검색 최종 %d종목", len(items))
+    return items
+
+
+def _read_results(win, hwnd, cfg: dict, root: Path, suffix: str) -> list[tuple[str, str]]:
+    """지금 [0150] 화면의 검색 결과 표를 읽어 (코드, 이름) 목록을 돌려준다."""
+    c = cfg.get("condition") or {}
+    img = win.capture_screen(hwnd)
+    img.save(root / f"condition_last{suffix}.png")
+    mx = 0                                   # 개수 제한은 load_condition_items 에서 합친 뒤에
     full = img
     ROW_Y.clear()
     GRID_OFF[:] = [0, 0]
@@ -651,16 +730,16 @@ def load_condition_items(cfg: dict, chart_hwnd=None) -> list[tuple[str, str]]:
         return []
     img = grid_crop(full, fw, fl)
     if img is not full:
-        img.save(root / "condition_grid.png")
+        img.save(root / f"condition_grid{suffix}.png")
         if not any(w[0] for w in _ocr(img)[0]) and not _has_digits(img):
             log.warning("검색 결과 표가 비어 있습니다 (조건에 맞는 종목이 없거나 검색이 안 됨). 그림: %s",
-                        root / "condition_last.png")
+                        root / f"condition_last{suffix}.png")
             return []
     else:
         log.info("결과 표 머리줄('종목명'·'종목코드')을 못 찾아 창 전체를 읽습니다")
     items = read_list(img, mx if mx > 0 else 10_000)
     try:                     # 종목코드 칸만 잘라 따로 읽은 결과와 합침 (줄 통째 인식에서 빠진 종목 보충)
-        col = read_columns(full, fw, fl, root / "condition_words.txt")
+        col = read_columns(full, fw, fl, root / f"condition_words{suffix}.txt")
     except Exception as e:
         col = None
         log.info("종목코드 칸 따로 읽기 실패: %s", e)
@@ -689,7 +768,7 @@ def load_condition_items(cfg: dict, chart_hwnd=None) -> list[tuple[str, str]]:
         log.info("검색결과 %d종목 모두 읽음", total)
     if not items:
         log.warning("조건검색 목록에서 종목코드를 못 읽음 ([필드설정]에서 종목코드 칸을 켜 주세요). "
-                    "그림: %s", root / "condition_last.png")
+                    "그림: %s", root / f"condition_last{suffix}.png")
     return items
 
 
