@@ -151,7 +151,7 @@ def run_round(cfg, items, bar_label: str | None = None, collect: list | None = N
         win.maximize(hwnd)      # 차트 창을 전체창으로 (조건검색 창을 읽은 뒤에도 다시 전체창)
     try:                        # 10분봉이 아니면 [분]→[10] 버튼 누르기
         import chart_period
-        log.info("차트 주기: %s", chart_period.ensure(win, hwnd, cfg))
+        chart_period.ensure(win, hwnd, cfg)       # 결과는 ensure 가 기록
     except Exception as e:
         log.warning("차트 주기 확인 실패: %s", e)
 

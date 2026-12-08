@@ -73,12 +73,25 @@ def ensure(win, hwnd, cfg: dict) -> str:
             pos["min"] = tuple(int(v) for v in pc["minute_offset"])
     else:
         key = (img.width, label)
-        pos = _CACHE.get(key) or find_buttons(img, label)
-        if pos.get("btn"):
-            _CACHE[key] = pos
+        pos = _CACHE.get(key) or {}
+        for i in range(3):          # 전체창으로 막 바꾼 직후엔 버튼 줄이 덜 그려져 있을 수 있어 몇 번 다시 봄
+            if i:
+                time.sleep(1.0)
+                img = win.capture_screen(hwnd)
+            pos = pos or find_buttons(img, label)
+            if pos.get("btn"):
+                _CACHE[key] = pos
+                break
     if not pos.get("btn"):
+        try:
+            img.crop((0, 0, img.width, min(img.height, 40))).save(
+                __import__("pathlib").Path(__file__).resolve().parent / "captures" / "period_toolbar.png")
+        except Exception:
+            pass
+        log.info("차트 주기: [%s] 버튼을 못 찾음 (captures\\period_toolbar.png)", label)
         return f"[{label}] 버튼을 못 찾음 (calibrate.bat 4번으로 위치 기록)"
     if is_selected(img, pos["btn"]) and ("min" not in pos or is_selected(img, pos["min"])):
+        log.info("차트 주기: 이미 %s분봉", label)
         return f"이미 {label}분봉"
     l, t, _, _ = win.window_rect(hwnd)
     if pos.get("min") and not is_selected(img, pos["min"]):

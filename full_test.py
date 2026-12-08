@@ -192,7 +192,8 @@ def main(argv=None):
         import panels
         n = len(panels.split_panels(img))
         steps.append(f"4 화면 점검: 차트 캡처 {img.width}x{img.height}, 패널 {n}개" +
-                     ("" if n >= 3 else " ⚠ (3개 미만, captures\\full_test_chart.png 확인)"))
+                     (" (가격+지표)" if n == 2 else "") +
+                     ("" if n >= 2 else " ⚠ (가격·지표 패널을 못 나눔, captures\\full_test_chart.png 확인)"))
     except Exception as e:
         steps.append(f"4 화면 점검: ❌ 차트 캡처 실패 {e}")
     steps += ["   " + x for x in rep]
