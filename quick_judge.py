@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -84,6 +85,57 @@ def judge_drop(ch: M.Chart, x: int, cfg: dict, axis, model=None) -> dict:
         score = model.score_parts(M.feat_vector(f), ch.profile(x))[0]
     return {"x": x, "bottom": bottom, "prev": prev, "lead": lead, "rises": rises, "today": today,
             "alerts": alerts, "bars": bars, "fails": fails, "score": score}
+
+
+_RED, _RESET = "\033[91m", "\033[0m"
+
+
+def _color_on() -> bool:
+    """검은 창(콘솔)일 때만 색. Windows 10 이상은 가상 터미널 모드를 켜야 색이 나온다."""
+    if not getattr(sys.stdout, "isatty", lambda: False)():
+        return False
+    if os.name == "nt":
+        try:
+            import ctypes
+            k = ctypes.windll.kernel32
+            h = k.GetStdHandle(-11)
+            m = ctypes.c_uint32()
+            if k.GetConsoleMode(h, ctypes.byref(m)):
+                k.SetConsoleMode(h, m.value | 0x0004)     # ENABLE_VIRTUAL_TERMINAL_PROCESSING
+        except Exception:
+            return False
+    return True
+
+
+def red(text: str, ok: bool) -> str:
+    """조건을 통과한 값은 빨간색 (콘솔에서만)."""
+    return f"{_RED}{text}{_RESET}" if ok and _COLOR else text
+
+
+_COLOR = False
+
+
+def _font(size: int = 15):
+    from PIL import ImageFont
+    for f in ("malgun.ttf", "C:/Windows/Fonts/malgun.ttf", "NanumGothic.ttf",
+              "/usr/share/fonts/truetype/nanum/NanumGothic.ttf"):
+        try:
+            return ImageFont.truetype(f, size)
+        except Exception:
+            continue
+    return None
+
+
+def draw_values(dr, x: int, y: int, parts: list[tuple[str, bool]], font) -> None:
+    """판정 그림에 수치를 쓴다: 조건 통과 = 빨강, 아님 = 회색."""
+    if font is None:
+        return
+    cx = x + 4
+    for txt, ok in parts:
+        col = "#ff0000" if ok else "#666666"
+        dr.rectangle((cx - 1, y - 1, cx + dr.textlength(txt, font=font) + 1, y + font.size + 2), fill="#ffffff")
+        dr.text((cx, y), txt, fill=col, font=font)
+        cx += int(dr.textlength(txt + " ", font=font))
 
 
 def clipboard_files(out: Path) -> list[str]:
@@ -302,6 +354,8 @@ def send_sim(cfg: dict, text: str, image: Path) -> None:
 
 
 def main(argv=None):
+    global _COLOR
+    _COLOR = _color_on()
     ap = argparse.ArgumentParser()
     ap.add_argument("files", nargs="*", help="차트 그림 (없으면 클립보드 그림)")
     ap.add_argument("--send", action="store_true", help="패턴이면 실제 알림 채널로 [시뮬 테스트] 알림 전송")
@@ -355,6 +409,7 @@ def main(argv=None):
                   + (f"\n     원인 확인 파일: {dbg} (같은 폴더의 *_axis*.png 와 함께 보내 주세요)" if dbg else ""))
         im = img.copy()
         dr = ImageDraw.Draw(im)
+        FONT = _font()
         hits = []
         for x in drops:
             r = judge_drop(ch, x, cfg, axis, model)
@@ -364,8 +419,19 @@ def main(argv=None):
                        else f"★ 패턴 (상승률 미확인, 두께 통과 봉: {', '.join(map(str, r['bars']))})" if ok
                        else "✗ 아님: " + ", ".join(r["fails"]))
             sc = f" 점수 {r['score']:.2f}" if r["score"] is not None else ""
-            print(f"  x={x:4d}  바닥 {r['bottom']:.0%}  당일 두께 {r['today'][0]:.0%}(1봉)~{r['today'][-1]:.0%}(6봉)"
-                  f"{sc}\n          {rs}\n          {verdict}")
+            bmin = float(cfg.get("blue_bottom_min") or 0.90)
+            cmin = float(cfg.get("cyan_min") or 0.30)
+            pmax = float(cfg.get("surge_max_pct") or 7)
+            b_ok = r["bottom"] == r["bottom"] and r["bottom"] >= bmin
+            t_ok = [t == t and t >= cmin for t in r["today"]]
+            r_ok = [v == v and v <= pmax for v in r["rises"]]
+            rs_c = " ".join(red(f"{k}봉{v:+.0f}%", r_ok[k - 1]) for k, v in enumerate(r["rises"], 1) if v == v)
+            print(f"  x={x:4d}  바닥 {red(format(r['bottom'], '.0%'), b_ok)}  당일 두께 "
+                  f"{red(format(r['today'][0], '.0%'), t_ok[0])}(1봉)~{red(format(r['today'][-1], '.0%'), t_ok[-1])}(6봉)"
+                  f"{sc}\n          {rs_c}\n          {verdict}")
+            parts = [(f"바닥 {r['bottom']:.0%}", b_ok), (f"두께 {r['today'][0]:.0%}~{r['today'][-1]:.0%}", t_ok[0] or t_ok[-1])]
+            parts += [(f"{k}봉{v:+.0f}%", r_ok[k - 1]) for k, v in enumerate(r["rises"], 1) if v == v]
+            draw_values(dr, x, (boxes[1].top if len(boxes) > 1 else boxes[0].top) + 4, parts, FONT)
             if ok:
                 hits.append(f"급락 x={x}: 바닥 {r['bottom']:.0%}, 당일 두께 {r['today'][0]:.0%}"
                             + (f"\n  상승률 {rs}" if rs else "")
