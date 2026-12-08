@@ -273,7 +273,7 @@ class App:
         self.tail_pos = 0
         self.vars: dict[str, tk.StringVar] = {}
 
-        root.title("영웅문 패턴 알림 제어판" + ("" if is_admin() else "  (관리자 아님)"))
+        root.title("패턴 알림 제어판" + ("" if is_admin() else "  (관리자 아님)"))
         root.geometry("1180x800")
         root.minsize(900, 600)
         try:
@@ -1462,7 +1462,7 @@ def main():
     root = tk.Tk()
     if not single_instance():
         root.withdraw()
-        messagebox.showinfo("영웅문 패턴 알림", "제어판이 이미 열려 있습니다 (작업 표시줄 확인).")
+        messagebox.showinfo("패턴 알림 제어판", "제어판이 이미 열려 있습니다 (작업 표시줄 확인).")
         return
     try:
         App(root)
