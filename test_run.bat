@@ -1,6 +1,15 @@
 @echo off
 chcp 65001 > nul
 cd /d "%~dp0"
-rem One test round after market close (README 7-2). e.g. test_run.bat --max 5 / --codes 006920 / --no-send
+rem Hero runs as admin; clicks into it are blocked unless this also runs as admin (one UAC prompt)
+net session >nul 2>&1
+if errorlevel 1 (
+  if "%~1"=="" (
+    powershell -NoProfile -Command "Start-Process -FilePath '%~f0' -Verb RunAs"
+  ) else (
+    powershell -NoProfile -Command "Start-Process -FilePath '%~f0' -ArgumentList '%*' -Verb RunAs"
+  )
+  exit /b
+)
 python test_run.py %*
 pause

@@ -277,8 +277,17 @@ def _ocr(img: Image.Image, scale: int = 2):
     return words, lines
 
 
+def _is_admin() -> bool:
+    try:
+        import ctypes
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return True
+
+
 def run_search(win, hwnd, cfg: dict) -> str:
-    """[0150] 에서 조건식을 고르고 [검색] 을 누른다. 결과 문장을 돌려준다."""
+    """[0150] 에서 조건식을 고르고 [검색] 을 누른다. 결과 문장을 돌려준다.
+    누른 자리는 captures/condition_clicks.png 에 빨간 원으로 남긴다."""
     import time
     c = cfg.get("condition") or {}
     l, t, _, _ = win.window_rect(hwnd)
@@ -286,9 +295,27 @@ def run_search(win, hwnd, cfg: dict) -> str:
     img = win.capture_screen(hwnd)
     words, lines = _ocr(img)
     msg = []
+    if not _is_admin():
+        log.warning("관리자 권한이 아니라 영웅문(관리자) 창 클릭이 막힐 수 있습니다 → .bat 을 관리자 권한으로 실행하세요")
+    pts: list[tuple[int, int, str]] = []
+    _click0 = win.click
+    dbl = bool(c.get("double_click", False))
+
+    class _W:            # 누른 자리 기록용
+        def __getattr__(self, k):
+            return getattr(win, k)
+
+        def click(self, x, y, tag=""):
+            pts.append((x - l, y - t, tag))
+            log.info("  클릭 화면좌표 (%d,%d) = 창 안 (%d,%d)", x, y, x - l, y - t)
+            _click0(x, y)
+    win = _W()
     if c.get("condition_offset"):
         off = c["condition_offset"]
         win.click(l + int(off[0]), t + int(off[1]))
+        if dbl:
+            time.sleep(0.1)
+            win.click(l + int(off[0]), t + int(off[1]))
         msg.append("조건식 클릭(설정 위치)")
     elif name:
         tab = [w for w in words if w[0] == "내조건식"]
@@ -337,9 +364,27 @@ def run_search(win, hwnd, cfg: dict) -> str:
         else:
             msg.append("'검색' 버튼을 못 찾음 (calibrate.bat 6번)")
     time.sleep(float(c.get("wait_after_search", 3.0)))
+    try:
+        from PIL import ImageDraw
+        mark = img.convert("RGB").copy()
+        d = ImageDraw.Draw(mark)
+        for x, y, _ in pts:
+            d.ellipse((x - 12, y - 12, x + 12, y + 12), outline=(255, 0, 0), width=3)
+        p = Path(__file__).resolve().parent / "captures" / "condition_clicks.png"
+        mark.save(p)
+        msg.append(f"누른 자리 그림 {p.name}")
+    except Exception:
+        pass
     out = ", ".join(msg)
     log.info("조건검색: %s", out)
     return out
+
+
+def _has_digits(img: Image.Image) -> bool:
+    big = img.convert("RGB").resize((img.width * 2, img.height * 2), Image.LANCZOS)
+    res = price_ocr.ocr_raw(big)
+    return bool(res is not None and any(re.search(r"\d", str(price_ocr._get(ln, "text", "")))
+                                        for ln in (price_ocr._get(res, "lines", []) or [])))
 
 
 def grid_crop(img: Image.Image) -> Image.Image:
@@ -391,7 +436,16 @@ def load_condition_items(cfg: dict, chart_hwnd=None) -> list[tuple[str, str]]:
     root.mkdir(parents=True, exist_ok=True)
     img.save(root / "condition_last.png")
     mx = int(c.get("max_stocks") or 0)          # 0 = 화면에 보이는 종목 모두
+    full = img
     img = grid_crop(img)
+    if img is not full:
+        img.save(root / "condition_grid.png")
+        if not any(w[0] for w in _ocr(img)[0]) and not _has_digits(img):
+            log.warning("검색 결과 표가 비어 있습니다 (조건에 맞는 종목이 없거나 검색이 안 됨). 그림: %s",
+                        root / "condition_last.png")
+            return []
+    else:
+        log.info("결과 표 머리줄('종목명'·'종목코드')을 못 찾아 창 전체를 읽습니다")
     items = read_list(img, mx if mx > 0 else 10_000)
     if not items:
         log.info("종목코드 칸이 안 보여 종목명으로 읽어 코드를 찾습니다")
