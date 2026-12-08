@@ -46,7 +46,8 @@ def items_for_test(cfg: dict, codes: str | None, source: str | None = None,
     if codes:
         return [(c.strip(), names.get(c.strip(), "")) for c in codes.split(",") if c.strip()]
     import stock_db
-    src = stock_db.source_set(source or cfg.get("stock_source", "condition"))
+    src = stock_db.source_set(source or stock_db.test_source(cfg))
+    print(f"종목 출처(시험): {','.join(sorted(src))}")
     out = []
     if "db" in src:
         day = stock_db.norm_day(db_day)
@@ -94,7 +95,7 @@ def main(argv=None):
     ap.add_argument("--max", type=int, default=0, help="최대 종목 수 (0 = 전부)")
     ap.add_argument("--no-send", action="store_true", help="알림을 보내지 않고 판정만")
     ap.add_argument("--source", help="종목 가져올 곳: condition / watchlist / both / db, 합치려면 condition,db "
-                                     "(안 주면 config 의 stock_source)")
+                                     "(안 주면 config 의 test_stock_source, 비었으면 stock_source)")
     ap.add_argument("--db-day", help="--source db 일 때 쓸 종목 DB 날짜 (안 주면 오늘, 예 2026-12-05)")
     ap.add_argument("--follow", action="store_true",
                     help="장중에 패턴이 잡힌 종목을 10분봉마다 다시 캡처·판정해 6봉째까지 봉마다 알림 (운영 alert 처럼)")

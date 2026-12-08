@@ -13,6 +13,7 @@
 
 > **날짜별 종목 DB (종목 출처 `db`)**
 > - 제어판 **종목 DB** 탭: 날짜를 고르고 그 날짜에 판정할 종목을 등록합니다. ① **오늘 급등 종목 조회**(네이버 증권, 기준 `stock_db.surge_pct` 기본 15%, 스팩·ETF·우선주 뺌) → 선택/전부 등록 ② **종목코드 직접 등록**(`006920 065440:이루온`) ③ 다른 날짜에서 **복사**. 장 마감 뒤 다음 날 쓸 종목이면 [다음 평일] 을 먼저 누르고 등록.
+> - **운영과 시험 종목 출처는 따로** 정합니다: 설정 탭 **운영 종목 출처**(`stock_source`)와 **시험 종목 출처**(`test_stock_source`, 빈칸이면 운영과 같음). 출처에 `condition` 이 없으면(예: `db` 만) 전체 흐름 시험은 조건검색 창을 열지 않습니다.
 > - 쓰려면 설정 탭 **종목 출처**를 `db`(등록 종목만) 또는 `condition,db`(조건검색 + 등록 종목)로. 운영(alert)은 매 바퀴 오늘 날짜 등록 종목을 다시 읽어 중간에 등록해도 다음 봉부터 들어갑니다. 시험 탭도 종목 출처 `db` + **종목 DB 날짜**로 그 날짜 종목을 시험합니다.
 > - 명령줄: `python stock_db.py surge --add` (오늘 급등 → 오늘), `python stock_db.py surge --add --to next` (→ 다음 평일), `python stock_db.py add 2026-12-08 006920`, `python stock_db.py days`. 파일 `captures/stocks.db`.
 > - 시험(full_test·test_run·제어판 시험)으로 보낸 [시험] 알림은 운영 `alerts.db` 와 섞이지 않게 **시험 알림 DB** `captures/alerts_test.db` 에 기록합니다 (`db.test_enabled`, 보기: 운영 탭 [시험 알림 DB] / `python alert_db.py --test`).

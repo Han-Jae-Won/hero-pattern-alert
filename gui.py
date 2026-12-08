@@ -55,6 +55,7 @@ def _python_exe() -> str:
 
 PY = _python_exe()
 
+TEST_SRC_CFG = "설정대로"        # 시험 탭 종목 출처: config 의 test_stock_source 를 따름
 TASK_ALERT = "HeroPatternAlert"
 TASK_CHECK = "HeroPatternAlert_Check"
 TASK_BOT = "HeroPatternBot"
@@ -62,8 +63,10 @@ TASK_GUI = "HeroPatternGUI"
 
 # 설정 탭: 이름 → (종류, 설명, 고를 값)
 SETTINGS = [
-    ("stock_source", "choice", "종목 출처 (db = 종목 DB 등록 종목)",
+    ("stock_source", "choice", "운영 종목 출처 (db = 종목 DB 등록 종목)",
      ["condition", "watchlist", "both", "db", "condition,db"]),
+    ("test_stock_source", "choice", "시험 종목 출처 (빈칸 = 운영과 같음)",
+     ["", "condition", "watchlist", "both", "db", "condition,db"]),
     ("condition.name", "str", "조건식 이름 (비우면 내조건식 1번째)", None),
     ("condition.total_max", "int", "하루 판정 종목 수 (0=제한 없음)", None),
     ("condition.use_second", "bool", "모자라면 두 번째 조건식으로 채움", None),
@@ -130,6 +133,8 @@ def fmt_val(kind: str, v: str) -> str:
         return v
     if kind == "str":
         return '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    if v == "" and kind == "choice":
+        return '""'
     if not re.fullmatch(r"[A-Za-z_][A-Za-z_,]*", v):
         raise ValueError("영문 단어")
     return v
@@ -646,7 +651,7 @@ class App:
         o.pack(fill=tk.X)
         self.t_max = tk.StringVar(value="0")
         self.t_nosend = tk.BooleanVar(value=False)
-        self.t_source = tk.StringVar(value="condition")
+        self.t_source = tk.StringVar(value=TEST_SRC_CFG)
         self.t_codes = tk.StringVar()
         self.t_bar = tk.StringVar()
         self.t_at = tk.StringVar()
@@ -655,8 +660,9 @@ class App:
         ttk.Spinbox(o, from_=0, to=200, textvariable=self.t_max, width=6).grid(row=r, column=1, sticky="w", padx=6)
         ttk.Checkbutton(o, text="알림 안 보냄 (판정만)", variable=self.t_nosend).grid(row=r, column=2, sticky="w", padx=12)
         ttk.Label(o, text="종목 출처").grid(row=r, column=3, sticky="e")
-        ttk.Combobox(o, textvariable=self.t_source, values=["condition", "watchlist", "both", "db", "condition,db"],
-                     width=11, state="readonly").grid(row=r, column=4, sticky="w", padx=6)
+        ttk.Combobox(o, textvariable=self.t_source,
+                     values=[TEST_SRC_CFG, "condition", "watchlist", "both", "db", "condition,db"],
+                     width=13, state="readonly").grid(row=r, column=4, sticky="w", padx=6)
         r += 1
         ttk.Label(o, text="종목코드 (쉼표, 비우면 출처대로)").grid(row=r, column=0, sticky="w", pady=4)
         ttk.Entry(o, textvariable=self.t_codes, width=28).grid(row=r, column=1, columnspan=2, sticky="w", padx=6)
@@ -705,9 +711,17 @@ class App:
             a += ["--max", str(n)]
         if self.t_nosend.get():
             a.append("--no-send")
-        a += ["--source", self.t_source.get()]
+        src = self.t_source.get()
+        if src != TEST_SRC_CFG:                 # '설정대로' 면 config 의 test_stock_source (비면 stock_source)
+            a += ["--source", src]
+        else:
+            try:
+                import stock_db
+                src = stock_db.test_source(load_cfg())
+            except Exception:
+                src = ""
         dbday = self.t_dbday.get().strip()
-        if dbday and "db" in self.t_source.get():
+        if dbday and "db" in src:
             try:
                 import stock_db
                 a += ["--db-day", stock_db.norm_day(dbday)]
@@ -888,10 +902,11 @@ class App:
         if not getattr(self, "_s_pct_set", False):
             self._s_pct_set = True
             self.s_pct.set(show_val((cfg.get("stock_db") or {}).get("surge_pct") or 15))
-        src = sdb.source_set(cfg.get("stock_source", "condition"))
-        self.s_src.configure(text=f"{d}: {len(rows)}종목.  지금 종목 출처 = {cfg.get('stock_source', 'condition')}"
-                             + ("" if "db" in src else "  (운영에 쓰려면 설정 탭에서 종목 출처를 db 또는 condition,db 로)"),
-                             foreground="#555" if "db" in src else "#b35900")
+        run_s, test_s = str(cfg.get("stock_source", "condition")), sdb.test_source(cfg)
+        use = "db" in sdb.source_set(run_s) or "db" in sdb.source_set(test_s)
+        self.s_src.configure(text=f"{d}: {len(rows)}종목.  종목 출처: 운영 = {run_s}, 시험 = {test_s}"
+                             + ("" if use else "  (쓰려면 설정 탭에서 운영/시험 종목 출처를 db 또는 condition,db 로)"),
+                             foreground="#555" if use else "#b35900")
 
     def stocks_surge(self):
         try:
