@@ -7,6 +7,7 @@
   python test_run.py --codes 006920,065440   이 종목만
   python test_run.py --max 5         앞에서 5종목만
   python test_run.py --no-send       알림은 보내지 않고 판정만
+  python test_run.py --follow        (장중) 패턴이 잡힌 종목은 10분봉마다 다시 캡처·판정해 6봉째까지 봉마다 알림
 
 장중 알림 기록(sent.json)·알림 DB·오늘 조건검색 파일(condition_날짜.txt)에는 남기지 않습니다.
 캡처 그림은 captures/날짜/test/, 판정 그림은 captures/quick_judge/ 에 저장됩니다.
@@ -63,6 +64,8 @@ def main(argv=None):
     ap.add_argument("--no-send", action="store_true", help="알림을 보내지 않고 판정만")
     ap.add_argument("--source", choices=["watchlist", "condition", "both"],
                     help="종목 가져올 곳 (안 주면 config 의 stock_source)")
+    ap.add_argument("--follow", action="store_true",
+                    help="장중에 패턴이 잡힌 종목을 10분봉마다 다시 캡처·판정해 6봉째까지 봉마다 알림 (운영 alert 처럼)")
     ap.add_argument("--bar", help="오늘 급락 기준 마지막 봉 HHMM (안 주면 지금 시각으로 계산, 장 마감 뒤·주말은 1530)")
     a = ap.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
@@ -90,6 +93,13 @@ def main(argv=None):
     with open(flog, "a", encoding="utf-8") as f:
         f.write(f"\n===== 시험 {dt.datetime.now():%Y-%m-%d %H:%M} (패턴 아닌 종목 판정 내용) =====\n")
 
+    follow: dict[str, str] = {}
+    n_bars = int(cfg.get("surge_bars") or 6)
+
+    def still_live() -> bool:
+        """방금 판정에서 아직 6봉째 전이고 지금 봉에 알림이 간 패턴이 있으면 True (다음 봉도 따라감)."""
+        return any(n < n_bars and live for n, live in quick_judge.LAST_LIVE)
+
     def on_captured(row):
         p = BASE / row["image"]
         done.append(row.get("code", ""))
@@ -102,6 +112,8 @@ def main(argv=None):
             for _, rs in quick_judge.LAST_REASONS:
                 reasons.update(rs)
                 why += rs
+            if a.follow and still_live():
+                follow[row.get("code", "")] = row.get("name", "")
             tag = "★ 패턴" if quick_judge.LAST_HITS else ("아님: " + ", ".join(dict.fromkeys(why)) if why else "")
             print(f"[{len(done)}/{len(items)}] {row.get('code', '')} {row.get('name', '')}  {tag}", flush=True)
         except Exception as e:
@@ -112,6 +124,8 @@ def main(argv=None):
     if not ok:
         print("영웅문 차트 창([0600])을 못 찾았습니다. 영웅문에 로그인하고 차트 창을 열어 두세요.")
         return 1
+    if a.follow:
+        follow_bars(cfg, a, follow, quick_judge, still_live)
     summary = (f"🧪 [시험] 끝 ({dt.datetime.now():%m-%d %H:%M}): {len(done)}/{len(items)}종목 캡처, "
                f"패턴 {len(hits)}종목" + (": " + ", ".join(hits) if hits else ""))
     stats = [f"  전체 {len(items)}종목 · 캡처 {len(done)} · 패턴 {len(hits)}"]
@@ -128,6 +142,43 @@ def main(argv=None):
     if not a.no_send:
         quick_judge.send_sim(cfg, summary, None)
     return 0
+
+
+def follow_bars(cfg: dict, a, follow: dict, quick_judge, still_live) -> None:
+    """--follow: 패턴 종목만 10분봉 마감마다 다시 캡처·판정·알림. 6봉째가 지나거나 7% 넘게 오르면 그 종목은 끝."""
+    import time
+    from capture import next_run
+    if not follow:
+        print("\n따라갈 패턴 없음 (지금 봉에 알림이 가는 6봉째 전 패턴이 없음. 장 마감 뒤면 새 봉이 없어 따라가지 않음)")
+        return
+    today = dt.date.today()
+    while follow:
+        when, label = next_run(dt.datetime.now(), cfg)
+        if when.date() != today:
+            print("\n장 마감이라 따라가기를 끝냅니다.")
+            return
+        print(f"\n따라가기 {len(follow)}종목 ({', '.join(f'{c} {n}' for c, n in follow.items())}) "
+              f"→ 다음 봉 {label[:2]}:{label[2:]} (캡처 {when:%H:%M:%S})", flush=True)
+        while (w := (when - dt.datetime.now()).total_seconds()) > 0:
+            time.sleep(min(w, 30))
+        keep: dict[str, str] = {}
+
+        def on_cap(row):
+            args = [str(BASE / row["image"]), "--tag", "[시험]", "--today", label, "--live"] + \
+                   ([] if a.no_send else ["--send"])
+            try:
+                quick_judge.main(args)
+            except Exception as e:
+                log.exception("판정 실패 %s: %s", row.get("code"), e)
+                return
+            if still_live():
+                keep[row.get("code", "")] = row.get("name", "")
+            else:
+                print(f"  {row.get('code', '')} {row.get('name', '')}: 따라가기 끝 (6봉째 지남 또는 상승률 초과)")
+        run_round(cfg, list(follow.items()), "test", on_captured=on_cap)
+        follow.clear()
+        follow.update(keep)
+    print("\n따라갈 종목이 없어 끝냅니다.")
 
 
 if __name__ == "__main__":
