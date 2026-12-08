@@ -286,18 +286,19 @@ class App:
         ttk.Style().configure("Big.TButton", font=(self.font[0], 11, "bold"), padding=6)
 
         self._status_bar()
-        pane = ttk.PanedWindow(root, orient=tk.VERTICAL)
+        # tk.PanedWindow: 칸마다 최소 높이를 줄 수 있어, 화면 배율·창 크기와 상관없이 탭이 사라지지 않음
+        # (ttk.PanedWindow + sashpos 는 Windows 에서 창이 그려지기 전에 불려 탭 칸이 0 이 되던 문제)
+        pane = tk.PanedWindow(root, orient=tk.VERTICAL, sashwidth=7, sashrelief=tk.RAISED, bd=0)
         pane.pack(fill=tk.BOTH, expand=True, padx=6, pady=(0, 6))
         self.nb = ttk.Notebook(pane)
-        pane.add(self.nb, weight=3)
+        pane.add(self.nb, minsize=260, stretch="always")
         self._tab_run()
         self._tab_test()
         self._tab_stocks()
         self._tab_settings()
         self._tab_tools()
         self._tab_logs()
-        pane.add(self._output_frame(pane), weight=2)
-        root.after(50, lambda: pane.sashpos(0, 470))
+        pane.add(self._output_frame(pane), minsize=110, height=200, stretch="never")
 
         root.protocol("WM_DELETE_WINDOW", self.on_close)
         root.after(100, self.pump)
