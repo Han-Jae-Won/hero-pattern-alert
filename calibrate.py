@@ -1,7 +1,7 @@
 """처음 한 번 실행하는 위치 설정 + 테스트 캡처.
 
 1) 영웅문 [0600] 키움종합차트 창을 찾는다.
-2) 5초 안에 마우스를 '종목코드 입력칸'(예: 006920 이 적힌 칸) 위에 올려두면
+2) 15초 안에 마우스를 '종목코드 입력칸'(예: 006920 이 적힌 칸) 위에 올려두면
    그 위치를 config.yaml 의 code_box_offset 에 저장한다.
 3) 현재 화면을 캡처해 패널 분리 결과를 captures/calibrate_panels.png 로 보여준다.
 
@@ -19,6 +19,7 @@ import panels
 
 BASE = Path(__file__).resolve().parent
 CFG = BASE / "config.yaml"
+WAIT = 15   # 마우스를 올려 둘 때까지 기다리는 초
 
 
 def calibrate_screen_box():
@@ -34,8 +35,8 @@ def calibrate_screen_box():
     auto = win.find_screen_box(root)
     print("자동으로 찾은 입력칸 위치:", auto if auto else "없음")
     win.bring_to_front(root)
-    print("\n5초 안에 마우스를 영웅문 맨 위 도구 줄의 '화면번호 입력칸'(0600 같은 번호를 넣는 칸) 위에 올려두세요.")
-    for i in range(5, 0, -1):
+    print("\n15초 안에 마우스를 영웅문 맨 위 도구 줄의 '화면번호 입력칸'(0600 같은 번호를 넣는 칸) 위에 올려두세요.")
+    for i in range(WAIT, 0, -1):
         print(f"  {i}...", flush=True)
         time.sleep(1)
     mx, my = win.mouse_pos()
@@ -67,8 +68,8 @@ def calibrate_period_button():
     win.bring_to_front(hwnd)
     if cfg.get("chart_maximize", True):
         win.maximize(hwnd)
-    print("\n5초 안에 마우스를 차트 맨 위 버튼 줄의 [10] 버튼(분 단위 10) 위에 올려두세요 (클릭하지 마세요).")
-    for i in range(5, 0, -1):
+    print("\n15초 안에 마우스를 차트 맨 위 버튼 줄의 [10] 버튼(분 단위 10) 위에 올려두세요 (클릭하지 마세요).")
+    for i in range(WAIT, 0, -1):
         print(f"  {i}...", flush=True)
         time.sleep(1)
     mx, my = win.mouse_pos()
@@ -107,8 +108,8 @@ def calibrate_condition_spot(key: str, what: str):
         print(f"조건검색 창 {kw} 을 못 찾았습니다. 영웅문에서 열어 두세요.")
         return 1
     win.bring_to_front(hwnd)
-    print(f"\n5초 안에 마우스를 {kw} 창의 {what} 위에 올려두세요 (클릭하지 마세요).")
-    for i in range(5, 0, -1):
+    print(f"\n15초 안에 마우스를 {kw} 창의 {what} 위에 올려두세요 (클릭하지 마세요).")
+    for i in range(WAIT, 0, -1):
         print(f"  {i}...", flush=True)
         time.sleep(1)
     mx, my = win.mouse_pos()
@@ -144,8 +145,8 @@ def calibrate_login_button():
         return 1
     win.bring_to_front(h)
     print("로그인 창:", win.window_title(h), win.window_rect(h))
-    print("\n5초 안에 마우스를 로그인 창의 '로그인' 버튼 위에 올려두세요 (클릭하지 마세요).")
-    for i in range(5, 0, -1):
+    print("\n15초 안에 마우스를 로그인 창의 '로그인' 버튼 위에 올려두세요 (클릭하지 마세요).")
+    for i in range(WAIT, 0, -1):
         print(f"  {i}...", flush=True)
         time.sleep(1)
     mx, my = win.mouse_pos()
@@ -207,8 +208,8 @@ def main():
         win.maximize(hwnd)      # 실제 돌 때와 같은 전체창 상태에서 위치를 잰다
         print("차트 창을 전체창으로 바꿨습니다:", win.window_rect(hwnd))
 
-    print("\n5초 안에 마우스를 차트의 '종목코드 입력칸' 위에 올려두세요 (클릭하지 마세요).")
-    for i in range(5, 0, -1):
+    print("\n15초 안에 마우스를 차트의 '종목코드 입력칸' 위에 올려두세요 (클릭하지 마세요).")
+    for i in range(WAIT, 0, -1):
         print(f"  {i}...", flush=True)
         time.sleep(1)
     mx, my = win.mouse_pos()
