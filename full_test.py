@@ -1,7 +1,7 @@
 """전체 흐름 한 번에 시험 (시간 상관없이, 장 마감 뒤·주말에도).
 
   1) 영웅문 자동 실행·로그인 (이미 로그인돼 있으면 건너뜀)
-  2) 조건검색 창 [0156] 자동으로 열기
+  2) 조건검색 창 [0150] 자동으로 열기
   3) 차트 창 [0600] 자동으로 열고 전체창(최대화)  - 기본: 주 모니터가 아닌 것 중 세로 해상도가 가장 작은 모니터로 옮김
   4) 멀티 모니터 점검: 모니터·배율·창 위치를 보여 주고, 전체 화면에 창 위치를 표시한 그림 저장
   5) 조건검색 종목마다 차트 바꿔 캡처 → 판정 → '🧪 [시험]' 알림 (test_run.py 와 같음)
@@ -119,7 +119,8 @@ def main(argv=None):
     import win
     steps: list[str] = []
     chart_kw = cfg["window_keyword"]
-    cond_kw = (cfg.get("condition") or {}).get("window_keyword", "[0156]")
+    import condition_list
+    cond_kw = condition_list.cond_keyword(cfg)
 
     # 1) 영웅문 실행·로그인
     log.info("[1/5] 영웅문 실행·로그인")

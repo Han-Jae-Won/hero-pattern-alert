@@ -355,7 +355,7 @@ def open_screen(cfg: dict, keyword: str, timeout: float = 20.0, log=None):
     num = screen_number(keyword)
     so = cfg.get("screen_open") or {}
     root = find_main_window(cfg, [cfg.get("window_keyword", "[0600]"),
-                                  (cfg.get("condition") or {}).get("window_keyword", "[0156]")])
+                                  (cfg.get("condition") or {}).get("window_keyword", "[0150]"), "[0150]"])
     if not num or not root:
         if log:
             log.warning("화면 %s 열기 실패: %s", keyword, "번호 없음" if not num else "영웅문 본창 못 찾음")
