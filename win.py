@@ -1,7 +1,10 @@
 """Windows 전용 도우미: 영웅문 차트 창 찾기, 앞으로 가져오기, 캡처, 키 입력."""
 from __future__ import annotations
 
+import dpi  # noqa: F401  반드시 pyautogui 보다 먼저 (멀티 모니터·배율 좌표)
+
 import ctypes
+import re
 import time
 
 import mss
@@ -11,14 +14,8 @@ import win32gui
 import win32ui
 from PIL import Image
 
-# 화면 배율(125%, 150%)이 있어도 좌표가 실제 픽셀과 맞도록
-try:
-    ctypes.windll.shcore.SetProcessDpiAwareness(2)
-except Exception:
-    try:
-        ctypes.windll.user32.SetProcessDPIAware()
-    except Exception:
-        pass
+# 화면 배율(125%, 150%)·멀티 모니터 좌표는 dpi.py 가 맞춘다 (모니터별 DPI 인식)
+import win32api  # noqa: E402
 
 pyautogui.FAILSAFE = True   # 마우스를 화면 왼쪽 위 구석으로 옮기면 즉시 중단
 pyautogui.PAUSE = 0.05
@@ -116,7 +113,7 @@ def type_code(hwnd, offset, code: str, press_enter: bool = True):
     """차트 창의 종목코드 입력칸을 클릭하고 코드를 입력."""
     l, t, _, _ = window_rect(hwnd)
     x, y = l + offset[0], t + offset[1]
-    pyautogui.click(x, y)
+    click(x, y)
     time.sleep(0.15)
     pyautogui.hotkey("ctrl", "a")
     pyautogui.press("backspace")
@@ -159,3 +156,213 @@ def maximize(hwnd):
         except Exception:
             win32gui.ShowWindow(hwnd, win32con.SW_MAXIMIZE)
     time.sleep(0.8)   # 차트가 새 크기로 다시 그려질 때까지
+
+
+# ------------------------------------------------------------------ 멀티 모니터
+MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP = 0x0002, 0x0004
+
+
+def click(x: int, y: int):
+    """화면 좌표 (x, y) 클릭. 보조 모니터(왼쪽·위쪽이면 음수 좌표)에서도 정확히 누르도록
+    pyautogui 대신 SetCursorPos 로 옮긴 뒤 그 자리에서 누른다."""
+    ctypes.windll.user32.SetCursorPos(int(x), int(y))
+    time.sleep(0.05)
+    ctypes.windll.user32.mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
+    time.sleep(0.03)
+    ctypes.windll.user32.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+
+
+def _monitor_dpi(hmon) -> int:
+    try:
+        x, y = ctypes.c_uint(), ctypes.c_uint()
+        ctypes.windll.shcore.GetDpiForMonitor(ctypes.c_void_p(int(hmon)), 0, ctypes.byref(x), ctypes.byref(y))
+        return int(x.value)
+    except Exception:
+        return 96
+
+
+def monitors() -> list[dict]:
+    """모니터 목록. no 는 1부터 (주 모니터가 1번), rect/work 는 가상 화면 좌표 (l, t, r, b)."""
+    out = []
+    for hmon, _, _ in win32api.EnumDisplayMonitors(None, None):
+        info = win32api.GetMonitorInfo(hmon)
+        out.append({"handle": int(hmon), "rect": tuple(info["Monitor"]), "work": tuple(info["Work"]),
+                    "primary": bool(info.get("Flags", 0) & 1), "device": info.get("Device", ""),
+                    "scale": round(_monitor_dpi(hmon) / 96 * 100)})
+    out.sort(key=lambda m: (not m["primary"], m["rect"][0], m["rect"][1]))
+    for i, m in enumerate(out, 1):
+        m["no"] = i
+    return out
+
+
+def monitor_no(hwnd) -> int:
+    """창이 가장 많이 걸쳐 있는 모니터 번호 (못 찾으면 0)."""
+    try:
+        h = int(win32api.MonitorFromWindow(hwnd, 2))  # MONITOR_DEFAULTTONEAREST
+    except Exception:
+        return 0
+    for m in monitors():
+        if m["handle"] == h:
+            return m["no"]
+    return 0
+
+
+def move_to_monitor(hwnd, no: int) -> bool:
+    """영웅문 본창을 no 번 모니터로 옮긴다 (최대화 상태면 풀었다가 옮김). 0 이면 그대로."""
+    if not no:
+        return False
+    mons = monitors()
+    if not 1 <= no <= len(mons):
+        return False
+    root = win32gui.GetAncestor(hwnd, 2)
+    if monitor_no(root) == no:
+        return False
+    l, t, r, b = mons[no - 1]["work"]
+    win32gui.ShowWindow(root, win32con.SW_RESTORE)
+    time.sleep(0.3)
+    w = min(r - l, 1600)
+    h = min(b - t, 1000)
+    win32gui.SetWindowPos(root, 0, l + 20, t + 20, w, h, win32con.SWP_NOZORDER)
+    time.sleep(0.5)
+    return True
+
+
+def visible_text_windows():
+    """보이는 모든 창 (핸들, 제목, 클래스, 화면 좌표)."""
+    out = []
+    for h in _all_windows():
+        try:
+            if win32gui.IsWindowVisible(h):
+                out.append((h, win32gui.GetWindowText(h), win32gui.GetClassName(h), win32gui.GetWindowRect(h)))
+        except Exception:
+            pass
+    return out
+
+
+# ------------------------------------------------------------------ 영웅문 본창 / 화면 열기
+def find_main_window(cfg: dict, hint_keywords=()):
+    """로그인된 영웅문 본창. 차트·조건검색 창이 있으면 그 최상위 창, 없으면
+    제목에 main_window_keyword(기본 '영웅문')가 들어간 큰 최상위 창 (작은 로그인 창·대화상자 제외)."""
+    for kw in hint_keywords:
+        h = find_chart_window(kw)
+        if h:
+            return win32gui.GetAncestor(h, 2)
+    kw = (cfg.get("screen_open") or {}).get("main_window_keyword", "영웅문")
+    best, area = None, 0
+    tops = []
+    win32gui.EnumWindows(lambda h, _: tops.append(h), None)
+    for h in tops:
+        try:
+            if not win32gui.IsWindowVisible(h) or win32gui.GetClassName(h) == "#32770":
+                continue
+            if kw not in win32gui.GetWindowText(h):
+                continue
+            l, t, r, b = win32gui.GetWindowRect(h)
+        except Exception:
+            continue
+        if win32gui.IsIconic(h):
+            l, t, r, b = 0, 0, 1000, 700   # 최소화된 본창도 후보
+        if (r - l) >= 700 and (b - t) >= 400 and (r - l) * (b - t) > area:
+            best, area = h, (r - l) * (b - t)
+    return best
+
+
+def screen_number(keyword: str) -> str:
+    """'[0600]' → '0600'."""
+    m = re.search(r"\d{4}", keyword or "")
+    return m.group(0) if m else ""
+
+
+def find_screen_box(root):
+    """본창 위쪽 도구 줄의 '화면번호 입력칸' 자동 찾기: 위쪽 150px 안의 작은 입력칸(Edit/ComboBox) 중 가장 왼쪽."""
+    l0, t0, _, _ = win32gui.GetWindowRect(root)
+    cands = []
+    kids = []
+    try:
+        win32gui.EnumChildWindows(root, lambda c, _: kids.append(c), None)
+    except Exception:
+        pass
+    for c in kids:
+        try:
+            if not win32gui.IsWindowVisible(c):
+                continue
+            cls = win32gui.GetClassName(c).lower()
+            if "edit" not in cls and "combo" not in cls:
+                continue
+            l, t, r, b = win32gui.GetWindowRect(c)
+        except Exception:
+            continue
+        if 0 <= t - t0 <= 150 and 20 <= r - l <= 160 and 10 <= b - t <= 40:
+            cands.append((t - t0 > 0, l, t, c, (l, t, r, b)))
+    if not cands:
+        return None
+    cands.sort(key=lambda x: (x[2], x[1]))
+    l, t, r, b = cands[0][4]
+    return (l + r) // 2 - l0, (t + b) // 2 - t0
+
+
+def open_screen(cfg: dict, keyword: str, timeout: float = 20.0, log=None):
+    """영웅문 화면번호 입력칸에 번호(예 0600)를 넣어 화면을 연다. 열린 창 핸들 또는 None."""
+    h = find_chart_window(keyword)
+    if h:
+        return h
+    num = screen_number(keyword)
+    so = cfg.get("screen_open") or {}
+    root = find_main_window(cfg, [cfg.get("window_keyword", "[0600]"),
+                                  (cfg.get("condition") or {}).get("window_keyword", "[0156]")])
+    if not num or not root:
+        if log:
+            log.warning("화면 %s 열기 실패: %s", keyword, "번호 없음" if not num else "영웅문 본창 못 찾음")
+        return None
+    bring_to_front(root)
+    off = so.get("box_offset")
+    how = "설정값(screen_open.box_offset)"
+    if not off:
+        off = find_screen_box(root)
+        how = "자동 찾기"
+    l, t, _, _ = window_rect(root)
+    if off:
+        if log:
+            log.info("화면번호 입력칸(%s) %s 에 %s 입력", how, list(off), num)
+        click(l + int(off[0]), t + int(off[1]))
+        time.sleep(0.2)
+        pyautogui.hotkey("ctrl", "a")
+        pyautogui.press("backspace")
+    else:
+        # 입력칸을 못 찾으면 본창에 바로 숫자 입력 (영웅문은 화면번호 칸으로 들어가는 경우가 많음)
+        if log:
+            log.info("화면번호 입력칸을 못 찾아 본창에 바로 %s 입력 (안 되면 calibrate.bat 2번)", num)
+    pyautogui.typewrite(num, interval=0.05)
+    pyautogui.press("enter")
+    end = time.time() + timeout
+    while time.time() < end:
+        h = find_chart_window(keyword)
+        if h:
+            time.sleep(float(so.get("wait_after_open", 2.0)))   # 화면이 다 그려질 때까지
+            return h
+        time.sleep(0.5)
+    if log:
+        log.warning("화면 %s 이 %d초 안에 안 열림", keyword, timeout)
+    return None
+
+
+def save_layout_image(path, marks: list[tuple[str, tuple, str]]):
+    """모든 모니터를 한 장으로 찍고 창 위치를 상자로 표시 (멀티 모니터 확인용). marks = [(이름, rect, 색)]."""
+    from PIL import ImageDraw
+    with mss.mss() as sct:
+        mon = sct.monitors[0]   # 가상 화면 전체
+        shot = sct.grab(mon)
+    img = Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
+    d = ImageDraw.Draw(img)
+    for m in monitors():
+        l, t, r, b = m["rect"]
+        d.rectangle([l - mon["left"], t - mon["top"], r - mon["left"] - 1, b - mon["top"] - 1],
+                    outline="yellow", width=6)
+        d.text((l - mon["left"] + 12, t - mon["top"] + 12), f"모니터 {m['no']}", fill="yellow")
+    for name, (l, t, r, b), color in marks:
+        d.rectangle([l - mon["left"], t - mon["top"], r - mon["left"], b - mon["top"]], outline=color, width=5)
+        d.text((l - mon["left"] + 10, b - mon["top"] - 30), name, fill=color)
+    if img.width > 3000:
+        img = img.resize((img.width // 2, img.height // 2))
+    img.save(path)
+    return path

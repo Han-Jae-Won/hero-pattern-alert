@@ -4,7 +4,10 @@
 2) 5초 안에 마우스를 '종목코드 입력칸'(예: 006920 이 적힌 칸) 위에 올려두면
    그 위치를 config.yaml 의 code_box_offset 에 저장한다.
 3) 현재 화면을 캡처해 패널 분리 결과를 captures/calibrate_panels.png 로 보여준다.
+
+  python calibrate.py screen   영웅문 위쪽 '화면번호 입력칸' 위치 저장 (조건검색·차트 창 자동 열기용)
 """
+import dpi  # noqa: F401  멀티 모니터·화면 배율 좌표 (화면 모듈보다 먼저)
 import re
 import sys
 import time
@@ -18,7 +21,43 @@ BASE = Path(__file__).resolve().parent
 CFG = BASE / "config.yaml"
 
 
+def calibrate_screen_box():
+    import win
+    from capture import ensure_config
+    ensure_config(CFG)
+    cfg = yaml.safe_load(CFG.read_text(encoding="utf-8"))
+    root = win.find_main_window(cfg, [cfg["window_keyword"], (cfg.get("condition") or {}).get("window_keyword", "[0156]")])
+    if not root:
+        print("영웅문 본창을 못 찾았습니다. 영웅문에 로그인해 두세요.")
+        return 1
+    print("찾은 영웅문 본창:", win.window_title(root), win.window_rect(root), f"(모니터 {win.monitor_no(root)})")
+    auto = win.find_screen_box(root)
+    print("자동으로 찾은 입력칸 위치:", auto if auto else "없음")
+    win.bring_to_front(root)
+    print("\n5초 안에 마우스를 영웅문 맨 위 도구 줄의 '화면번호 입력칸'(0600 같은 번호를 넣는 칸) 위에 올려두세요.")
+    for i in range(5, 0, -1):
+        print(f"  {i}...", flush=True)
+        time.sleep(1)
+    mx, my = win.mouse_pos()
+    l, t, r, b = win.window_rect(root)
+    off = [mx - l, my - t]
+    if not (0 <= off[0] <= r - l and 0 <= off[1] <= b - t):
+        print("마우스가 영웅문 본창 밖에 있습니다. 다시 실행해 주세요.")
+        return 1
+    text = CFG.read_text(encoding="utf-8")
+    if re.search(r"^\s+box_offset:.*$", text, flags=re.M):
+        text = re.sub(r"^(\s+)box_offset:.*$", lambda m: f"{m.group(1)}box_offset: [{off[0]}, {off[1]}]", text,
+                      count=1, flags=re.M)
+    else:
+        text += f"\nscreen_open:\n  auto: true\n  box_offset: [{off[0]}, {off[1]}]\n"
+    CFG.write_text(text, encoding="utf-8")
+    print("저장했습니다: screen_open.box_offset =", off)
+    return 0
+
+
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "screen":
+        return calibrate_screen_box()
     import win
 
     from capture import ensure_config

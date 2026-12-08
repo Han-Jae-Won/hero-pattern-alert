@@ -12,6 +12,7 @@
 """
 from __future__ import annotations
 
+import dpi  # noqa: F401  멀티 모니터·화면 배율 좌표 (화면 모듈보다 먼저)
 import logging
 import re
 import sys
@@ -79,6 +80,12 @@ def load_condition_items(cfg: dict, chart_hwnd=None) -> list[tuple[str, str]]:
     c = cfg.get("condition") or {}
     kw = c.get("window_keyword", "[0156]")
     hwnd = win.find_chart_window(kw)
+    if not hwnd and (cfg.get("screen_open") or {}).get("auto", True):
+        log.info("조건검색 창이 없어 화면번호 %s 로 엽니다", win.screen_number(kw))
+        hwnd = win.open_screen(cfg, kw, log=log)
+        if hwnd:
+            import time
+            time.sleep(float(c.get("wait_after_open", 3.0)))   # 조건 결과가 채워질 때까지
     if not hwnd:
         log.warning("조건검색 창을 못 찾음: 제목에 '%s' 가 들어간 창을 열어 두세요.", kw)
         return []
