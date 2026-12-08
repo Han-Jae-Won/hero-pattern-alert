@@ -32,6 +32,14 @@ BASE = Path(__file__).resolve().parent
 log = logging.getLogger("full_test")
 
 
+def is_admin() -> bool:
+    try:
+        import ctypes
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return True
+
+
 def wait_until(hm: str):
     h, m = (int(x) for x in hm.split(":"))
     now = dt.datetime.now()
@@ -96,6 +104,9 @@ def main(argv=None):
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
                         handlers=[logging.StreamHandler(sys.stdout),
                                   logging.FileHandler(root / "full_test.log", encoding="utf-8")])
+    if not is_admin():
+        log.warning("관리자 권한이 아닙니다. 영웅문이 관리자 권한이면 클릭·입력이 막힐 수 있습니다. "
+                    "full_test.bat 을 마우스 오른쪽 클릭 > 관리자 권한으로 실행 하세요.")
     if a.at:
         wait_until(a.at)
 

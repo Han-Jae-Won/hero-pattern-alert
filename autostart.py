@@ -165,15 +165,39 @@ def ensure_login(cfg: dict, why: str = "") -> bool:
     return False
 
 
+def find_hero_exe(configured: str):
+    """설정 경로에 없으면 흔한 설치 위치(C:~Z: 드라이브의 KiwoomHero4 등)에서 찾는다."""
+    p = Path(configured)
+    if p.exists():
+        return p
+    names = [p.name or "nkministarter.exe", "nkministarter.exe", "nkstarter.exe"]
+    dirs = ["KiwoomHero4\\bin", "Kiwoom\\KiwoomHero4\\bin", "Program Files (x86)\\KiwoomHero4\\bin",
+            "Program Files\\KiwoomHero4\\bin"]
+    import string
+    for d in string.ascii_uppercase[2:]:
+        root = Path(f"{d}:\\")
+        if not root.exists():
+            continue
+        for sub in dirs:
+            for n in names:
+                c = root / sub / n
+                if c.exists():
+                    log.info("영웅문 실행 파일을 찾았습니다: %s (config 의 hero_exe 를 이 경로로 바꾸면 더 빠름)", c)
+                    return c
+    return None
+
+
 def login(cfg: dict) -> bool:
     import win
     a = acfg(cfg)
     if hero_running(cfg):
         log.info("영웅문이 이미 실행 중입니다.")
         return True
-    exe = Path(a["hero_exe"])
-    if not exe.exists():
-        log.error("영웅문 실행 파일이 없습니다: %s (config.yaml 의 autostart.hero_exe 확인)", exe)
+    exe = find_hero_exe(a["hero_exe"])
+    if not exe:
+        log.error("영웅문 실행 파일이 없습니다: %s (다른 드라이브의 KiwoomHero4 도 찾아봤지만 없음). "
+                  "바탕화면 영웅문 아이콘 > 오른쪽 클릭 > 속성 > '대상' 칸의 경로를 "
+                  "config.yaml 의 autostart.hero_exe 에 적어 주세요.", a["hero_exe"])
         return False
     log.info("영웅문 실행: %s", exe)
     subprocess.Popen([str(exe)], cwd=str(exe.parent))
