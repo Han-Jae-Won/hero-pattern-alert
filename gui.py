@@ -533,7 +533,7 @@ class App:
         self.nb.add(f, text="  운영  ")
         g = ttk.LabelFrame(f, text="알림 프로그램 (alert.py)", padding=10)
         g.pack(fill=tk.X)
-        ttk.Button(g, text="▶ 알림 시작", style="Big.TButton", command=self.start_alert).pack(side=tk.LEFT, padx=4)
+        ttk.Button(g, text="▶ 알림 시작 (자동 로그인)", style="Big.TButton", command=self.morning_check).pack(side=tk.LEFT, padx=4)
         ttk.Button(g, text="■ 알림 중지", style="Big.TButton", command=self.stop_alert).pack(side=tk.LEFT, padx=4)
         ttk.Button(g, text="↻ 재시작", command=self.restart_alert).pack(side=tk.LEFT, padx=4)
         ttk.Button(g, text="알림 로그 보기", command=lambda: self.open_log("alert.log")).pack(side=tk.LEFT, padx=16)
@@ -602,6 +602,7 @@ class App:
         self.root.after(2000, self.start_alert)
 
     def morning_check(self):
+        """영웅문 자동 로그인(이미 로그인돼 있으면 건너뜀) → 끝나면 알림 시작. PC 로그인 때 자동 시작과 같은 흐름."""
         if read_pid("alert.pid"):
             self.out("알림이 이미 실행 중이라 로그인 점검만 합니다.\n", "dim")
             self.run_job("영웅문 로그인", "autostart.py", ["login"])
@@ -1272,6 +1273,9 @@ class App:
                                  "/SC", "WEEKLY", "/D", "MON,TUE,WED,THU,FRI", "/ST", "08:30", "/RL", "HIGHEST", "/F"])
             return m1 + "\n" + m2
         self.bg(go)
+        # 등록만 하고 끝내지 않고 바로 영웅문 자동 로그인 → 알림 시작 (이미 로그인돼 있으면 로그인은 건너뜀)
+        self.out("자동 시작 등록 + 지금 바로 영웅문 자동 로그인 → 알림 시작\n", "star")
+        self.morning_check()
 
     def bot_auto_on(self):
         self.bg(lambda: self._schtasks(["/Create", "/TN", TASK_BOT, "/TR", f'"{BASE / "discord_bot.bat"}"',
