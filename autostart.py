@@ -296,7 +296,7 @@ def find_hero_exe(configured: str):
 
 
 def login(cfg: dict, method: str | None = None) -> bool:
-    import win  # noqa: F401
+    import win
     a = acfg(cfg)
     if hero_running(cfg):
         log.info("영웅문이 이미 실행 중입니다.")
@@ -320,6 +320,10 @@ def login(cfg: dict, method: str | None = None) -> bool:
                   a["login_window_keyword"])
         return False
     time.sleep(2)                       # 로그인 창이 다 그려질 때까지
+    mon = win.pick_monitor(cfg.get("chart_monitor", "auto"))
+    if mon and win.center_on_monitor(h, mon):   # 로그인 창도 영웅문을 둘 모니터로
+        log.info("로그인 창을 %d번 모니터로 옮김", mon)
+        time.sleep(0.5)
     enter_login(h, c, a, str(method or a.get("login_method", "auto")))
     log.info("로그인 입력 완료, 차트 창(%s)이 뜨기를 기다립니다 (최대 %d초)...",
              cfg["window_keyword"], a["wait_after_login"])
@@ -327,6 +331,14 @@ def login(cfg: dict, method: str | None = None) -> bool:
     if wait_logged_in(cfg, h, a["wait_after_login"]):
         log.info("로그인 확인 (영웅문 본창)")
         time.sleep(10)                  # 저장된 화면·시세가 다 뜰 때까지
+        try:                            # 본창도 같은 모니터로 옮겨 전체창
+            main_w = win.find_main_window(cfg, [cfg["window_keyword"]])
+            if main_w and mon and win.move_to_monitor(main_w, mon):
+                log.info("영웅문 본창을 %d번 모니터로 옮김", mon)
+            if main_w and cfg.get("chart_maximize", True):
+                win.maximize(main_w)
+        except Exception as e:
+            log.warning("본창 옮기기 실패: %s", e)
         auto = (cfg.get("screen_open") or {}).get("auto", True)
         deadline = max(deadline, time.time() + 60)
         while True:
