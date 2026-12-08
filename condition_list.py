@@ -342,6 +342,13 @@ def run_search(win, hwnd, cfg: dict) -> str:
     return out
 
 
+def _has_digits(img: Image.Image) -> bool:
+    big = img.convert("RGB").resize((img.width * 2, img.height * 2), Image.LANCZOS)
+    res = price_ocr.ocr_raw(big)
+    return bool(res is not None and any(re.search(r"\d", str(price_ocr._get(ln, "text", "")))
+                                        for ln in (price_ocr._get(res, "lines", []) or [])))
+
+
 def grid_crop(img: Image.Image) -> Image.Image:
     """결과 표의 '종목명' 머리칸 아래만 잘라낸다 (왼쪽 조건식 목록 등을 빼려고). 못 찾으면 그대로."""
     words, _ = _ocr(img)
@@ -391,7 +398,16 @@ def load_condition_items(cfg: dict, chart_hwnd=None) -> list[tuple[str, str]]:
     root.mkdir(parents=True, exist_ok=True)
     img.save(root / "condition_last.png")
     mx = int(c.get("max_stocks") or 0)          # 0 = 화면에 보이는 종목 모두
+    full = img
     img = grid_crop(img)
+    if img is not full:
+        img.save(root / "condition_grid.png")
+        if not any(w[0] for w in _ocr(img)[0]) and not _has_digits(img):
+            log.warning("검색 결과 표가 비어 있습니다 (조건에 맞는 종목이 없거나 검색이 안 됨). 그림: %s",
+                        root / "condition_last.png")
+            return []
+    else:
+        log.info("결과 표 머리줄('종목명'·'종목코드')을 못 찾아 창 전체를 읽습니다")
     items = read_list(img, mx if mx > 0 else 10_000)
     if not items:
         log.info("종목코드 칸이 안 보여 종목명으로 읽어 코드를 찾습니다")
