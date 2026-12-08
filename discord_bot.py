@@ -439,6 +439,10 @@ def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
                         handlers=[logging.StreamHandler(sys.stdout),
                                   logging.FileHandler(root / "discord_bot.log", encoding="utf-8")])
+    pid_file = root / "discord_bot.pid"          # 제어판(gui.py)이 실행 여부·중지에 씀
+    pid_file.write_text(str(os.getpid()), encoding="utf-8")
+    import atexit
+    atexit.register(lambda: pid_file.unlink(missing_ok=True))
     Bot(load_config(CFG_PATH)).run()
 
 
