@@ -128,6 +128,8 @@ def verify_items(items: list[tuple[str, str]]) -> list[tuple[str, str]]:
         for (c, n0), (_, n) in zip(items, checked):
             if n:
                 out.append((c, n))
+            elif re.search(r"[A-Z]", c) and HANGUL.search(n0 or ""):
+                out.append((c, n0))          # 영문이 들어간 새 코드(0035S0 등)는 네이버에 없을 수 있어 그대로 둠
             else:
                 log.info("  %s %s: 없는 종목코드라 뺌 (글자 인식 오류로 봄)", c, n0)
         return out
@@ -434,6 +436,27 @@ def _nospace(t: str) -> str:
     return re.sub(r"\s+", "", t)
 
 
+FOOT_KEYS = ("관심저장", "조건만족", "검색결과", "전체검색", "비교분석", "성과검증")
+PANEL_KEYS = ("내조건식", "추천식", "분류별", "가나다순", "리스트", "편집")
+
+
+def _foot_y(words, lines, hy) -> float | None:
+    ys = [ln[2] for ln in lines if ln[2] > hy + 20 and any(k in _nospace(ln[0]) for k in FOOT_KEYS)]
+    ys += [w[2] for w in words if w[2] > hy + 20 and any(k in _nospace(w[0]) for k in FOOT_KEYS)]
+    return min(ys) if ys else None
+
+
+def _table_left(words, head, width: int) -> int:
+    """결과 표 왼쪽 끝. 머리줄에 '종목명' 이 안 읽혀도 종목명 칸이 잘리지 않게
+    왼쪽 조건식 목록(내조건식 탭 등)의 오른쪽 끝을 쓰고, 없으면 첫 머리칸에서 한 칸만큼 더 왼쪽."""
+    panel = [w[1] for w in words if any(k in _nospace(w[0]) for k in PANEL_KEYS) and w[1] < width * 0.3]
+    if panel:
+        return int(max(panel) + 45)
+    first = min((w[1] for w in head), default=0)
+    has_name = any("종목명" in _nospace(w[0]) for w in head)
+    return int(max(0, first - (60 if has_name else 60 + width * 0.15)))
+
+
 def grid_crop(img: Image.Image, words=None, lines=None) -> Image.Image:
     """결과 표의 머리줄('종목명'·'종목코드') 아래, 아래쪽 버튼 줄 위만 잘라낸다. 못 찾으면 그대로."""
     if words is None:
@@ -444,13 +467,93 @@ def grid_crop(img: Image.Image, words=None, lines=None) -> Image.Image:
     if not hs:
         return img
     y = min(h[2] for h in hs)
-    # 같은 높이의 머리줄 단어들 중 가장 왼쪽 (줄 가운데가 아니라 단어 위치로)
     row = [w for w in words if abs(w[2] - y) < 8]
-    x = min([w[1] for w in row] or [min(h[1] for h in hs)])
-    foot_keys = ("관심저장", "조건만족", "검색결과", "전체검색", "비교분석", "성과검증")
-    foot = [ln[2] for ln in lines if ln[2] > y + 20 and any(k in _nospace(ln[0]) for k in foot_keys)]
-    bottom = int(min(foot)) - 12 if foot else img.height
-    return img.crop((max(0, int(x) - 60), int(y) + 10, img.width, max(int(y) + 20, bottom)))
+    x = _table_left(words, row, img.width)
+    fy = _foot_y(words, lines, y)
+    bottom = int(fy) - 12 if fy else img.height
+    return img.crop((x, int(y) + 10, img.width, max(int(y) + 20, bottom)))
+
+
+def _prep(img: Image.Image, scale: int = 3, thr: int = 170) -> Image.Image:
+    """확대 + 흑백: 선택 줄의 하늘색 바탕·줄무늬 바탕은 흰색, 검정·빨강·파랑 글자는 검정으로."""
+    big = img.convert("L").resize((img.width * scale, img.height * scale), Image.LANCZOS)
+    return big.point(lambda v: 255 if v > thr else 0).convert("RGB")
+
+
+def _ocr_words(img: Image.Image, scale: int, need) -> list[tuple[str, float, float]]:
+    res = price_ocr.ocr_raw(_prep(img, scale), need=need)
+    out = []
+    for line in (price_ocr._get(res, "lines", []) or []) if res is not None else []:
+        for w in price_ocr._get(line, "words", []) or []:
+            r = price_ocr._get(w, "bounding_rect", {}) or {}
+            x = float(price_ocr._get(r, "x", 0)) + float(price_ocr._get(r, "width", 0)) / 2
+            y = float(price_ocr._get(r, "y", 0)) + float(price_ocr._get(r, "height", 0)) / 2
+            out.append((str(price_ocr._get(w, "text", "")).strip(), x / scale, y / scale))
+    return out
+
+
+def _vline(img: Image.Image, x0: int, x1: int, y0: int, y1: int) -> int | None:
+    """x0~x1 사이에서 표의 세로 칸막이 선(위아래로 길게 이어진 회색 선) x 위치. 없으면 None."""
+    import numpy as np
+    a = np.asarray(img.convert("L").crop((x0, y0, x1, y1))).astype(int)
+    if a.size == 0:
+        return None
+    frac = (a < 230).mean(axis=0)
+    i = int(frac.argmax())
+    return x0 + i if frac[i] > 0.6 else None
+
+
+def read_columns(full: Image.Image, words, lines, dump: Path | None = None) -> list[tuple[str, str]] | None:
+    """머리줄에서 '종목코드'·'종목명' 칸 위치를 찾아 그 칸만 잘라 따로 읽는다. 칸을 못 찾으면 None."""
+    hs = [w for w in words if "코드" in w[0] or "종목명" in _nospace(w[0])]
+    if not hs:
+        return None
+    hy = min(w[2] for w in hs)
+    head = sorted([w for w in words if abs(w[2] - hy) < 8], key=lambda w: w[1])
+    code_h = [w for w in head if "코드" in w[0]]
+    if not code_h:
+        return None
+    fy = _foot_y(words, lines, hy)
+    y0, y1 = int(hy) + 12, (int(fy) - 12 if fy else full.height)
+
+    def bounds(w):
+        i = head.index(w)
+        left = (head[i - 1][1] + w[1]) / 2 if i > 0 else w[1] - 90
+        right = (head[i + 1][1] + w[1]) / 2 if i + 1 < len(head) else w[1] + 90
+        return int(max(0, left)), int(min(full.width, right))
+
+    cx0, cx1 = bounds(code_h[0])
+    v = _vline(full, cx0, int(code_h[0][1]) - 20, y0, y1)   # 거래량 칸 숫자가 섞이지 않게 칸막이 선 오른쪽부터
+    if v:
+        cx0 = v + 2
+    ccrop = full.crop((cx0, y0, cx1, y1))
+    cw = _ocr_words(ccrop, 3, r"\d")
+    name_h = [w for w in head if "종목명" in _nospace(w[0])]
+    if name_h:
+        nx0, nx1 = bounds(name_h[0])
+    else:                    # '종목명' 머리칸이 안 읽히면 표 왼쪽 끝 ~ 첫 머리칸 왼쪽 경계
+        nx0 = _table_left(words, head, full.width)
+        nx1 = bounds(head[0])[0] if head else nx0 + 200
+    nw = _ocr_words(full.crop((nx0, y0, max(nx0 + 20, nx1), y1)), 3, None)
+    if dump:
+        try:
+            ccrop.save(dump.with_name("condition_codes.png"))
+            dump.write_text("\n".join(f"code {t} y={y:.0f}" for t, _, y in cw) + "\n" +
+                            "\n".join(f"name {t} y={y:.0f}" for t, _, y in nw), encoding="utf-8")
+        except Exception:
+            pass
+    rows: list[tuple[float, str]] = []
+    for t, _, y in sorted(cw, key=lambda w: w[2]):
+        c = _fix_code(re.sub(r"\s", "", t))
+        if len(c) > 6:                     # 앞 칸 숫자가 붙었으면 뒤 6자리
+            c = c[-6:]
+        if CODE.match(c) and all(abs(y - ry) > 8 for ry, _ in rows):
+            rows.append((y, c))
+    out = []
+    for y, c in rows:
+        ns = [t for t, _, ny in nw if abs(ny - y) < 10 and t]
+        out.append((c, " ".join(ns)))
+    return out
 
 
 def result_count(words, lines) -> int | None:
@@ -514,6 +617,20 @@ def load_condition_items(cfg: dict, chart_hwnd=None) -> list[tuple[str, str]]:
     else:
         log.info("결과 표 머리줄('종목명'·'종목코드')을 못 찾아 창 전체를 읽습니다")
     items = read_list(img, mx if mx > 0 else 10_000)
+    try:                     # 종목코드 칸만 잘라 따로 읽은 결과와 합침 (줄 통째 인식에서 빠진 종목 보충)
+        col = read_columns(full, fw, fl, root / "condition_words.txt")
+    except Exception as e:
+        col = None
+        log.info("종목코드 칸 따로 읽기 실패: %s", e)
+    if col:
+        have = {c for c, _ in items if c}
+        names = {n for c, n in items if not c}
+        add = [(c, n) for c, n in col if c not in have]
+        if add:
+            log.info("종목코드 칸에서 %d종목 더 읽음: %s", len(add), ", ".join(c for c, _ in add))
+        # 코드 칸에서 찾은 종목의 이름은 이름만 있던 줄에서 지움 (중복 방지)
+        items = [(c, n) for c, n in items if c or n not in {x for _, x in add}] + add
+        del names
     if not items:
         log.info("종목코드 칸이 안 보여 종목명으로 읽어 코드를 찾습니다")
         items = read_by_names(img, mx if mx > 0 else 10_000)
