@@ -54,6 +54,10 @@ def items_for_test(cfg: dict, codes: str | None, source: str | None = None,
         out = stock_db.items_for_day(cfg, day)
         print(f"  종목 DB {day} 등록 {len(out)}종목" + ("" if out else
               " (제어판 '종목 DB' 탭이나 stock_db.py 로 등록하세요)"))
+    if "fixed" in src:
+        fx = stock_db.fixed_items(cfg)
+        print(f"  고정 종목 {len(fx)}개")
+        out += [it for it in fx if it[0] not in {c for c, _ in out}]
     if "condition" in src:
         import condition_list
         import win
@@ -94,7 +98,7 @@ def main(argv=None):
     ap.add_argument("--codes", help="쉼표로 구분한 종목코드 (조건검색 대신)")
     ap.add_argument("--max", type=int, default=0, help="최대 종목 수 (0 = 전부)")
     ap.add_argument("--no-send", action="store_true", help="알림을 보내지 않고 판정만")
-    ap.add_argument("--source", help="종목 가져올 곳: condition / watchlist / both / db, 합치려면 condition,db "
+    ap.add_argument("--source", help="종목 가져올 곳: condition / watchlist / both / db / fixed(고정 종목), 합치려면 condition,db,fixed "
                                      "(안 주면 config 의 test_stock_source, 비었으면 stock_source)")
     ap.add_argument("--db-day", help="--source db 일 때 쓸 종목 DB 날짜 (안 주면 오늘, 예 2026-12-05)")
     ap.add_argument("--follow", action="store_true",
