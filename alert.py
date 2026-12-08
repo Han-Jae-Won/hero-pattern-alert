@@ -109,8 +109,11 @@ def make_message(row: dict, res: dict, quote: dict | None = None) -> str:
         f"• 날짜·시각: *{price_ocr.date_text(row.get('date', ''))} {bar_text(row.get('bar', ''))}*"
         + (f" (캡처 {cap[11:19]})" if cap else ""),
         f"• 현재가: *{price_ocr.quote_text(quote)}*" if quote else "• 현재가: (읽지 못함)",
-        f"• 점수: *{res['score']:.2f}* (기준 {float(res['threshold']):.2f}) · 특징 {res['score_feat']:.2f} · 모양 {res['score_shape']:.2f}",
     ]
+    if res.get("rule_only"):
+        lines.append("• 판정: 규칙(바닥·두께·상승률)")
+    else:
+        lines.append(f"• 점수: *{res['score']:.2f}* (기준 {float(res['threshold']):.2f}) · 특징 {res['score_feat']:.2f} · 모양 {res['score_shape']:.2f}")
     if res.get("surge_pct", "") == "":   # %를 못 읽었을 때만 픽셀 기준 표시
         lines.append(f"• 패턴 시점 이후 가격 상승(픽셀): {res['rise_since']} (급등 차단 {float(res['price_gate']):.2f})")
     lines.append(f"• 패턴 봉: {bar_text(pt) if pt else '-'} (지금 {n}봉째, {nmax}봉째까지 봉마다 알림)")
@@ -133,7 +136,8 @@ def make_kakao_text(row: dict, res: dict, quote: dict | None = None) -> str:
         lines.append(price_ocr.quote_text(quote))
     pt = res.get("pattern_time", "")
     lines.append(f"{price_ocr.date_text(row.get('date', ''))} {bar_text(row.get('bar', ''))}")
-    lines.append(f"점수 {res['score']:.2f}" + (f" · 패턴봉 {bar_text(pt)}" if pt else ""))
+    lines.append(("규칙 판정" if res.get("rule_only") else f"점수 {res['score']:.2f}")
+                 + (f" · 패턴봉 {bar_text(pt)}" if pt else ""))
     if res.get("surge_pct", "") != "":
         lines.append(f"패턴 뒤 {float(res['surge_pct']):+.1f}% ({float(res.get('surge_max_pct', 7)):g}%↑ 중단)")
     return "\n".join(lines)
@@ -153,7 +157,7 @@ class Alerter:
         self.max_per_day = int(self.acfg.get("max_patterns_per_code_per_day")
                                or self.acfg.get("max_per_code_per_day") or 1)
         self.dry = dry_run
-        self.model = M.PatternModel.load(P.MODEL_PATH)
+        self.model = P.load_model(P.MODEL_PATH)
         self.sent = SentLog(self.root / "alerts" / "sent.json")
         ch = (cfg.get("notify") or {}).get("channels") or ["slack"]
         self.channels = [str(c).strip().lower() for c in (ch if isinstance(ch, list) else str(ch).split(","))]
@@ -420,8 +424,8 @@ def main(argv=None):
                   logging.FileHandler(root / "alert.log", encoding="utf-8")])
 
     if not P.MODEL_PATH.exists():
-        log.error("모델이 없습니다. 먼저 train.bat 으로 학습하세요.")
-        return 1
+        log.warning("학습 모델(models/pattern_model.json)이 없어 규칙(바닥·두께·6봉·상승률)만으로 판정합니다. "
+                    "sim.bat·test_run 과 같은 기준입니다. (train.bat 으로 학습하면 점수도 함께 봄)")
     try:
         al = Alerter(cfg, a.dry_run)
         al.check_slack()
