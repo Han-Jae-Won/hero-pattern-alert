@@ -27,10 +27,14 @@ CODE = re.compile(r"^(\d{6}|\d{4}[A-Z]\d)$")   # 005930, 0009K0
 HANGUL = re.compile(r"[가-힣]")
 
 
+TIME_LIKE = re.compile(r"\d{1,2}[:.;시]\d{2}")     # 03:07:24, 15.20 처럼 시각
+
+
 def _fix_code(t: str) -> str:
     t = t.strip().upper().replace("O", "0").replace("I", "1").replace("L", "1")
+    if TIME_LIKE.search(t) or re.search(r"[,/]", t):    # 시각·날짜·가격(1,234)은 코드가 아님
+        return ""
     t = re.sub(r"[^0-9A-Z]", "", t)
-    # 영문이 들어간 코드는 5번째 자리만 영문. 나머지 자리의 영문은 숫자로 잘못 읽은 것으로 보고 버림
     return t
 
 
@@ -44,7 +48,10 @@ def parse_words(words: list[tuple[str, float, float]], max_n: int = 40) -> list[
             rows.append([w])
     out, seen = [], set()
     for row in rows:
-        codes = [_fix_code(t) for t, _, _ in row if CODE.match(_fix_code(t))]
+        texts = [t.strip() for t, _, _ in row]
+        if any(t in HEADER_WORDS for t in texts):      # 머리줄·상태줄(접속시각 등)은 종목 줄이 아님
+            continue
+        codes = [_fix_code(t) for t in texts if CODE.match(_fix_code(t))]
         if not codes:
             continue
         code = codes[0]
@@ -59,7 +66,29 @@ def parse_words(words: list[tuple[str, float, float]], max_n: int = 40) -> list[
 
 
 NAME_SKIP = {"종목명", "종목코드", "현재가", "등락률", "대비", "거래량", "조건검색", "조건식", "검색", "실시간",
-             "편입", "이탈", "시간", "전일", "매수", "매도", "필드설정", "조회", "다음", "종목"}
+             "편입", "이탈", "시간", "전일", "매수", "매도", "필드설정", "조회", "다음", "종목",
+             "접속시각", "접속", "시각", "현재시각", "서버시간", "검색시간", "편입시간"}
+HEADER_WORDS = NAME_SKIP
+
+
+def verify_items(items: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """네이버 증권에서 코드로 이름을 찾아 진짜 종목만 남긴다.
+    한 종목도 확인되지 않으면(인터넷 막힘 등) 이름이 머리말이 아닌 것만 그대로 둔다."""
+    import price_ocr
+    checked = [(c, price_ocr.name_by_code(c)) for c, _ in items]
+    if any(n for _, n in checked):
+        out = []
+        for (c, n0), (_, n) in zip(items, checked):
+            if n:
+                out.append((c, n))
+            else:
+                log.info("  %s %s: 없는 종목코드라 뺌 (글자 인식 오류로 봄)", c, n0)
+        return out
+    if items and price_ocr.name_by_code("005930"):     # 인터넷은 되는데 하나도 없으면 모두 엉터리
+        for c, n in items:
+            log.info("  %s %s: 없는 종목코드라 뺌 (글자 인식 오류로 봄)", c, n)
+        return []
+    return [(c, n) for c, n in items if n not in NAME_SKIP]
 
 
 def parse_names(words: list[tuple[str, float, float]], max_n: int = 40) -> list[str]:
@@ -147,7 +176,9 @@ def select_condition(hwnd, name: str = "") -> bool:
     win32gui.EnumChildWindows(hwnd, lambda c_, _: kids.append(c_), None)
     combos = [k for k in kids if win32gui.IsWindowVisible(k) and "combo" in win32gui.GetClassName(k).lower()]
     if not combos:
-        log.info("조건식 목록(콤보박스)을 못 찾음 → [0156] 에서 조건식을 직접 골라 두세요")
+        dump_controls(hwnd, kids)
+        log.info("조건식 목록(콤보박스)을 못 찾음 → [0156] 에서 조건식을 직접 골라 두거나 "
+                 "calibrate.bat 5번으로 조건식 목록 위치를 기록하세요")
         return False
     cb = min(combos, key=lambda k: (win32gui.GetWindowRect(k)[1], win32gui.GetWindowRect(k)[0]))  # 맨 위 왼쪽
     cur = u.SendMessageW(cb, 0x0147, 0, 0)          # CB_GETCURSEL
@@ -164,6 +195,48 @@ def select_condition(hwnd, name: str = "") -> bool:
     cid = u.GetDlgCtrlID(cb)
     u.SendMessageW(parent, 0x0111, (1 << 16) | (cid & 0xFFFF), cb)   # WM_COMMAND, CBN_SELCHANGE
     log.info("조건식 자동 선택: %s (목록 %d개)", items[idx], len(items))
+    return True
+
+
+def dump_controls(hwnd, kids=None) -> None:
+    """[0156] 창 안 컨트롤 목록을 captures/condition_controls.txt 에 남긴다 (진단용)."""
+    import win32gui
+    try:
+        if kids is None:
+            kids = []
+            win32gui.EnumChildWindows(hwnd, lambda c_, _: kids.append(c_), None)
+        l, t, _, _ = win32gui.GetWindowRect(hwnd)
+        lines = [f"창: {win32gui.GetWindowText(hwnd)} {win32gui.GetClassName(hwnd)}"]
+        for k in kids:
+            r = win32gui.GetWindowRect(k)
+            lines.append(f"{win32gui.GetClassName(k):<28} vis={int(bool(win32gui.IsWindowVisible(k)))} "
+                         f"({r[0]-l},{r[1]-t})~({r[2]-l},{r[3]-t}) '{win32gui.GetWindowText(k)[:30]}'")
+        p = Path(__file__).resolve().parent / "captures" / "condition_controls.txt"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("\n".join(lines), encoding="utf-8")
+        log.info("  컨트롤 목록 저장: %s", p)
+    except Exception as e:
+        log.info("  컨트롤 목록 저장 실패: %s", e)
+
+
+def select_by_click(hwnd, cfg: dict) -> bool:
+    """condition.combo_offset 이 있으면 그 자리(조건식 목록)를 눌러 펼치고 combo_index 번째를 고른다."""
+    import time
+    import pyautogui
+    import win
+    c = cfg.get("condition") or {}
+    off = c.get("combo_offset")
+    if not off:
+        return False
+    l, t, _, _ = win.window_rect(hwnd)
+    win.click(l + int(off[0]), t + int(off[1]))
+    time.sleep(0.8)
+    pyautogui.press("home")
+    for _ in range(max(0, int(c.get("combo_index", 1)) - 1)):
+        pyautogui.press("down")
+        time.sleep(0.1)
+    pyautogui.press("enter")
+    log.info("조건식 목록을 눌러 %s번째 조건식을 고름 (condition.combo_offset)", c.get("combo_index", 1))
     return True
 
 
@@ -184,7 +257,8 @@ def load_condition_items(cfg: dict, chart_hwnd=None) -> list[tuple[str, str]]:
         return []
     win.bring_to_front(hwnd)
     try:
-        if select_condition(hwnd, c.get("name", "")):
+        if (c.get("combo_offset") and select_by_click(hwnd, cfg)) or \
+                (not c.get("combo_offset") and select_condition(hwnd, c.get("name", ""))):
             import time
             time.sleep(float(c.get("wait_after_open", 3.0)))   # 조건 결과가 채워질 때까지
     except Exception as e:
@@ -201,9 +275,9 @@ def load_condition_items(cfg: dict, chart_hwnd=None) -> list[tuple[str, str]]:
         log.info("종목코드 칸이 안 보여 종목명으로 읽어 코드를 찾습니다")
         items = read_by_names(img, mx if mx > 0 else 10_000)
     if items and (cfg.get("condition") or {}).get("name_lookup", True) is not False:
-        # 글자 인식으로 읽은 이름이 틀릴 수 있어, 코드로 네이버 증권 이름을 찾아 바꾼다 (코드만 보냄)
-        import price_ocr
-        items = [(c, price_ocr.name_by_code(c) or n) for c, n in items]
+        # 글자 인식으로 읽은 이름이 틀릴 수 있어, 코드로 네이버 증권 이름을 찾아 바꾸고
+        # 없는 코드(시각 등을 코드로 잘못 읽은 것)는 뺀다 (코드만 보냄)
+        items = verify_items(items)
     if not items:
         log.warning("조건검색 목록에서 종목코드를 못 읽음 ([필드설정]에서 종목코드 칸을 켜 주세요). "
                     "그림: %s", root / "condition_last.png")

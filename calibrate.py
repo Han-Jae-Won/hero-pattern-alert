@@ -92,6 +92,43 @@ def calibrate_period_button():
     return 0
 
 
+def calibrate_condition_combo():
+    import win
+    from capture import ensure_config
+    ensure_config(CFG)
+    cfg = yaml.safe_load(CFG.read_text(encoding="utf-8"))
+    kw = (cfg.get("condition") or {}).get("window_keyword", "[0156]")
+    hwnd = win.find_chart_window(kw)
+    if not hwnd:
+        print(f"조건검색 창 {kw} 을 못 찾았습니다. 영웅문에서 열어 두세요.")
+        return 1
+    win.bring_to_front(hwnd)
+    print(f"\n5초 안에 마우스를 {kw} 창의 '조건식 목록'(조건식 이름이 나오는 펼침 칸) 위에 올려두세요 (클릭하지 마세요).")
+    for i in range(5, 0, -1):
+        print(f"  {i}...", flush=True)
+        time.sleep(1)
+    mx, my = win.mouse_pos()
+    l, t, r, b = win.window_rect(hwnd)
+    off = [mx - l, my - t]
+    if not (0 <= off[0] <= r - l and 0 <= off[1] <= b - t):
+        print("마우스가 조건검색 창 밖에 있습니다. 다시 실행해 주세요.")
+        return 1
+    idx = input("목록에서 몇 번째 조건식을 쓸까요? [1]: ").strip() or "1"
+    idx = int(idx) if idx.isdigit() and int(idx) > 0 else 1
+    text = CFG.read_text(encoding="utf-8")
+    add = f"  combo_offset: [{off[0]}, {off[1]}]\n  combo_index: {idx}"
+    text = re.sub(r"^\s+combo_offset:.*\n?", "", text, flags=re.M)
+    text = re.sub(r"^\s+combo_index:.*\n?", "", text, flags=re.M)
+    if re.search(r"^condition:\s*$", text, flags=re.M):
+        text = re.sub(r"^condition:\s*$", "condition:\n" + add, text, count=1, flags=re.M)
+    else:
+        text += "\ncondition:\n" + add + "\n"
+    CFG.write_text(text, encoding="utf-8")
+    print(f"저장했습니다: condition.combo_offset = {off}, combo_index = {idx}")
+    print("condition_test.bat 으로 조건식이 골라지고 종목이 읽히는지 확인해 보세요.")
+    return 0
+
+
 def calibrate_login_button():
     import win
     import autostart
@@ -140,7 +177,10 @@ def main():
         print("2 = 영웅문 맨 위 '화면번호 입력칸' 위치 (조건검색·차트 창 자동 열기가 안 될 때)")
         print("3 = 영웅문 로그인 창의 '로그인' 버튼 위치 (자동 로그인이 버튼을 못 누를 때, 로그인 창을 띄워 둔 채)")
         print("4 = 차트의 [10] 분봉 버튼 위치 (10분봉 자동 전환이 버튼을 못 찾을 때)")
+        print("5 = [0156] 조건검색 창의 '조건식 목록' 위치 (조건식 자동 선택이 안 될 때)")
         sel = input("번호를 고르세요 [1]: ").strip()
+        if sel == "5":
+            return calibrate_condition_combo()
         if sel == "4":
             return calibrate_period_button()
         if sel == "2":
