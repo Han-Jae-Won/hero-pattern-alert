@@ -172,8 +172,22 @@ test_stock_source: ""
 # 등록: 제어판 '종목 DB' 탭 → 오늘 급등 종목 조회해 등록 / 종목코드 직접 등록 / 다른 날짜에서 복사
 stock_db:
   path: captures/stocks.db
-  # 급등 종목 기준 (오늘 등락률 이 % 이상). 조회는 네이버 증권 상승 종목 (오늘만, 장중이면 지금 기준)
+  # 급등 종목 기준 (그날 등락률 이 % 이상)
   surge_pct: 15
+  # 조회 출처: auto = 오늘은 네이버(키 없음, 장중이면 지금 기준), 지난 날짜는 KRX(pykrx)
+  # KRX 는 data.krx.co.kr 무료 회원가입 뒤 krx_login.bat (제어판 종목 DB 탭 [KRX 계정 저장]) 로 계정 저장
+  # 고정하려면 naver / krx / datago(공공데이터포털 주식시세, datago_key 필요, 다음 영업일 13시 이후)
+  surge_source: auto
+  datago_key: ""
+  # 눌림목 조회 (제어판 [눌림목 조회] / python stock_db.py pullback, KRX 계정 필요)
+  # 최근 days 거래일 안에 하루 surge_pct% 이상 급등 → 그 뒤 고가보다 지금 종가가 drop_min~drop_max% 내려온 종목
+  pullback:
+    days: 10              # 최대 20
+    surge_pct: 15
+    drop_min: 5           # 고가 대비 최소 하락 %
+    drop_max: 25          # 고가 대비 최대 하락 %
+    keep_base: true       # 급등 전날 종가보다는 위 (급등분을 다 반납한 종목 빼기)
+    min_days_after: 1     # 급등 뒤 최소 지난 거래일 (0 이면 급등 당일도)
   # 우선주 빼기
   exclude_preferred: true
   # 이름에 이 글자가 있으면 빼기 (스팩·ETF·ETN)

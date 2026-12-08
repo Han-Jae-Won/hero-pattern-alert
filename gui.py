@@ -142,6 +142,11 @@ def fmt_val(kind: str, v: str) -> str:
     return v
 
 
+def stock_db_norm(s: str) -> str:
+    import stock_db
+    return stock_db.norm_day(s)
+
+
 def set_config(key: str, value: str) -> None:
     from discord_bot import set_config as _set   # 주석을 지키며 한 줄만 바꿈 (!설정 과 같은 방식)
     _set(key, value)
@@ -837,25 +842,38 @@ class App:
         # 오른쪽: 등록하기
         rf = ttk.Frame(body)
         rf.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        g1 = ttk.LabelFrame(rf, text="오늘 급등 종목 조회 (네이버 증권, 장중이면 지금 기준)", padding=6)
+        g1 = ttk.LabelFrame(rf, text="급등 종목 조회 (오늘 = 네이버, 지난 날짜 = KRX 계정)", padding=6)
         g1.pack(fill=tk.BOTH, expand=True)
         r1 = ttk.Frame(g1)
         r1.pack(fill=tk.X)
+        ttk.Label(r1, text="조회 날짜").pack(side=tk.LEFT)
+        self.s_qday = tk.StringVar(value=dt.date.today().isoformat())
+        ttk.Entry(r1, textvariable=self.s_qday, width=11).pack(side=tk.LEFT, padx=4)
+        ttk.Button(r1, text="오늘", width=5,
+                   command=lambda: self.s_qday.set(dt.date.today().isoformat())).pack(side=tk.LEFT)
+        ttk.Button(r1, text="어제", width=5,
+                   command=lambda: self.s_qday.set(stock_db.prev_weekday(dt.date.today()).isoformat())
+                   ).pack(side=tk.LEFT, padx=(2, 10))
         ttk.Label(r1, text="기준 %").pack(side=tk.LEFT)
         self.s_pct = tk.StringVar(value="15")
         ttk.Entry(r1, textvariable=self.s_pct, width=5).pack(side=tk.LEFT, padx=4)
         ttk.Label(r1, text="이상").pack(side=tk.LEFT)
-        ttk.Button(r1, text="조회", command=self.stocks_surge).pack(side=tk.LEFT, padx=8)
-        self.s_res = ttk.Treeview(g1, columns=("code", "name", "pct"), show="headings", height=7, selectmode="extended")
-        for c, t, w in (("code", "코드", 70), ("name", "종목명", 140), ("pct", "등락률", 70)):
+        r1b = ttk.Frame(g1)
+        r1b.pack(fill=tk.X, pady=(4, 0))
+        ttk.Button(r1b, text="급등 조회 (그날)", command=self.stocks_surge).pack(side=tk.LEFT)
+        ttk.Button(r1b, text="눌림목 조회 (그날까지 최근 10거래일)", command=self.stocks_pullback).pack(side=tk.LEFT, padx=4)
+        ttk.Button(r1b, text="KRX 계정", command=lambda: self.console("krx_login.bat")).pack(side=tk.LEFT, padx=4)
+        self.s_res = ttk.Treeview(g1, columns=("code", "name", "pct", "note"), show="headings", height=7,
+                                  selectmode="extended")
+        for c, t, w in (("code", "코드", 70), ("name", "종목명", 120), ("pct", "등락률", 70), ("note", "급등일·눌림", 190)):
             self.s_res.heading(c, text=t)
-            self.s_res.column(c, width=w, anchor="w" if c == "name" else "center")
+            self.s_res.column(c, width=w, anchor="w" if c in ("name", "note") else "center")
         self.s_res.pack(fill=tk.BOTH, expand=True, pady=4)
         r2 = ttk.Frame(g1)
         r2.pack(fill=tk.X)
         ttk.Button(r2, text="선택 등록", command=lambda: self.stocks_add_surge(False)).pack(side=tk.LEFT)
         ttk.Button(r2, text="전부 등록", command=lambda: self.stocks_add_surge(True)).pack(side=tk.LEFT, padx=4)
-        ttk.Label(r2, text="→ 위 '날짜'에 등록 (장 마감 뒤 다음 날 판정용이면 [다음 평일] 먼저)",
+        ttk.Label(r2, text="→ 맨 위 '날짜'(판정할 날)에 등록. 예: 조회 날짜 [어제] + 맨 위 [오늘]",
                   foreground="#555").pack(side=tk.LEFT, padx=6)
         g2 = ttk.LabelFrame(rf, text="종목 직접 등록", padding=6)
         g2.pack(fill=tk.X, pady=(6, 0))
@@ -908,7 +926,8 @@ class App:
             return
         self.s_tree.delete(*self.s_tree.get_children())
         for r in rows:
-            how = {"surge": f"급등 {r['ref_day'] or ''}", "manual": "직접", "copy": f"복사 {r['ref_day'] or ''}"
+            how = {"surge": f"급등 {r['ref_day'] or ''}", "manual": "직접", "copy": f"복사 {r['ref_day'] or ''}",
+                   "pullback": f"눌림 {r['ref_day'] or ''}"
                    }.get(r["how"], r["how"] or "")
             self.s_tree.insert("", tk.END, iid=r["code"], values=(r["code"], r["name"] or "", how,
                                "" if r["pct"] is None else f"{r['pct']:+.1f}%"))
@@ -936,23 +955,60 @@ class App:
         except ValueError:
             messagebox.showerror("급등 조회", "기준 %는 숫자로")
             return
-        self.out(f"오늘 {pct:g}% 이상 급등 종목 조회 중 (네이버)…\n", "dim")
+        try:
+            qday = stock_db_norm(self.s_qday.get())
+        except ValueError as e:
+            messagebox.showerror("급등 조회", str(e))
+            return
+        self.s_qday.set(qday)
+        self.s_res.delete(*self.s_res.get_children())
+        self.s_found, self.s_found_day = [], qday
+        self.out(f"{qday} {pct:g}% 이상 급등 종목 조회 중…\n", "dim")
 
         def work():
             try:
                 sdb, _ = self._sdb()
-                lst, _src = sdb.find_surge(dt.date.today().isoformat(), load_cfg(), pct)
-                self.q.put(("call", lambda: self._show_surge(lst, pct)))
+                lst, src = sdb.find_surge(qday, load_cfg(), pct)
+                self.q.put(("call", lambda: self._show_surge(lst, pct, qday, src)))
             except Exception as e:
                 self.q.put(("msg", (f"급등 조회 실패: {e}\n", "err")))
         threading.Thread(target=work, daemon=True).start()
 
-    def _show_surge(self, lst: list[dict], pct: float):
-        self.s_found = lst
+    def stocks_pullback(self):
+        import stock_db
+        try:
+            cfg = load_cfg()
+            p = stock_db.pb_cfg(cfg)
+            qday = stock_db_norm(self.s_qday.get())
+        except ValueError as e:
+            messagebox.showerror("눌림목 조회", str(e))
+            return
+        try:
+            pct = float(self.s_pct.get())
+        except ValueError:
+            pct = p["surge_pct"]
+        self.s_res.delete(*self.s_res.get_children())
+        self.s_found, self.s_found_day = [], ""
+        self.out(f"눌림목 조회 중 ({qday} 기준 최근 {p['days']}거래일, {pct:g}% 이상 급등 뒤 고가 대비 "
+                 f"{p['drop_min']:g}~{p['drop_max']:g}% 하락, 급등 전 종가 위). KRX 에서 {p['days']}일치 받는 중…\n", "dim")
+
+        def work():
+            try:
+                lst = stock_db.find_pullback(cfg, qday, surge_pct=pct)
+                self.q.put(("call", lambda: self._show_surge(lst, pct, "", "krx 눌림목")))
+            except Exception as e:
+                self.q.put(("msg", (f"눌림목 조회 실패: {e}\n", "err")))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _show_surge(self, lst: list[dict], pct: float, qday: str = "", src: str = ""):
+        self.s_found, self.s_found_day = lst, qday
         self.s_res.delete(*self.s_res.get_children())
         for x in lst:
-            self.s_res.insert("", tk.END, iid=x["code"], values=(x["code"], x["name"], f"{x['pct']:+.2f}%"))
-        self.out(f"오늘 {pct:g}% 이상 급등 {len(lst)}종목 (스팩·ETF·우선주 뺌)\n", "star")
+            note = (f"{x['surge_day'][5:]} 뒤 {x['after']}일, 고가 대비 -{x['drop']:.1f}%" if "drop" in x
+                    else qday)
+            self.s_res.insert("", tk.END, iid=x["code"], values=(x["code"], x["name"], f"{x['pct']:+.2f}%", note))
+        self.out(f"{qday or '최근'} {pct:g}% 이상 급등 {len(lst)}종목 (출처 {src}, 스팩·ETF·우선주 뺌). "
+                 "골라서 [선택 등록] 또는 [전부 등록]\n", "star")
 
     def stocks_add_surge(self, all_: bool):
         d = self._sday()
@@ -964,8 +1020,10 @@ class App:
             messagebox.showinfo("등록", "먼저 [조회] 하고 종목을 고르세요." if not all_ else "조회된 종목이 없습니다.")
             return
         _, db = self._sdb()
-        n, o = db.add(d, items, how="surge", ref_day=dt.date.today().isoformat())
-        self.out(f"{d} 판정 종목 등록 (오늘 급등): 새로 {n}, 이미 있음 {o}\n", "star")
+        ref = getattr(self, "s_found_day", "") or dt.date.today().isoformat()
+        how = "pullback" if items and "drop" in items[0] else "surge"
+        n, o = db.add(d, items, how=how, ref_day=ref)
+        self.out(f"{d} 판정 종목 등록 ({ref} 급등): 새로 {n}, 이미 있음 {o}\n", "star")
         self.stocks_load()
 
     def stocks_add_manual(self):

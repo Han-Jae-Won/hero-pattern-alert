@@ -12,20 +12,27 @@
   python stock_db.py surge --add                   조회해서 오늘 판정 종목으로 등록
   python stock_db.py surge --add --to next       오늘 급등 종목을 다음 평일 판정 종목으로 등록 (장 마감 뒤)
   python stock_db.py surge --pct 20               기준 바꾸기 (기본 stock_db.surge_pct)
+  python stock_db.py surge yesterday --add --to today   어제(직전 평일) 급등 종목을 오늘 판정 종목으로 (KRX 계정)
+  python stock_db.py surge 2026-12-05                지난 날짜 조회 (KRX)
+  python stock_db.py krx-login                       KRX 계정 저장 (krx_login.bat)
+  python stock_db.py pullback                        최근 10거래일 안 급등 뒤 눌림목 조회 (--add 로 오늘 등록)
   python stock_db.py add 2026-12-08 006920 065440:이루온   직접 등록 (이름은 '코드:이름', 생략 가능)
   python stock_db.py remove 2026-12-08 006920      지우기 (코드 없이 날짜만 주면 그날 전부)
   python stock_db.py copy 2026-12-05 2026-12-08    그날 종목을 다른 날짜로 복사
   python stock_db.py fixed                          고정 종목 보기 (날짜와 관계없이 매일, 종목 출처 fixed)
   python stock_db.py fixed add 006920 065440:이루온  고정 종목 추가 / fixed remove 006920 지우기
 
-급등 조회는 네이버 증권 상승 종목 (오늘만, 장중이면 지금 기준, 키 필요 없음).
-지난 날짜 종목은 직접 골라 등록하거나(add), 다른 날짜에서 복사(copy)합니다.
+급등 조회 출처 (stock_db.surge_source, 기본 auto)
+  오늘      = 네이버 증권 상승 종목 (키 필요 없음, 장중이면 지금 기준)
+  지난 날짜  = KRX 정보데이터시스템 (pykrx, 무료 계정 필요: krx_login.bat 로 저장. 장 마감 뒤 그날 것도 됨)
+              → 공공데이터포털 주식시세 (stock_db.datago_key 있을 때, 다음 영업일 13시 이후)
 """
 from __future__ import annotations
 
 import argparse
 import datetime as dt
 import json
+import os
 import re
 import sqlite3
 import sys
@@ -138,8 +145,12 @@ class StockDB:
         new = old = 0
         with self._con() as c:
             for it in items:
+                rd, mm = ref_day, memo
                 if isinstance(it, dict):
                     code, name, pct, mk = it.get("code"), it.get("name", ""), it.get("pct"), it.get("market", "")
+                    rd = it.get("surge_day") or it.get("ref_day") or ref_day
+                    if it.get("drop") is not None:
+                        mm = f"고가 {it.get('high', 0):,}→{it.get('close', 0):,} -{it['drop']}%"
                 else:
                     code, name = it[0], (it[1] if len(it) > 1 else "")
                     pct, mk = None, ""
@@ -148,7 +159,7 @@ class StockDB:
                     raise ValueError(f"종목코드는 6자리: {code}")
                 cur = c.execute("INSERT OR IGNORE INTO stocks (day, code, name, how, ref_day, pct, market, memo, "
                                 "created_at) VALUES (?,?,?,?,?,?,?,?,?)",
-                                (day, code, name or "", how, ref_day, pct, mk, memo, now))
+                                (day, code, name or "", how, rd, pct, mk, mm, now))
                 if cur.rowcount:
                     new += 1
                 else:
@@ -225,7 +236,7 @@ def _get(url: str, timeout: float = 15) -> bytes:
 def surge_naver(day: str, min_pct: float, cfg: dict | None = None) -> list[dict]:
     """네이버 증권 상승 종목 (오늘만). 모바일 JSON → 안 되면 PC 페이지(sise_rise)."""
     if norm_day(day) != dt.date.today().isoformat():
-        raise SurgeError("급등 조회는 오늘만 됩니다 (네이버). 지난 날짜는 종목을 직접 골라 등록하세요")
+        raise SurgeError("네이버는 오늘 급등 종목만 조회됩니다 (지난 날짜는 krx)")
     out: dict[str, dict] = {}
     try:
         for mk in ("KOSPI", "KOSDAQ"):
@@ -259,12 +270,223 @@ def surge_naver(day: str, min_pct: float, cfg: dict | None = None) -> list[dict]
         raise SurgeError(f"네이버 조회 실패: {first} / {e}")
 
 
+KRX_SERVICE = "hero_pattern_krx"
+
+
+def krx_login_env(cfg: dict | None) -> bool:
+    """KRX 정보데이터시스템 계정을 pykrx 가 읽는 환경변수(KRX_ID·KRX_PW)로. 계정은 krx_login.bat 로 저장
+    (Windows 자격 증명 관리자) 또는 config stock_db.krx_id. 계정이 있으면 True."""
+    if os.environ.get("KRX_ID") and os.environ.get("KRX_PW"):
+        return True
+    sc = scfg(cfg)
+    kid = str(sc.get("krx_id") or "")
+    pw = ""
+    try:
+        import keyring
+        kid = kid or (keyring.get_password(KRX_SERVICE, "id") or "")
+        pw = keyring.get_password(KRX_SERVICE, "pw") or ""
+    except Exception:
+        pass
+    if kid and pw:
+        os.environ["KRX_ID"], os.environ["KRX_PW"] = kid, pw
+        return True
+    return False
+
+
+def surge_krx(day: str, min_pct: float, cfg: dict | None = None) -> list[dict]:
+    """지난 날짜(또는 장 마감 뒤 오늘): pykrx 로 KRX 전 종목 그날 등락률. KRX 계정 필요 (무료 가입)."""
+    if not krx_login_env(cfg):
+        raise SurgeError("KRX 계정이 없습니다. data.krx.co.kr 무료 회원가입 뒤 krx_login.bat (제어판 종목 DB 탭 "
+                         "[KRX 계정 저장]) 으로 아이디·비밀번호를 저장하세요")
+    try:
+        from pykrx import stock
+    except ImportError:
+        raise SurgeError("pykrx 가 설치되지 않았습니다: install.bat 다시 실행 (또는 python -m pip install pykrx)")
+    bas = norm_day(day).replace("-", "")
+    out = []
+    try:
+        for mk in [str(m).upper() for m in (scfg(cfg).get("markets") or ["KOSPI", "KOSDAQ"])]:
+            df = stock.get_market_ohlcv(bas, market=mk)
+            if df is None or df.empty or "등락률" not in df.columns:
+                continue
+            for code, row in df[df["등락률"] >= min_pct].iterrows():
+                try:
+                    name = stock.get_market_ticker_name(str(code)) or ""
+                except Exception:
+                    name = ""
+                out.append(dict(code=norm_code(str(code)), name=str(name), pct=round(float(row["등락률"]), 2),
+                                market=mk))
+    except Exception as e:
+        raise SurgeError(f"KRX(pykrx) 조회 실패: {e} (KRX 계정·인터넷 확인)")
+    if not out and dt.date.fromisoformat(norm_day(day)).weekday() >= 5:
+        raise SurgeError(f"{norm_day(day)} 은 주말이라 시세가 없습니다")
+    return sorted(out, key=lambda x: -x["pct"])
+
+
+def surge_datago(day: str, min_pct: float, cfg: dict | None = None) -> list[dict]:
+    """공공데이터포털 '금융위원회_주식시세정보' (무료 서비스키 stock_db.datago_key). 기준일 다음 영업일 13시 이후 반영."""
+    import urllib.parse
+    sc = scfg(cfg)
+    key = str(sc.get("datago_key") or "").strip()
+    if not key:
+        raise SurgeError("공공데이터포털 서비스키(stock_db.datago_key)가 없습니다")
+    url = str(sc.get("datago_url") or
+              "https://apis.data.go.kr/1160100/service/GetStockSecuritiesInfoService/getStockPriceInfo")
+    markets = {str(m).upper() for m in (sc.get("markets") or ["KOSPI", "KOSDAQ"])}
+    out, page, total = [], 1, 0
+    while True:
+        q = urllib.parse.urlencode({"serviceKey": urllib.parse.unquote(key), "resultType": "json",
+                                    "basDt": norm_day(day).replace("-", ""), "numOfRows": 1000, "pageNo": page})
+        try:
+            raw = _get(f"{url}?{q}", timeout=30)
+            body = (json.loads(raw).get("response") or {}).get("body") or {}
+        except Exception as e:
+            raise SurgeError(f"공공데이터 조회 실패: {e}")
+        items = (body.get("items") or {}).get("item") or []
+        items = [items] if isinstance(items, dict) else items
+        for it in items:
+            try:
+                pct = float(it.get("fltRt"))
+            except (TypeError, ValueError):
+                continue
+            mk = str(it.get("mrktCtg", "")).upper()
+            if pct >= min_pct and mk in markets:
+                out.append(dict(code=norm_code(it.get("srtnCd", "")), name=it.get("itmsNm", ""), pct=pct, market=mk))
+        total = int(body.get("totalCount") or 0)
+        if not items or page * 1000 >= total:
+            break
+        page += 1
+    if total == 0:
+        raise SurgeError(f"{norm_day(day)} 시세가 아직 없습니다 (공공데이터는 다음 영업일 13시 이후 반영)")
+    return sorted(out, key=lambda x: -x["pct"])
+
+
+SOURCES = {"naver": surge_naver, "krx": surge_krx, "datago": surge_datago}
+
+
+def pb_cfg(cfg: dict | None) -> dict:
+    """눌림목 기준 (config stock_db.pullback). 기본: 최근 10거래일 안에 하루 15% 이상 급등,
+    지금 종가가 급등 뒤 고가보다 5~25% 내려와 있고, 급등 전날 종가보다는 위 (급등분을 다 반납하지 않음)."""
+    p = scfg(cfg).get("pullback") or {}
+    return {"days": min(int(p.get("days") or 10), 20),
+            "surge_pct": float(p.get("surge_pct") or scfg(cfg).get("surge_pct") or 15),
+            "drop_min": float(p.get("drop_min", 5)), "drop_max": float(p.get("drop_max", 25)),
+            "keep_base": p.get("keep_base", True) is not False,
+            "min_days_after": int(p.get("min_days_after", 1))}
+
+
+def find_pullback(cfg: dict | None = None, end_day: str | None = None, **over) -> list[dict]:
+    """최근 N거래일(기본 10) 안에 급등한 뒤 눌림목인 종목. KRX(pykrx) 일별 전 종목 시세로 계산.
+    결과: code, name, pct(급등일 등락률), surge_day, high(급등 뒤 고가), close(마지막 종가), drop(고가 대비 %),
+    after(급등 뒤 지난 거래일 수), market."""
+    p = pb_cfg(cfg)
+    p.update({k: v for k, v in over.items() if v is not None})
+    if not krx_login_env(cfg):
+        raise SurgeError("KRX 계정이 없습니다. data.krx.co.kr 무료 회원가입 뒤 [KRX 계정 저장] 으로 저장하세요")
+    try:
+        from pykrx import stock
+    except ImportError:
+        raise SurgeError("pykrx 가 설치되지 않았습니다: install.bat 다시 실행 (또는 python -m pip install pykrx)")
+    markets = [str(m).upper() for m in (scfg(cfg).get("markets") or ["KOSPI", "KOSDAQ"])]
+    d = dt.date.fromisoformat(norm_day(end_day))
+    if d.weekday() >= 5:
+        d = prev_weekday(d)
+    days: list[tuple[str, dict]] = []       # 최신 → 과거, (날짜, {시장: DataFrame})
+    tries = 0
+    try:
+        while len(days) < p["days"] and tries < p["days"] + 15:
+            tries += 1
+            frames = {mk: stock.get_market_ohlcv(d.strftime("%Y%m%d"), market=mk) for mk in markets}
+            if any(f is not None and not f.empty and float(f["종가"].sum()) > 0 for f in frames.values()):
+                days.append((d.isoformat(), frames))
+            d = prev_weekday(d)
+    except Exception as e:
+        raise SurgeError(f"KRX(pykrx) 조회 실패: {e}")
+    if not days:
+        raise SurgeError("KRX 시세를 하나도 못 받았습니다")
+    days.reverse()                          # 과거 → 최신
+    last_day = days[-1][0]
+    out = []
+    for mk in markets:
+        series: dict[str, list] = {}        # code → [(day, 시가, 고가, 종가, 등락률)]
+        for day, frames in days:
+            f = frames.get(mk)
+            if f is None or f.empty:
+                continue
+            for code, r in f.iterrows():
+                if float(r["종가"]) > 0:
+                    series.setdefault(str(code), []).append((day, float(r["시가"]), float(r["고가"]),
+                                                             float(r["종가"]), float(r["등락률"])))
+        for code, rows in series.items():
+            if rows[-1][0] != last_day:
+                continue
+            # 가장 최근 급등일 (그 뒤로 min_days_after 이상 지나야 눌림)
+            idx = [i for i, r in enumerate(rows) if r[4] >= p["surge_pct"]]
+            if not idx:
+                continue
+            i = idx[-1]
+            after = len(rows) - 1 - i
+            if after < p["min_days_after"]:
+                continue
+            high = max(r[2] for r in rows[i:])
+            close = rows[-1][3]
+            drop = (high - close) / high * 100 if high else 0
+            base = rows[i][3] / (1 + rows[i][4] / 100)       # 급등 전날 종가
+            if not (p["drop_min"] <= drop <= p["drop_max"]):
+                continue
+            if p["keep_base"] and close <= base:
+                continue
+            out.append(dict(code=norm_code(code), name="", pct=round(rows[i][4], 2), surge_day=rows[i][0],
+                            high=int(high), close=int(close), drop=round(drop, 1), after=after, market=mk))
+    sc = scfg(cfg)
+    for x in out:
+        try:
+            x["name"] = str(stock.get_market_ticker_name(x["code"]) or "")
+        except Exception:
+            pass
+    out = [x for x in out if not _skip(x, sc)]
+    return sorted(out, key=lambda x: (x["surge_day"], x["pct"]), reverse=True)
+
+
 def find_surge(day: str, cfg: dict | None = None, min_pct: float | None = None,
                source: str | None = None) -> tuple[list[dict], str]:
-    """그날 min_pct% 이상 오른 종목 [(code,name,pct,market)], 쓴 출처. 지금은 네이버(오늘만)."""
+    """그날 min_pct% 이상 오른 종목 [(code,name,pct,market)], 쓴 출처.
+    오늘 = 네이버 (키 필요 없음, 장중이면 지금 기준) / 지난 날짜 = KRX(pykrx, 계정) → 공공데이터(키 있을 때)."""
     sc = scfg(cfg)
+    day = norm_day(day)
     pct = float(min_pct if min_pct is not None else (sc.get("surge_pct") or 15))
-    return [x for x in surge_naver(norm_day(day), pct, cfg) if not _skip(x, sc)], "naver"
+    src = str(source or sc.get("surge_source") or "auto").lower()
+    if src != "auto":
+        if src not in SOURCES:
+            raise SurgeError(f"조회 출처는 auto / naver / krx / datago 중 하나: {src}")
+        order = [src]
+    elif day == dt.date.today().isoformat():
+        order = ["naver"]
+    else:
+        order = ["krx"] + (["datago"] if sc.get("datago_key") else [])
+    errs = []
+    for s in order:
+        try:
+            return [x for x in SOURCES[s](day, pct, cfg) if not _skip(x, sc)], s
+        except SurgeError as e:
+            errs.append(str(e) if len(order) == 1 else f"{s}: {e}")
+    raise SurgeError("\n  ".join(errs))
+
+
+def save_krx_login() -> int:
+    """krx_login.bat: KRX 정보데이터시스템 아이디·비밀번호를 Windows 자격 증명 관리자에 저장."""
+    import getpass
+    import keyring
+    print("KRX 정보데이터시스템(data.krx.co.kr) 계정 (지난 날짜 급등 종목 조회용, 무료 회원가입)")
+    kid = input("아이디: ").strip()
+    pw = getpass.getpass("비밀번호 (입력해도 화면에 안 보임): ")
+    if not kid or not pw:
+        print("비어 있어 저장하지 않았습니다.")
+        return 1
+    keyring.set_password(KRX_SERVICE, "id", kid)
+    keyring.set_password(KRX_SERVICE, "pw", pw)
+    print("저장했습니다. 시험: python stock_db.py surge yesterday")
+    return 0
 
 
 def _skip(x: dict, sc: dict) -> bool:
@@ -326,7 +548,7 @@ def _print_rows(db: StockDB, day: str):
     rows = db.rows(day)
     print(f"{norm_day(day)} 등록 종목 {len(rows)}개 ({db.path})")
     for r in rows:
-        extra = f"  {r['pct']:+.1f}% ({r['ref_day']})" if r["pct"] is not None else ""
+        extra = (f"  {r['pct']:+.1f}%" + (f" ({r['ref_day']})" if r["ref_day"] else "")) if r["pct"] is not None else ""
         print(f"  {r['code']} {r['name'] or '':12s} [{r['how']}]{extra}")
 
 
@@ -343,11 +565,21 @@ def main(argv=None) -> int:
     p.add_argument("day", nargs="?")
     sub.add_parser("days")
     p = sub.add_parser("surge")
-    p.add_argument("day", nargs="?")
+    p.add_argument("day", nargs="?", help="조회 날짜 (기본 오늘, yesterday = 직전 평일, 2026-12-07)")
     p.add_argument("--pct", type=float)
+    p.add_argument("--source", choices=["auto", "naver", "krx", "datago"])
     p.add_argument("--add", action="store_true", help="조회한 종목을 등록")
     p.add_argument("--to", help="등록할 날짜 (기본 = 조회 날짜, 'next' = 다음 평일)")
     p.add_argument("--replace", action="store_true", help="등록할 날짜의 기존 종목을 먼저 지움")
+    sub.add_parser("krx-login", help="KRX 계정 저장 (지난 날짜 조회용)")
+    p = sub.add_parser("pullback", help="최근 N거래일 안에 급등한 뒤 눌림목인 종목 (KRX)")
+    p.add_argument("day", nargs="?", help="기준 날짜 (기본 오늘 = 마지막 거래일)")
+    p.add_argument("--days", type=int)
+    p.add_argument("--pct", type=float, help="급등 기준 %%")
+    p.add_argument("--drop-min", type=float)
+    p.add_argument("--drop-max", type=float)
+    p.add_argument("--add", action="store_true")
+    p.add_argument("--to", help="등록할 날짜 (기본 오늘, next = 다음 평일)")
     p = sub.add_parser("add")
     p.add_argument("day")
     p.add_argument("codes", nargs="+", help="006920 또는 006920:모헨즈")
@@ -361,6 +593,8 @@ def main(argv=None) -> int:
     p.add_argument("src")
     p.add_argument("dst")
     a = ap.parse_args(argv)
+    if a.cmd == "krx-login":
+        return save_krx_login()
     db = StockDB.from_config(cfg)
     try:
         if a.cmd in (None, "list"):
@@ -370,7 +604,7 @@ def main(argv=None) -> int:
                 print(f"  {d}  {n}종목")
         elif a.cmd == "surge":
             day = norm_day(a.day)
-            lst, used = find_surge(day, cfg, a.pct)
+            lst, used = find_surge(day, cfg, a.pct, a.source)
             pct = a.pct if a.pct is not None else float(scfg(cfg).get("surge_pct") or 15)
             print(f"{day} {pct:g}% 이상 급등 {len(lst)}종목 (출처 {used})")
             for x in lst:
@@ -381,6 +615,19 @@ def main(argv=None) -> int:
                 if a.replace:
                     print(f"  {to} 기존 {db.remove(to)}종목 지움")
                 n, o = db.add(to, lst, how="surge", ref_day=day)
+                print(f"→ {to} 판정 종목으로 등록: 새로 {n}, 이미 있음 {o}")
+        elif a.cmd == "pullback":
+            lst = find_pullback(cfg, a.day, days=a.days, surge_pct=a.pct, drop_min=a.drop_min, drop_max=a.drop_max)
+            p = pb_cfg(cfg)
+            print(f"최근 {a.days or p['days']}거래일 안 {a.pct or p['surge_pct']:g}% 이상 급등 뒤 고가 대비 "
+                  f"{a.drop_min if a.drop_min is not None else p['drop_min']:g}~"
+                  f"{a.drop_max if a.drop_max is not None else p['drop_max']:g}% 눌림: {len(lst)}종목")
+            for x in lst:
+                print(f"  {x['code']} {x['name']:12s} {x['surge_day']} {x['pct']:+.1f}%  고가 {x['high']:,} → "
+                      f"{x['close']:,} (-{x['drop']:.1f}%, {x['after']}일 지남)")
+            if a.add:
+                to = (next_weekday(dt.date.today()).isoformat() if str(a.to).lower() == "next" else norm_day(a.to))
+                n, o = db.add(to, lst, how="pullback", ref_day=lst[0]["surge_day"] if lst else "")
                 print(f"→ {to} 판정 종목으로 등록: 새로 {n}, 이미 있음 {o}")
         elif a.cmd == "add":
             items = fill_names([tuple((c.split(":", 1) + [""])[:2]) for c in a.codes], db)
