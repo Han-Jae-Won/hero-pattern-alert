@@ -325,10 +325,12 @@ def run_search(win, hwnd, cfg: dict) -> str:
 def grid_crop(img: Image.Image) -> Image.Image:
     """결과 표의 '종목명' 머리칸 아래만 잘라낸다 (왼쪽 조건식 목록 등을 빼려고). 못 찾으면 그대로."""
     words, _ = _ocr(img)
-    hs = [w for w in words if w[0] in ("종목명", "종목")]
+    hs = [w for w in words if w[0] in ("종목명", "종목", "종목코드", "코드")]
     if not hs:
         return img
-    x, y = min(hs, key=lambda w: (w[2], w[1]))[1:3]
+    y = min(w[2] for w in hs)
+    row = [w for w in hs if abs(w[2] - y) < 8]          # 머리줄의 종목코드·종목명 중 더 왼쪽 칸부터
+    x = min(w[1] for w in row)
     return img.crop((max(0, int(x) - 80), int(y) + 8, img.width, img.height))
 
 
