@@ -1,5 +1,6 @@
 """컴퓨터를 켜면 자동으로: 영웅문 실행 → 로그인 → 차트·조건검색 화면이 뜰 때까지 대기 → 알림 시작.
 
+  python autostart.py creds     저장된 로그인 정보 확인 (글자 수만)
   python autostart.py setup     로그인 정보 저장 (Windows 자격 증명 관리자에 암호화 저장, 파일에 안 남음)
   python autostart.py windows   지금 떠 있는 창 제목 보기 (로그인 창 제목 확인용)
   python autostart.py login     영웅문 실행·로그인만 시험
@@ -42,16 +43,46 @@ def acfg(cfg: dict) -> dict:
 
 
 # ------------------------------------------------------------------ 로그인 정보 (Windows 자격 증명 관리자)
+def _backend() -> str:
+    try:
+        import keyring
+        return type(keyring.get_keyring()).__name__
+    except Exception as e:
+        return f"keyring 없음 ({e})"
+
+
 def setup():
     import keyring
     print("영웅문 로그인 정보를 Windows 자격 증명 관리자에 저장합니다 (화면에 안 보이고 파일에도 안 남습니다).")
-    uid = input("아이디: ").strip()
+    print("  비밀번호를 칠 때 화면에 아무것도 안 보이는 게 정상입니다. 다 치고 Enter.")
+    uid = input("아이디 (영웅문이 아이디를 기억하면 Enter 만 눌러도 됨): ").strip()
     pw = getpass.getpass("비밀번호: ")
     cert = getpass.getpass("인증서 비밀번호 (없으면 Enter): ")
-    keyring.set_password(SERVICE, "id", uid)
-    keyring.set_password(SERVICE, "pw", pw)
-    keyring.set_password(SERVICE, "cert", cert)
-    print("저장했습니다. 지우려면: python autostart.py forget")
+    if not pw:
+        print("❌ 비밀번호가 비어 있어 저장하지 않았습니다. 다시 실행하세요.")
+        return 1
+    for k, v in (("id", uid), ("pw", pw), ("cert", cert)):
+        if v:
+            keyring.set_password(SERVICE, k, v)
+        else:
+            try:
+                keyring.delete_password(SERVICE, k)
+            except Exception:
+                pass
+    print("\n저장 확인:", creds_status())
+    print("지우려면: python autostart.py forget")
+    return 0
+
+
+def creds_status() -> str:
+    """저장된 정보 요약 (글자 수만, 내용은 안 보여 줌)."""
+    try:
+        import keyring
+        c = {k: keyring.get_password(SERVICE, k) or "" for k in ("id", "pw", "cert")}
+    except Exception as e:
+        return f"읽기 실패: {e} (저장소 {_backend()})"
+    return (f"아이디 {len(c['id'])}글자, 비밀번호 {len(c['pw'])}글자, 인증서 비밀번호 {len(c['cert'])}글자 "
+            f"(저장소 {_backend()})")
 
 
 def forget():
@@ -67,8 +98,12 @@ def forget():
 def creds() -> dict:
     import keyring
     c = {k: keyring.get_password(SERVICE, k) or "" for k in ("id", "pw", "cert")}
-    if not c["id"] or not c["pw"]:
-        raise RuntimeError("로그인 정보가 없습니다. autostart_setup.bat 을 먼저 실행하세요.")
+    if not c["pw"] and sys.stdin and sys.stdin.isatty():
+        print("\n저장된 영웅문 비밀번호가 없습니다 (" + creds_status() + "). 지금 저장합니다.")
+        setup()
+        c = {k: keyring.get_password(SERVICE, k) or "" for k in ("id", "pw", "cert")}
+    if not c["pw"]:
+        raise RuntimeError("로그인 정보가 없습니다 (" + creds_status() + "). autostart_setup.bat 을 먼저 실행하세요.")
     return c
 
 
@@ -201,6 +236,7 @@ def login(cfg: dict, method: str | None = None) -> bool:
                   "바탕화면 영웅문 아이콘 > 오른쪽 클릭 > 속성 > '대상' 칸의 경로를 "
                   "config.yaml 의 autostart.hero_exe 에 적어 주세요.", a["hero_exe"])
         return False
+    c = creds()                         # 영웅문을 띄우기 전에 저장된 로그인 정보부터 확인
     log.info("영웅문 실행: %s", exe)
     subprocess.Popen([str(exe)], cwd=str(exe.parent))
     h = wait_login_form(a)
@@ -209,7 +245,6 @@ def login(cfg: dict, method: str | None = None) -> bool:
                   a["login_window_keyword"])
         return False
     time.sleep(2)                       # 로그인 창이 다 그려질 때까지
-    c = creds()
     enter_login(h, c, a, str(method or a.get("login_method", "auto")))
     log.info("로그인 입력 완료, 차트 창(%s)이 뜨기를 기다립니다 (최대 %d초)...",
              cfg["window_keyword"], a["wait_after_login"])
@@ -454,11 +489,9 @@ def diag(cfg: dict):
     root = BASE / cfg.get("output_dir", "captures")
     out = []
     try:
-        c = creds()
-        out.append(f"저장된 로그인 정보: 아이디 {len(c['id'])}글자, 비밀번호 {len(c['pw'])}글자, "
-                   f"인증서 비밀번호 {len(c['cert'])}글자")
+        out.append("저장된 로그인 정보: " + creds_status())
     except Exception as e:
-        out.append(f"저장된 로그인 정보: 없음 → autostart_setup.bat 먼저 ({e})")
+        out.append(f"저장된 로그인 정보: 읽기 실패 {e}")
     if logged_in(cfg):
         out.append("영웅문이 이미 로그인돼 있습니다. 영웅문을 끄고 다시 실행하세요.")
     else:
@@ -553,7 +586,9 @@ def main(argv=None):
                                   logging.FileHandler(root / "autostart.log", encoding="utf-8")])
     cmd = argv[0] if argv else "all"
     if cmd == "setup":
-        setup()
+        return setup()
+    if cmd == "creds":
+        print("저장된 로그인 정보:", creds_status())
         return 0
     if cmd == "forget":
         forget()
