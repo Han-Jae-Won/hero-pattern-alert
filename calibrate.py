@@ -56,8 +56,15 @@ def calibrate_screen_box():
 
 
 def main():
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     if len(sys.argv) > 1 and sys.argv[1] == "screen":
         return calibrate_screen_box()
+    if len(sys.argv) == 1:
+        print("1 = 차트의 종목코드 입력칸 위치 (처음 한 번)")
+        print("2 = 영웅문 맨 위 '화면번호 입력칸' 위치 (조건검색·차트 창 자동 열기가 안 될 때)")
+        if input("번호를 고르세요 [1]: ").strip() == "2":
+            return calibrate_screen_box()
     import win
 
     from capture import ensure_config
