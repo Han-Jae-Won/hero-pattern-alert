@@ -30,7 +30,7 @@ import labels_io as L
 import pattern_model as M
 import predict as P
 import price_ocr
-from capture import load_config, load_watchlist, next_run, run_round, safe
+from capture import load_config, load_watchlist, next_run, parse_hm, run_round, safe
 from alert_db import AlertDB
 from discord_notify import Discord, DiscordError
 from kakao_notify import Kakao, KakaoError
@@ -514,8 +514,30 @@ def main(argv=None):
         except NotifyError as e:
             log.warning("시작 알림 실패: %s", e)
     log.info("반복 모드 시작 (중지: Ctrl+C 또는 마우스를 화면 왼쪽 위 구석으로)")
+    end_s = str((cfg.get("alert") or {}).get("end_time") or "").strip()
+    end_t = parse_hm(end_s) if end_s else None
+    if end_t:
+        log.info("알림은 평일 %s 까지만 돌고 끝납니다 (config alert.end_time)", end_s)
+
+    def finish():
+        msg = f"패턴 알림 종료 ({dt.datetime.now():%m-%d %H:%M}, 종료 시각 {end_s})"
+        log.info(msg)
+        if (cfg.get("slack") or {}).get("notify_start", True) is not False:
+            try:
+                al.notify(":stop_sign: " + msg, kakao_text="⏹ " + msg)
+            except NotifyError as e:
+                log.warning("종료 알림 실패: %s", e)
+        return 0
+
     while True:
-        when, label = next_run(dt.datetime.now(), cfg)
+        now = dt.datetime.now()
+        # end_time 봉(예 10:10)까지는 처리하고, 그 봉 처리 뒤(또는 그 뒤에 켜면) 끝냄
+        grace = dt.timedelta(seconds=int(cfg.get("delay_after_bar_close", 20)) + 60)
+        if end_t and now.weekday() < 5 and now > dt.datetime.combine(now.date(), end_t) + grace:
+            return finish()
+        when, label = next_run(now, cfg)
+        if end_t and when.date() == now.date() and label > end_t.strftime("%H%M"):
+            return finish()
         # 조건검색은 장 시작 뒤 첫 봉 전에 따로 먼저 읽는다 (condition.read_time, 기본 09:05)
         rt = condition_read_at(cfg, when.date()) if uses_condition(cfg) and not a.codes else None
         if rt and dt.datetime.now() < rt < when and \

@@ -98,6 +98,8 @@ alert:
   max_patterns_per_code_per_day: 1
   # 차트 창을 못 찾는 등 문제가 생기면 Slack 으로 알릴지 (하루 한 번)
   notify_errors: true
+  # 알림 반복을 끝내는 시각. 이 시각이 지난 봉은 보지 않고 alert 가 끝남. "" = 장 마감(market_close)까지
+  end_time: "10:10"
 
 # ---- 현재가·상승률 읽기 / '6봉 7%' 규칙 (price_ocr.py, Windows 글자 인식) ----
 # 차트 위 시세줄(현재가·대비·등락률)과 1번 패널 가격축 숫자를 글자 인식으로 읽습니다. false 면 끔.
