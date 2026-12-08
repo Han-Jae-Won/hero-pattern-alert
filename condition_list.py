@@ -291,6 +291,11 @@ def run_search(win, hwnd, cfg: dict) -> str:
         win.click(l + int(off[0]), t + int(off[1]))
         msg.append("조건식 클릭(설정 위치)")
     elif name:
+        tab = [w for w in words if w[0] == "내조건식"]
+        if tab and not any(name in ln[0].replace(" ", "") for ln in lines):
+            win.click(l + int(tab[0][1]), t + int(tab[0][2]))      # 왼쪽 '내조건식' 탭을 먼저 연다
+            time.sleep(1.0)
+            words, lines = _ocr(win.capture_screen(hwnd))
         hit = [ln for ln in lines if name in ln[0].replace(" ", "")]
         if hit:
             x, y = hit[0][1], hit[0][2]
@@ -299,7 +304,18 @@ def run_search(win, hwnd, cfg: dict) -> str:
         else:
             msg.append(f"조건식 '{c.get('name')}' 을 화면에서 못 찾음 (calibrate.bat 5번)")
     else:
-        msg.append("condition.name 이 비어 있어 지금 골라진 조건식으로 검색")
+        # 이름이 없으면 '내조건식' 탭 아래 첫 번째 조건식
+        tab = [w for w in words if w[0] == "내조건식"]
+        first = []
+        if tab:
+            tx, ty = tab[0][1], tab[0][2]
+            first = sorted([ln for ln in lines if ty + 30 < ln[2] < ty + 400 and ln[1] < tx + 120
+                            and HANGUL.search(ln[0]) and ln[0] not in NAME_SKIP], key=lambda ln: ln[2])
+        if first:
+            win.click(l + int(first[0][1]), t + int(first[0][2]))
+            msg.append(f"condition.name 이 비어 있어 첫 조건식 '{first[0][0]}' 클릭")
+        else:
+            msg.append("condition.name 이 비어 있어 지금 골라진 조건식으로 검색")
     time.sleep(1.0)
     if c.get("search_button_offset"):
         off = c["search_button_offset"]
@@ -310,8 +326,12 @@ def run_search(win, hwnd, cfg: dict) -> str:
             words, lines = _ocr(win.capture_screen(hwnd))
         btns = [w for w in words if w[0] in ("검색", "조건검색", "검색실행")]
         exact = [w for w in btns if w[0] in ("검색", "검색실행")] or btns
+        anchor = [w for w in words if w[0] in ("다음", "초기화")]    # [검색] 은 [다음]·[초기화] 와 같은 줄
+        if exact and anchor:
+            b = min(exact, key=lambda w: abs(w[2] - anchor[0][2]) + abs(w[1] - anchor[0][1]) / 1000)
+        elif exact:
+            b = max(exact, key=lambda w: w[2])
         if exact:
-            b = max(exact, key=lambda w: w[2])          # 버튼은 보통 아래쪽에 있음
             win.click(l + int(b[1]), t + int(b[2]))
             msg.append(f"'{b[0]}' 버튼 클릭")
         else:
@@ -325,13 +345,18 @@ def run_search(win, hwnd, cfg: dict) -> str:
 def grid_crop(img: Image.Image) -> Image.Image:
     """결과 표의 '종목명' 머리칸 아래만 잘라낸다 (왼쪽 조건식 목록 등을 빼려고). 못 찾으면 그대로."""
     words, _ = _ocr(img)
-    hs = [w for w in words if w[0] in ("종목명", "종목", "종목코드", "코드")]
+    hs = [w for w in words if w[0] in ("종목명", "종목코드")]
     if not hs:
         return img
-    y = min(w[2] for w in hs)
-    row = [w for w in hs if abs(w[2] - y) < 8]          # 머리줄의 종목코드·종목명 중 더 왼쪽 칸부터
+    # 머리줄 = '종목명'·'종목코드' 가 같은 높이에 있는 줄 (둘 다 있으면 그 줄, 아니면 가장 위)
+    rows = sorted(hs, key=lambda w: w[2])
+    y = next((w[2] for w in rows if any(abs(o[2] - w[2]) < 8 and o[0] != w[0] for o in hs)), rows[0][2])
+    row = [w for w in hs if abs(w[2] - y) < 8]
     x = min(w[1] for w in row)
-    return img.crop((max(0, int(x) - 80), int(y) + 8, img.width, img.height))
+    # 아래쪽 버튼 줄('관심저장', '검색결과' 등) 위에서 자름
+    foot = [w[2] for w in words if w[2] > y + 20 and w[0] in ("관심저장", "조건만족종목", "검색결과", "비교분석", "성과검증")]
+    bottom = int(min(foot)) - 12 if foot else img.height
+    return img.crop((max(0, int(x) - 130), int(y) + 10, img.width, max(int(y) + 20, bottom)))
 
 
 def load_condition_items(cfg: dict, chart_hwnd=None) -> list[tuple[str, str]]:
