@@ -247,6 +247,22 @@ def move_to_monitor(hwnd, no: int) -> bool:
     return True
 
 
+def center_on_monitor(hwnd, no: int) -> bool:
+    """창 크기는 그대로 두고 no 번 모니터 가운데로 옮긴다 (로그인 창 등). 이미 그 모니터면 그대로."""
+    if not no:
+        return False
+    mons = monitors()
+    if not 1 <= no <= len(mons) or monitor_no(hwnd) == no:
+        return False
+    l, t, r, b = mons[no - 1]["work"]
+    wl, wt, wr, wb = win32gui.GetWindowRect(hwnd)
+    w, h = wr - wl, wb - wt
+    x, y = l + max(0, (r - l - w) // 2), t + max(0, (b - t - h) // 2)
+    win32gui.SetWindowPos(hwnd, 0, x, y, 0, 0, win32con.SWP_NOZORDER | 0x0001)   # SWP_NOSIZE
+    time.sleep(0.3)
+    return True
+
+
 def visible_text_windows():
     """보이는 모든 창 (핸들, 제목, 클래스, 화면 좌표)."""
     out = []
