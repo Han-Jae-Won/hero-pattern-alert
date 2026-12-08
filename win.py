@@ -23,10 +23,28 @@ pyautogui.PAUSE = 0.05
 WM_MDIACTIVATE = 0x0222
 
 
-def _all_windows():
-    """모든 최상위 창과 그 하위 창(MDI 자식 포함)의 핸들 목록."""
+# 우리 프로그램 창(제어판·라벨링·로그인 정보 창 = tkinter, 검은 창 = 콘솔)은 영웅문 창 찾기에서 뺀다.
+# 제목에 '영웅문' 이 들어가도 영웅문 본창·로그인 창으로 잘못 잡지 않게.
+OWN_CLASSES = {"TkTopLevel", "TkChild", "Tk", "ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS"}
+
+
+def is_own_window(h) -> bool:
+    try:
+        return win32gui.GetClassName(win32gui.GetAncestor(h, 2) or h) in OWN_CLASSES
+    except Exception:
+        return False
+
+
+def top_windows() -> list:
+    """최상위 창 목록 (우리 프로그램 창 제외)."""
     tops = []
     win32gui.EnumWindows(lambda h, _: tops.append(h), None)
+    return [h for h in tops if not is_own_window(h)]
+
+
+def _all_windows():
+    """모든 최상위 창과 그 하위 창(MDI 자식 포함)의 핸들 목록 (우리 프로그램 창 제외)."""
+    tops = top_windows()
     out = []
     for h in tops:
         out.append(h)
@@ -297,9 +315,7 @@ def find_main_window(cfg: dict, hint_keywords=()):
             return win32gui.GetAncestor(h, 2)
     kw = (cfg.get("screen_open") or {}).get("main_window_keyword", "영웅문")
     best, area = None, 0
-    tops = []
-    win32gui.EnumWindows(lambda h, _: tops.append(h), None)
-    for h in tops:
+    for h in top_windows():
         try:
             if not win32gui.IsWindowVisible(h) or win32gui.GetClassName(h) == "#32770":
                 continue

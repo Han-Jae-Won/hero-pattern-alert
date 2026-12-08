@@ -62,7 +62,7 @@ def _ask_form():
         root = tk.Tk()
     except Exception:
         return None
-    root.title("영웅문 로그인 정보 저장")
+    root.title("로그인 정보 저장 (패턴 알림)")
     root.attributes("-topmost", True)
     tk.Label(root, text="Windows 자격 증명 관리자에 암호화해 저장합니다 (파일에 안 남음)").grid(
         row=0, column=0, columnspan=2, padx=10, pady=(10, 6))
@@ -419,10 +419,9 @@ def wait_login_form(a: dict):
     import win32gui
     end = time.time() + a["wait_login_window"]
     last = None
+    import win
     while time.time() < end:
-        tops = []
-        win32gui.EnumWindows(lambda x, _: tops.append(x), None)
-        for x in tops:
+        for x in win.top_windows():             # 제어판 등 우리 창은 빼고
             try:
                 if win32gui.IsWindowVisible(x) and a["login_window_keyword"] in win32gui.GetWindowText(x):
                     last = x
