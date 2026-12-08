@@ -55,6 +55,8 @@ SETTABLE = {
     "notify.channels": ("list", "알림 채널 (예: slack,discord)"),
     "condition.read_time": ("time", "조건검색 읽는 시각 (HH:MM)"),
     "condition.max_stocks": ("int", "최대 종목 수 (0=전부)"),
+    "condition.total_max": ("int", "조건식 합친 하루 판정 종목 수 (기본 50, 0=제한 없음)"),
+    "condition.use_second": ("bool", "첫 조건식 종목이 모자라면 두 번째 조건식으로 채움"),
     "db.enabled": ("bool", "알림 DB 기록 (true/false)"),
 }
 
