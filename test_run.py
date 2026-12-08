@@ -82,15 +82,30 @@ def main(argv=None):
           "  (시험 중에는 마우스·키보드를 쓰지 마세요)")
 
     hits, done = [], []
+    from collections import Counter
+    reasons: Counter = Counter()
+    failed_judge: list[str] = []
+    flog = BASE / cfg.get("output_dir", "captures") / dt.datetime.now().strftime("%Y-%m-%d") / "test" / "판정기록.txt"
+    flog.parent.mkdir(parents=True, exist_ok=True)
+    with open(flog, "a", encoding="utf-8") as f:
+        f.write(f"\n===== 시험 {dt.datetime.now():%Y-%m-%d %H:%M} (패턴 아닌 종목 판정 내용) =====\n")
 
     def on_captured(row):
         p = BASE / row["image"]
         done.append(row.get("code", ""))
-        args = [str(p), "--tag", "[시험]"] + (["--today", bar] if bar else []) + ([] if a.no_send else ["--send"])
+        args = ([str(p), "--tag", "[시험]", "--quiet-fail", str(flog)] + (["--today", bar] if bar else [])
+                + ([] if a.no_send else ["--send"]))
         try:
             quick_judge.main(args)
             hits.extend(quick_judge.LAST_HITS)
+            why = []
+            for _, rs in quick_judge.LAST_REASONS:
+                reasons.update(rs)
+                why += rs
+            tag = "★ 패턴" if quick_judge.LAST_HITS else ("아님: " + ", ".join(dict.fromkeys(why)) if why else "")
+            print(f"[{len(done)}/{len(items)}] {row.get('code', '')} {row.get('name', '')}  {tag}", flush=True)
         except Exception as e:
+            failed_judge.append(row.get("code", ""))
             log.exception("판정 실패 %s: %s", p.name, e)
 
     ok = run_round(cfg, items, "test", on_captured=on_captured)
@@ -99,7 +114,17 @@ def main(argv=None):
         return 1
     summary = (f"🧪 [시험] 끝 ({dt.datetime.now():%m-%d %H:%M}): {len(done)}/{len(items)}종목 캡처, "
                f"패턴 {len(hits)}종목" + (": " + ", ".join(hits) if hits else ""))
-    print("\n" + summary)
+    stats = [f"  전체 {len(items)}종목 · 캡처 {len(done)} · 패턴 {len(hits)}"]
+    if len(done) < len(items):
+        stats.append(f"  캡처 실패(종목 전환 등) {len(items) - len(done)}")
+    if failed_judge:
+        stats.append(f"  판정 오류 {len(failed_judge)}")
+    if reasons:
+        stats.append("  탈락 사유(종목 수, 한 종목에 여러 사유 가능): "
+                     + ", ".join(f"{k} {v}" for k, v in reasons.most_common()))
+    stats.append(f"  패턴 아닌 종목의 판정 내용: {flog}")
+    print("\n" + summary + "\n" + "\n".join(stats))
+    summary += "\n" + "\n".join(stats[:-1])
     if not a.no_send:
         quick_judge.send_sim(cfg, summary, None)
     return 0

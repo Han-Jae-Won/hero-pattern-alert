@@ -14,7 +14,9 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -353,6 +355,9 @@ def send_sim(cfg: dict, text: str, image: Path) -> None:
             print("  → 카카오 전송 실패:", e)
 
 
+LAST_REASONS: list = []      # --quiet-fail 때 패턴이 아닌 종목별 탈락 사유 [(이름, [사유…])]
+
+
 def main(argv=None):
     global _COLOR
     _COLOR = _color_on()
@@ -362,6 +367,7 @@ def main(argv=None):
     ap.add_argument("--ask", action="store_true", help="종목을 못 읽으면 화면에서 코드·이름을 물어봄 (sim.bat)")
     ap.add_argument("--axis", help="가격축 직접 지정 '87:20000,279:14000' (y픽셀:가격, 2개 이상)")
     ap.add_argument("--tag", default="[시뮬 테스트]", help="알림 앞에 붙일 표시 (test_run 은 '[시험]')")
+    ap.add_argument("--quiet-fail", metavar="FILE", help="패턴이 아닌 종목의 판정 내용은 검은 창 대신 이 파일에 남김 (test_run)")
     ap.add_argument("--today", metavar="HHMM", help="오늘 급락만 본다 (HHMM = 마지막 봉 시각, 예 1530)")
     a = ap.parse_args(argv)
     LAST_HITS.clear()
@@ -374,9 +380,36 @@ def main(argv=None):
     files = a.files or clipboard_files(out)
     if not files:
         return 1
+    LAST_REASONS.clear()
+    buf: list[str] = []
+    quiet = Path(a.quiet_fail) if a.quiet_fail else None
+    plog = logging.getLogger("price")
+    old_level = plog.level
+    if quiet:
+        plog.setLevel(logging.WARNING)       # 글자 인식 진단 줄도 검은 창에는 안 찍음
+
+    def say(*args, **kw):
+        buf.append(" ".join(str(x) for x in args))
+
+    def flush(hit: bool, reasons: set, label: str):
+        """패턴이면 검은 창에, 아니면(--quiet-fail) 파일에만 남긴다."""
+        text = "\n".join(buf)
+        if hit or not quiet:
+            print(text)
+        else:
+            try:
+                quiet.parent.mkdir(parents=True, exist_ok=True)
+                with open(quiet, "a", encoding="utf-8") as f:
+                    f.write(re.sub(r"\x1b\[[0-9;]*m", "", text) + "\n")
+            except Exception as e:
+                print(f"판정 기록 파일 쓰기 실패: {e}")
+            LAST_REASONS.append((label, sorted(reasons) or ["알 수 없음"]))
+        buf.clear()
 
     for fpath in files:
         name = Path(fpath).name
+        buf.clear()
+        reasons: set[str] = set()
         try:
             raw = Image.open(fpath).convert("RGB")
             img, _ = screenshot_crop.crop_chart(raw)
@@ -385,7 +418,8 @@ def main(argv=None):
                 img, boxes = raw, panels.split_panels(raw)
             ch = M.Chart(img, boxes)
         except Exception as e:
-            print(f"\n■ {name}: 읽기 실패 ({e})")
+            say(f"\n■ {name}: 읽기 실패 ({e})")
+            flush(False, {"그림 읽기 실패"}, name)
             continue
         axis = parse_axis(a.axis) if a.axis else price_ocr.read_axis(img, boxes, cfg)
         lo = boxes[1].left + 15
@@ -401,11 +435,11 @@ def main(argv=None):
         if not (tt.get("code") and tt.get("name") and _TITLE.get("quote")) and tdbg:
             name += f"\n   (종목·현재가 읽기 확인 파일: {tdbg} — 같은 폴더 _title.png, _quote.png 와 함께 보내 주세요)"
         name += f"  {chart_date(tt, fpath)}"
-        print(f"\n■ {name}   급락 {len(drops)}곳")
+        say(f"\n■ {name}   급락 {len(drops)}곳")
         if not axis:
             why = price_ocr.LAST_AXIS.get("why") or "알 수 없음"
             dbg = price_ocr.save_axis_debug(out, Path(fpath).stem)
-            print(f"   ⚠ 가격축 못 읽음 ({why}) → 상승률 생략. --axis 로 직접 지정 가능"
+            say(f"   ⚠ 가격축 못 읽음 ({why}) → 상승률 생략. --axis 로 직접 지정 가능"
                   + (f"\n     원인 확인 파일: {dbg} (같은 폴더의 *_axis*.png 와 함께 보내 주세요)" if dbg else ""))
         im = img.copy()
         dr = ImageDraw.Draw(im)
@@ -426,12 +460,16 @@ def main(argv=None):
             t_ok = [t == t and t >= cmin for t in r["today"]]
             r_ok = [v == v and v <= pmax for v in r["rises"]]
             rs_c = " ".join(red(f"{k}봉{v:+.0f}%", r_ok[k - 1]) for k, v in enumerate(r["rises"], 1) if v == v)
-            print(f"  x={x:4d}  바닥 {red(format(r['bottom'], '.0%'), b_ok)}  당일 두께 "
+            say(f"  x={x:4d}  바닥 {red(format(r['bottom'], '.0%'), b_ok)}  당일 두께 "
                   f"{red(format(r['today'][0], '.0%'), t_ok[0])}(1봉)~{red(format(r['today'][-1], '.0%'), t_ok[-1])}(6봉)"
                   f"{sc}\n          {rs_c}\n          {verdict}")
             parts = [(f"바닥 {r['bottom']:.0%}", b_ok), (f"두께 {r['today'][0]:.0%}~{r['today'][-1]:.0%}", t_ok[0] or t_ok[-1])]
             parts += [(f"{k}봉{v:+.0f}%", r_ok[k - 1]) for k, v in enumerate(r["rises"], 1) if v == v]
             draw_values(dr, x, (boxes[1].top if len(boxes) > 1 else boxes[0].top) + 4, parts, FONT)
+            if not ok:
+                for f_ in r["fails"]:
+                    reasons.add("바닥 미달" if f_.startswith("바닥") else "두께 부족" if "두께" in f_ and ">" not in f_
+                                else "상승률 초과" if ">" in f_ else "알림 갈 봉 없음")
             if ok:
                 hits.append(f"급락 x={x}: 바닥 {r['bottom']:.0%}, 당일 두께 {r['today'][0]:.0%}"
                             + (f"\n  상승률 {rs}" if rs else "")
@@ -443,15 +481,21 @@ def main(argv=None):
                 dr.rectangle((x, boxes[0].top + 2, x2, boxes[0].bottom - 2), outline="#ffcc00", width=2)
         jpath = out / f"{Path(fpath).stem}_judge.png"
         im.save(jpath)
+        if hits:
+            LAST_HITS.append(f"{tt.get('name') or ''} {tt.get('code') or ''}".strip() or Path(fpath).stem)
         if a.send:
             if hits:
                 note = "" if axis else f"\n⚠ 가격축 못 읽음({price_ocr.LAST_AXIS.get('why') or '?'}) → 상승률 7% 규칙 미적용"
                 title = stock_title(img, boxes, cfg, fpath)
-                LAST_HITS.append(f"{tt.get('name') or ''} {tt.get('code') or ''}".strip() or Path(fpath).stem)
                 send_sim(cfg, f"🧪 {a.tag} {title}\n" + "\n".join(hits) + note, jpath)
             else:
-                print("  → 패턴이 없어 알림을 보내지 않습니다.")
-    print(f"\n표시 그림: {out}  (빨간 선 = 패턴, 노란 상자 = 알림 가는 봉 {n_bars}개 중)")
+                say("  → 패턴이 없어 알림을 보내지 않습니다.")
+        if not drops:
+            reasons.add("오늘 급락 없음")
+        flush(bool(hits), reasons, name)
+    plog.setLevel(old_level)
+    if not a.quiet_fail:
+        print(f"\n표시 그림: {out}  (빨간 선 = 패턴, 노란 상자 = 알림 가는 봉 {n_bars}개 중)")
     return 0
 
 
