@@ -58,10 +58,49 @@ def _no_drop(ch: M.Chart, thr: float, gate: float) -> dict:
     return out
 
 
-def judge(model: M.PatternModel, ch: M.Chart, bar: str = "", cfg: dict | None = None,
+class RuleModel:
+    """학습 모델(models/pattern_model.json)이 없을 때 쓰는 '규칙만' 판정.
+    점수는 늘 1 (통과)로 두고, 사용자 규칙(바닥·두께·6봉·상승률)만 본다. sim.bat/test_run 과 같은 기준."""
+    rule_only = True
+    threshold = 0.0
+
+    def __init__(self, price_gate: float = 0.3):
+        self.price_gate = price_gate
+
+    def score_parts(self, fv, prof):
+        return 1.0, 1.0, 1.0
+
+    def nearest(self, prof, k: int = 1):
+        return []
+
+
+def load_model(path: Path = MODEL_PATH):
+    """학습 모델이 있으면 그것을, 없으면 규칙 판정(RuleModel)을 돌려준다."""
+    if Path(path).exists():
+        try:
+            return M.PatternModel.load(path)
+        except Exception as e:
+            print(f"모델 파일을 못 읽어 규칙 판정으로 합니다: {e}")
+    return RuleModel()
+
+
+def judge(model, ch: M.Chart, bar: str = "", cfg: dict | None = None,
           at: int | None = None) -> dict:
     """차트 한 장 판정. 돌려주는 dict 는 predictions.csv 한 줄."""
     cfg = cfg or {}
+    if getattr(model, "rule_only", False) and at is None:
+        # 규칙 판정: 오늘 급락 자리마다 규칙을 따져, 알림인 것 중 가장 최근 급락을 고른다
+        lo = max(today_start_x(ch, bar), ch.boxes[1].left + 5)
+        drops = ch.drop_points(lo - 3, int(ch.latest_x))
+        if not drops:
+            out = _no_drop(ch, 0.0, float(cfg.get("price_gate") or model.price_gate))
+            out["rule_only"] = 1
+            return out
+        res = [judge(model, ch, bar, cfg, at=d) for d in drops]
+        hit = [r for r in res if r["alert"]]
+        out = max(hit, key=lambda r: r["best_x"]) if hit else res[-1]
+        out["rule_only"] = 1
+        return out
     thr = float(cfg.get("alert_threshold") or model.threshold)
     gate = float(cfg.get("price_gate") or model.price_gate)
     drops = []
@@ -188,9 +227,8 @@ def main(argv=None):
     cfg = load_config(BASE / "config.yaml")
     root = BASE / cfg.get("output_dir", "captures")
     if not MODEL_PATH.exists():
-        print("모델이 없습니다. 먼저 train.bat 으로 학습하세요.")
-        return 1
-    model = M.PatternModel.load(MODEL_PATH)
+        print("학습 모델이 없어 규칙(바닥·두께·상승률)만으로 판정합니다. (train.bat 으로 학습하면 점수도 봄)")
+    model = load_model()
 
     jobs = []
     if a.files:
