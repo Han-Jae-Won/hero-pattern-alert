@@ -388,6 +388,26 @@ def total_limit(cfg: dict) -> int:
     return lim
 
 
+def find_search_button(img):
+    """[0150] 위 줄의 분홍(빨간 테두리) [검색] 버튼 가운데를 그림에서 찾는다. 못 찾으면 None."""
+    import numpy as np
+    a = np.asarray(img.convert("RGB")).astype(int)[:60]
+    m = (a[:, :, 0] > 235) & (a[:, :, 1] > 170) & (a[:, :, 1] < 230) & (a[:, :, 2] > 170) & (a[:, :, 2] < 230)
+    col = m.sum(axis=0) >= 10
+    best, run, start = None, 0, 0
+    for x, v in enumerate(list(col) + [False]):
+        if v:
+            if run == 0: start = x
+            run += 1
+        else:
+            if run >= 40 and (best is None or run > best[1] - best[0]):
+                best = (start, x)
+            run = 0
+    if not best: return None
+    ys = np.nonzero(m[:, best[0]:best[1]].any(axis=1))[0]
+    return ((best[0] + best[1]) // 2, int((ys.min() + ys.max()) // 2))
+
+
 def _find_name(lines, name: str):
     """OCR 줄에서 조건식 이름 줄을 찾는다. 글자가 조금 틀려도(유사도 0.6↑) 찾음. 없으면 None."""
     import difflib
@@ -485,17 +505,23 @@ def run_search(win, hwnd, cfg: dict, name=None, idx: int = 0, use_offset: bool =
         else:
             msg.append("condition.name 이 비어 있어 지금 골라진 조건식으로 검색")
     time.sleep(1.0)
-    # [검색] 버튼은 화면에서 글자로 먼저 찾는다 (설정 위치는 화면 배율이 바뀌면 표 안을 누르게 됨). 못 찾을 때만 설정 위치
+    # [검색] 버튼은 화면에서 (분홍 버튼 그림 → 글자) 먼저 찾는다 (설정 위치는 화면 배율이 바뀌면 표 안을 누르게 됨). 못 찾을 때만 설정 위치
     if msg and "클릭" in msg[0]:                    # 조건식을 누른 뒤 화면이 바뀌었을 수 있어 다시 읽음
         words, lines = _ocr(win.capture_screen(hwnd))
     btns = [w for w in words if w[0] in ("검색", "조건검색", "검색실행")]
     exact = [w for w in btns if w[0] in ("검색", "검색실행")] or btns
     anchor = [w for w in words if w[0] in ("다음", "초기화")]    # [검색] 은 [다음]·[초기화] 와 같은 줄
-    if exact and anchor:
+    pix = find_search_button(win.capture_screen(hwnd))      # 분홍 [검색] 버튼을 그림으로 먼저
+    if pix:
+        win.click(l + int(pix[0]), t + int(pix[1]))
+        msg.append(f"검색 버튼 클릭(분홍 버튼 {pix})")
+    elif exact and anchor:
         b = min(exact, key=lambda w: abs(w[2] - anchor[0][2]) + abs(w[1] - anchor[0][1]) / 1000)
     elif exact:
         b = min(exact, key=lambda w: w[2])          # 맨 위 줄 버튼
-    if exact:
+    if pix:
+        pass
+    elif exact:
         win.click(l + int(b[1]), t + int(b[2]))
         msg.append(f"'{b[0]}' 버튼 클릭")
     elif c.get("search_button_offset"):
