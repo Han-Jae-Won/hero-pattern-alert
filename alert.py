@@ -311,6 +311,50 @@ class Alerter:
 
 # ------------------------------------------------------------------ 종목 목록
 _COND_CACHE: dict = {}
+_COND_FORCE = [False]       # 장중에 다시 켰을 때: 오늘 저장한 목록 대신 지금 바로 조건검색을 다시 읽음
+
+
+def prepare_windows(cfg: dict, use_cond: bool) -> None:
+    """운영 시작 때 full_test 2~3단계와 같게: 영웅문을 정한 모니터로 옮겨 전체창, 조건검색 창·차트 창 열고 전체창."""
+    import condition_list
+    import win
+    chart_kw = cfg["window_keyword"]
+    cond_kw = condition_list.cond_keyword(cfg)
+    maxi = cfg.get("chart_maximize", True)
+    mon = win.pick_monitor(cfg.get("chart_monitor", "auto"))
+    main_w = win.find_main_window(cfg, [chart_kw, cond_kw])
+    if not main_w:
+        log.warning("영웅문 본창을 못 찾아 창 정리를 건너뜁니다 (영웅문이 로그인돼 있는지 확인)")
+        return
+    if mon and win.move_to_monitor(main_w, mon):
+        log.info("영웅문을 %d번 모니터로 옮김", mon)
+    if maxi:
+        win.maximize(main_w)
+    if use_cond:
+        had = bool(win.find_chart_window(cond_kw))
+        h = win.open_screen(cfg, cond_kw, log=log)
+        if h:
+            if not had:
+                time.sleep(float((cfg.get("condition") or {}).get("wait_after_open", 3.0)))
+            if maxi:
+                win.maximize(h)
+            log.info("조건검색 창 %s: %s, 전체창", cond_kw, "이미 열려 있음" if had else "자동으로 엶")
+    had = bool(win.find_chart_window(chart_kw))
+    h = win.open_screen(cfg, chart_kw, log=log)
+    if not h:
+        log.warning("차트 창 %s 을 못 엶 (calibrate.bat 2번 화면번호 입력칸 위치)", chart_kw)
+        return
+    if mon:
+        win.move_to_monitor(h, mon)
+    win.bring_to_front(h)
+    if maxi:
+        win.maximize(h)
+    try:
+        import chart_period
+        period = chart_period.ensure(win, h, cfg)
+    except Exception as e:
+        period = f"확인 실패 {e}"
+    log.info("차트 창 %s: %s, 전체창, 주기 %s", chart_kw, "이미 열려 있음" if had else "자동으로 엶", period)
 
 
 def uses_condition(cfg: dict) -> bool:
@@ -337,7 +381,9 @@ def _condition_items(cfg: dict) -> list[tuple[str, str]]:
     once = str(c.get("refresh", "once")).lower() != "every_bar"
     day = dt.date.today().isoformat()
     path = BASE / cfg.get("output_dir", "captures") / f"condition_{day}.txt"
-    if once:
+    force = _COND_FORCE[0]
+    _COND_FORCE[0] = False
+    if once and not force:
         if _COND_CACHE.get("day") == day:
             return list(_COND_CACHE["items"])
         if path.exists():
@@ -357,6 +403,10 @@ def _condition_items(cfg: dict) -> list[tuple[str, str]]:
     except Exception as e:
         log.warning("조건검색 목록 읽기 실패: %s", e)
         items = []
+    if not items and force and path.exists():
+        items = load_watchlist(path)
+        if items:
+            log.info("지금 다시 읽기 실패 → 오늘 앞서 읽은 목록 사용 (%d종목, %s)", len(items), path.name)
     if items and once:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("# 오늘 조건검색 결과 (지우면 다음 바퀴에 다시 읽음)\n" +
@@ -466,6 +516,18 @@ def main(argv=None):
             log.info("종목 DB 오늘(%s) 등록 %d종목 (%s)%s", dt.date.today().isoformat(), n_reg,
                      stock_db.db_path(cfg), "" if n_reg else
                      " — 제어판 '종목 DB' 탭이나 stock_db.py 로 등록하면 다음 바퀴부터 들어갑니다")
+        if not a.once:
+            try:
+                prepare_windows(cfg, "condition" in src)
+            except Exception as e:
+                if e.__class__.__name__ == "FailSafeException":
+                    raise
+                log.exception("창 정리 실패 (계속): %s", e)
+            now = dt.datetime.now()
+            rt = condition_read_at(cfg, now.date()) if "condition" in src else None
+            if rt and now.weekday() < 5 and rt <= now <= dt.datetime.combine(now.date(), parse_hm(cfg["market_close"])):
+                _COND_FORCE[0] = True           # 읽는 시각(09:05)이 지난 뒤 다시 켬 → 지금 바로 조건검색부터
+                log.info("조건검색 읽는 시각(%s)이 지나 지금 바로 다시 읽습니다", rt.strftime("%H:%M"))
         items = current_items(cfg)
     if not items:
         if src & {"condition", "db", "fixed"}:
@@ -542,6 +604,21 @@ def main(argv=None):
                 log.warning("종료 알림 실패: %s", e)
         return 0
 
+    # 장중에 늦게 켰으면 다음 봉까지 기다리지 않고, 마지막으로 마감된 봉으로 지금 바로 한 바퀴
+    # (판정은 오늘 봉 전체를 보므로 1봉째 패턴도 잡힘)
+    now = dt.datetime.now()
+    bar_m = int(cfg.get("bar_minutes", 10))
+    last_when, last_label = next_run(now - dt.timedelta(minutes=bar_m), cfg)
+    if last_when.date() == now.date() and last_when <= now and \
+            (not end_t or last_label <= end_t.strftime("%H%M")):
+        log.info("늦게 시작 → 지난 봉 %s 부터 지금 바로 처리", bar_text(last_label))
+        try:
+            one_round(last_label)
+        except Exception as e:
+            if e.__class__.__name__ == "FailSafeException":
+                raise
+            log.exception("지난 봉 처리 중 오류 (다음 봉에 계속): %s", e)
+
     while True:
         now = dt.datetime.now()
         # end_time 봉(예 10:10)까지는 처리하고, 그 봉 처리 뒤(또는 그 뒤에 켜면) 끝냄
@@ -561,6 +638,12 @@ def main(argv=None):
                 time.sleep(min(wait, 30))
                 wait = (rt - dt.datetime.now()).total_seconds()
             try:
+                try:
+                    prepare_windows(cfg, True)
+                except Exception as e:
+                    if e.__class__.__name__ == "FailSafeException":
+                        raise
+                    log.warning("창 정리 실패 (계속): %s", e)
                 got = current_items(cfg)
                 if condition_read_today(cfg):
                     items = got

@@ -318,7 +318,7 @@ class App:
         self.vars: dict[str, tk.StringVar] = {}
 
         root.title("패턴 알림 제어판" + ("" if is_admin() else "  (관리자 아님)"))
-        root.geometry("1180x800")
+        root.geometry("1180x960")
         root.minsize(900, 600)
         try:
             ttk.Style().theme_use("vista" if WIN else "clam")
@@ -342,7 +342,7 @@ class App:
         self._tab_settings()
         self._tab_tools()
         self._tab_logs()
-        pane.add(self._output_frame(pane), minsize=110, height=200, stretch="never")
+        pane.add(self._output_frame(pane), minsize=220, height=400, stretch="never")
 
         root.protocol("WM_DELETE_WINDOW", self.on_close)
         root.after(100, self.pump)
