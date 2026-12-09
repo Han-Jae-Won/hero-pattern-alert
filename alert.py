@@ -327,7 +327,7 @@ def prepare_windows(cfg: dict, use_cond: bool) -> None:
         log.warning("영웅문 본창을 못 찾아 창 정리를 건너뜁니다 (영웅문이 로그인돼 있는지 확인)")
         return
     if mon and win.move_to_monitor(main_w, mon):
-        log.info("영웅문을 %d번 모니터로 옮김", mon)
+        log.debug("영웅문을 %d번 모니터로 옮김", mon)
     if maxi:
         win.maximize(main_w)
     if use_cond:

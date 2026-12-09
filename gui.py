@@ -386,6 +386,14 @@ NOISY = ("저장 (패널", "입력칸", "클릭 화면좌표", "컨트롤 목록
          "종목 읽기 일부", "다시 입력 (", "자동 분리 실패", "화면번호 입력칸")
 
 
+MONITOR_LINE = re.compile(r"모니터|배율 인식|배율 \d+%")
+
+
+def hide_monitor(line: str) -> bool:
+    """모니터·화면 배율 관련 줄은 제어판 로그에서 숨김 (경고·오류 줄은 보임). 원본 로그 파일은 그대로."""
+    return bool(MONITOR_LINE.search(line)) and not any(k in line for k in ("⚠", "❌", " WARNING ", " ERROR "))
+
+
 def simplify(line: str) -> str | None:
     """'2026-12-09 09:10:01,123 INFO 메시지' → '09:10:01  메시지'. 세부 줄(들여쓴 줄·좌표·연결 확인 등)과
     오류 추적(Traceback) 중간 줄은 숨김. None = 보이지 않음."""
@@ -594,6 +602,8 @@ class App:
             t.see(tk.END)
 
     def _shown(self, line: str) -> str | None:
+        if hide_monitor(line):
+            return None
         return line if self.detail.get() else simplify(line)
 
     def out(self, line: str, tag: str | None = None):
