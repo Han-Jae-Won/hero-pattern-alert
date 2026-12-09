@@ -379,15 +379,18 @@ def pb_cfg(cfg: dict | None) -> dict:
             "surge_pct": float(p.get("surge_pct") or scfg(cfg).get("surge_pct") or 15),
             "drop_min": float(p.get("drop_min", 5)), "drop_max": float(p.get("drop_max", 25)),
             "keep_base": p.get("keep_base", True) is not False,
-            "min_days_after": int(p.get("min_days_after", 1)),
+            # 단타 기본: 급등 뒤 2~5거래일 지난 짧은 조정만
+            "min_days_after": int(p.get("min_days_after", 2)),
+            "max_days_after": int(p.get("max_days_after", 5) or 0),
             # 거래량: 급등일 거래량이 급등 전 base_days 일 평균의 vol_mult 배 이상 (0 = 안 봄)
-            "vol_mult": float(p.get("vol_mult", 2.0) or 0), "base_days": max(int(p.get("base_days", 5) or 5), 1),
+            "vol_mult": float(p.get("vol_mult", 3.0) or 0), "base_days": max(int(p.get("base_days", 5) or 5), 1),
             # 거래량: 급등 뒤 조정 기간 하루 평균 거래량이 급등일의 vol_dry 배 이하 (0 = 안 봄)
-            "vol_dry": float(p.get("vol_dry", 0.5) or 0),
+            "vol_dry": float(p.get("vol_dry", 0.4) or 0),
             # OBV: 급등으로 늘어난 OBV(급등 전날 → 급등 뒤 최고)를 지금 obv_keep 비율 이상 유지 (0 = 안 봄)
-            "obv_keep": float(p.get("obv_keep", 0.8) or 0),
-            # OBV: 급등 다음 날부터 지금까지 OBV 직선(회귀) 기울기가 0 이상 = 조정 중에도 매집 유지 (false = 안 봄)
-            "obv_slope": p.get("obv_slope", True) is not False}
+            "obv_keep": float(p.get("obv_keep", 0.9) or 0),
+            # OBV: 최근 obv_slope_days 거래일(급등 다음 날부터) OBV 직선(회귀) 기울기가 0 이상 = 조정 중에도 매집 유지
+            "obv_slope": p.get("obv_slope", True) is not False,
+            "obv_slope_days": max(int(p.get("obv_slope_days", 3) or 3), 2)}
 
 
 def find_pullback(cfg: dict | None = None, end_day: str | None = None, **over) -> list[dict]:
@@ -444,7 +447,7 @@ def find_pullback(cfg: dict | None = None, end_day: str | None = None, **over) -
                 continue
             i = idx[-1]
             after = len(rows) - 1 - i
-            if after < p["min_days_after"]:
+            if after < p["min_days_after"] or (p["max_days_after"] and after > p["max_days_after"]):
                 continue
             high = max(r[2] for r in rows[i:])
             close = rows[-1][3]
@@ -474,7 +477,7 @@ def find_pullback(cfg: dict | None = None, end_day: str | None = None, **over) -
             keep = (obv[-1] - o0) / gain if gain > 0 else None
             if p["obv_keep"] > 0 and keep is not None and keep < p["obv_keep"]:
                 continue
-            ys = obv[i + 1:]
+            ys = obv[i + 1:][-p["obv_slope_days"]:]
             slope = None
             if len(ys) >= 2 and sv > 0:
                 n = len(ys)

@@ -1164,7 +1164,8 @@ class App:
         self.s_res.delete(*self.s_res.get_children())
         self.s_found, self.s_found_day = [], ""
         self.out(f"눌림목 조회 중 ({qday} 기준 최근 {p['days']}거래일, {pct:g}% 이상 급등 뒤 고가 대비 "
-                 f"{p['drop_min']:g}~{p['drop_max']:g}% 하락, 급등 전 종가 위"
+                 f"{p['drop_min']:g}~{p['drop_max']:g}% 하락, 급등 전 종가 위, 급등 뒤 {p['min_days_after']}~"
+                 f"{p['max_days_after'] or p['days']}거래일"
                  + (f", 급등일 거래량 {p['vol_mult']:g}배↑" if p["vol_mult"] > 0 else "")
                  + (f", 조정 거래량 {p['vol_dry'] * 100:g}%↓" if p["vol_dry"] > 0 else "")
                  + (f", OBV 유지 {p['obv_keep'] * 100:g}%↑" if p["obv_keep"] > 0 else "")
