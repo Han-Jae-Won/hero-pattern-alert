@@ -254,7 +254,8 @@ def surge_naver(day: str, min_pct: float, cfg: dict | None = None) -> list[dict]
                     pct = float(str(s.get("fluctuationsRatio", "0")).replace(",", "").replace("+", ""))
                     code = norm_code(s.get("itemCode") or s.get("reutersCode") or "")
                     if pct >= min_pct and re.fullmatch(r"[0-9A-Z]{6}", code):
-                        out[code] = dict(code=code, name=s.get("stockName", ""), pct=pct, market=mk)
+                        out[code] = dict(code=code, name=s.get("stockName", ""), pct=pct, market=mk,
+                                         close=_int(s.get("closePrice")))
                     low = low or pct < min_pct
                 if low:               # 등락률 높은 순이라 기준 아래가 나오면 그만
                     break
@@ -321,7 +322,7 @@ def surge_krx(day: str, min_pct: float, cfg: dict | None = None) -> list[dict]:
                 except Exception:
                     name = ""
                 out.append(dict(code=norm_code(str(code)), name=str(name), pct=round(float(row["등락률"]), 2),
-                                market=mk))
+                                market=mk, close=_int(row.get("종가"))))
     except Exception as e:
         raise SurgeError(netcert.CERT_HINT if netcert.is_cert_error(e) else f"KRX(pykrx) 조회 실패: {e} (KRX 계정·인터넷 확인)")
     if not out and dt.date.fromisoformat(norm_day(day)).weekday() >= 5:
@@ -450,7 +451,7 @@ def find_pullback(cfg: dict | None = None, end_day: str | None = None, **over) -
             x["name"] = str(stock.get_market_ticker_name(x["code"]) or "")
         except Exception:
             pass
-    out = [x for x in out if not _skip(x, sc)]
+    out = quality_filter([x for x in out if not _skip(x, sc)], cfg, last_day)
     return sorted(out, key=lambda x: (x["surge_day"], x["pct"]), reverse=True)
 
 
@@ -473,7 +474,12 @@ def find_surge(day: str, cfg: dict | None = None, min_pct: float | None = None,
     errs = []
     for s in order:
         try:
-            return [x for x in SOURCES[s](day, pct, cfg) if not _skip(x, sc)], s
+            lst = [x for x in SOURCES[s](day, pct, cfg) if not _skip(x, sc)]
+            if fcfg(cfg)["apply_to_surge"]:
+                lst = quality_filter(lst, cfg, day)
+            else:
+                LAST_FILTER[:] = []
+            return lst, s
         except SurgeError as e:
             errs.append(str(e) if len(order) == 1 else f"{s}: {e}")
     raise SurgeError("\n  ".join(errs))
@@ -493,6 +499,95 @@ def save_krx_login() -> int:
     keyring.set_password(KRX_SERVICE, "pw", pw)
     print("저장했습니다. 시험: python stock_db.py surge yesterday")
     return 0
+
+
+def _int(v) -> int | None:
+    try:
+        return int(float(str(v).replace(",", "")))
+    except (TypeError, ValueError):
+        return None
+
+
+def fcfg(cfg: dict | None) -> dict:
+    """조회 결과에서 뺄 종목 (config stock_db.filters). 기본: 관리종목·2,000원 미만·적자(EPS<0) 빼기."""
+    f = scfg(cfg).get("filters") or {}
+    return {"managed": f.get("exclude_managed", True) is not False,
+            "min_price": int(f.get("min_price", 2000) or 0),
+            "deficit": f.get("exclude_deficit", True) is not False,
+            "apply_to_surge": f.get("apply_to_surge", True) is not False}
+
+
+LAST_FILTER: list[str] = []      # 마지막 quality_filter 가 뺀 내용 (제어판·명령줄 표시용)
+_MANAGED: dict = {}
+
+
+def managed_codes() -> set[str]:
+    """관리종목 코드 (네이버 증권 관리종목 목록, KOSPI·KOSDAQ). 하루 한 번만 받음."""
+    today = dt.date.today().isoformat()
+    if _MANAGED.get("day") == today:
+        return _MANAGED["codes"]
+    codes: set[str] = set()
+    for sosok in ("0", "1"):
+        html = _get(f"https://finance.naver.com/sise/management.naver?sosok={sosok}").decode("cp949", "replace")
+        codes |= set(re.findall(r"code=([0-9A-Z]{6})", html))
+    if not codes:
+        raise SurgeError("관리종목 목록이 비었습니다")
+    _MANAGED.update(day=today, codes=codes)
+    return codes
+
+
+def deficit_codes(cfg: dict | None, day: str) -> set[str]:
+    """적자 종목 = KRX 기본 지표의 EPS 가 0 보다 작은 종목 (최근 결산 순이익 적자). 그날 자료가 없으면 앞 평일."""
+    if not krx_login_env(cfg):
+        raise SurgeError("KRX 계정이 없어 적자 확인을 건너뜀")
+    from pykrx import stock
+    d = dt.date.fromisoformat(norm_day(day))
+    if d.weekday() >= 5:
+        d = prev_weekday(d)
+    for _ in range(6):
+        out, got = set(), False
+        for mk in [str(m).upper() for m in (scfg(cfg).get("markets") or ["KOSPI", "KOSDAQ"])]:
+            df = stock.get_market_fundamental(d.strftime("%Y%m%d"), market=mk)
+            if df is None or df.empty or "EPS" not in df.columns:
+                continue
+            got = True
+            out |= {norm_code(str(c)) for c, v in df["EPS"].items() if float(v) < 0}
+        if got:
+            return out
+        d = prev_weekday(d)
+    raise SurgeError("KRX 기본 지표(EPS)를 못 받아 적자 확인을 건너뜀")
+
+
+def quality_filter(lst: list[dict], cfg: dict | None, day: str) -> list[dict]:
+    """관리종목·저가·적자 종목 빼기 (stock_db.filters 로 하나씩 끄기). 확인을 못 한 기준은 건너뛰고 LAST_FILTER 에 적음."""
+    f = fcfg(cfg)
+    notes: list[str] = []
+    out = lst
+    if f["min_price"] > 0:
+        keep = [x for x in out if x.get("close") is None or x["close"] >= f["min_price"]]
+        if len(keep) < len(out):
+            notes.append(f"{f['min_price']:,}원 미만 {len(out) - len(keep)}")
+        out = keep
+    if f["managed"] and out:
+        try:
+            bad = managed_codes()
+            keep = [x for x in out if x["code"] not in bad]
+            if len(keep) < len(out):
+                notes.append(f"관리종목 {len(out) - len(keep)}")
+            out = keep
+        except Exception as e:
+            notes.append(netcert.CERT_HINT if netcert.is_cert_error(e) else f"관리종목 확인 실패({e})")
+    if f["deficit"] and out:
+        try:
+            bad = deficit_codes(cfg, day)
+            keep = [x for x in out if x["code"] not in bad]
+            if len(keep) < len(out):
+                notes.append(f"적자 {len(out) - len(keep)}")
+            out = keep
+        except Exception as e:
+            notes.append(str(e) if isinstance(e, SurgeError) else f"적자 확인 실패({e})")
+    LAST_FILTER[:] = notes
+    return out
 
 
 def _skip(x: dict, sc: dict) -> bool:
@@ -612,9 +707,11 @@ def main(argv=None) -> int:
             day = norm_day(a.day)
             lst, used = find_surge(day, cfg, a.pct, a.source)
             pct = a.pct if a.pct is not None else float(scfg(cfg).get("surge_pct") or 15)
-            print(f"{day} {pct:g}% 이상 급등 {len(lst)}종목 (출처 {used})")
+            print(f"{day} {pct:g}% 이상 급등 {len(lst)}종목 (출처 {used})"
+                  + (f"  뺀 종목: {', '.join(LAST_FILTER)}" if LAST_FILTER else ""))
             for x in lst:
-                print(f"  {x['code']} {x['name']:12s} {x['pct']:+.2f}%  {x.get('market', '')}")
+                print(f"  {x['code']} {x['name']:12s} {x['pct']:+.2f}%  "
+                      f"{(format(x['close'], ',') + '원') if x.get('close') else '-':>10s}  {x.get('market', '')}")
             if a.add:
                 to = (next_weekday(dt.date.fromisoformat(day)).isoformat() if str(a.to).lower() == "next"
                       else norm_day(a.to) if a.to else day)
@@ -627,7 +724,8 @@ def main(argv=None) -> int:
             p = pb_cfg(cfg)
             print(f"최근 {a.days or p['days']}거래일 안 {a.pct or p['surge_pct']:g}% 이상 급등 뒤 고가 대비 "
                   f"{a.drop_min if a.drop_min is not None else p['drop_min']:g}~"
-                  f"{a.drop_max if a.drop_max is not None else p['drop_max']:g}% 눌림: {len(lst)}종목")
+                  f"{a.drop_max if a.drop_max is not None else p['drop_max']:g}% 눌림: {len(lst)}종목"
+                  + (f"  뺀 종목: {', '.join(LAST_FILTER)}" if LAST_FILTER else ""))
             for x in lst:
                 print(f"  {x['code']} {x['name']:12s} {x['surge_day']} {x['pct']:+.1f}%  고가 {x['high']:,} → "
                       f"{x['close']:,} (-{x['drop']:.1f}%, {x['after']}일 지남)")

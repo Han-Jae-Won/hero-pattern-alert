@@ -985,7 +985,7 @@ class App:
         mf = ttk.LabelFrame(mid, text="이 날짜의 판정 종목 (출처 db)", padding=4)
         mf.pack(fill=tk.BOTH, expand=True)
         cols = ("code", "name", "how", "pct")
-        self.s_tree = ttk.Treeview(mf, columns=cols, show="headings", height=6, selectmode="extended")
+        self.s_tree = ttk.Treeview(mf, columns=cols, show="headings", height=4, selectmode="extended")
         for c, t, w in zip(cols, ("코드", "종목명", "등록", "등락률"), (70, 140, 110, 70)):
             self.s_tree.heading(c, text=t)
             self.s_tree.column(c, width=w, anchor="w" if c in ("name", "how") else "center")
@@ -1001,7 +1001,7 @@ class App:
         ttk.Button(mb, text="→ 이 날짜로 복사", command=self.stocks_copy).pack(side=tk.LEFT, padx=4)
         ff = ttk.LabelFrame(mid, text="고정 종목 (날짜와 관계없이 매일, 출처 fixed)", padding=4)
         ff.pack(fill=tk.X, pady=(6, 0))
-        self.f_tree = ttk.Treeview(ff, columns=("code", "name"), show="headings", height=4, selectmode="extended")
+        self.f_tree = ttk.Treeview(ff, columns=("code", "name"), show="headings", height=3, selectmode="extended")
         for c, t, w in (("code", "코드", 70), ("name", "종목명", 160)):
             self.f_tree.heading(c, text=t)
             self.f_tree.column(c, width=w, anchor="w" if c == "name" else "center")
@@ -1036,11 +1036,12 @@ class App:
         ttk.Button(r1b, text="급등 조회 (그날)", command=self.stocks_surge).pack(side=tk.LEFT)
         ttk.Button(r1b, text="눌림목 조회 (그날까지 최근 10거래일)", command=self.stocks_pullback).pack(side=tk.LEFT, padx=4)
         ttk.Button(r1b, text="KRX 계정", command=lambda: self.console("krx_login.bat")).pack(side=tk.LEFT, padx=4)
-        self.s_res = ttk.Treeview(g1, columns=("code", "name", "pct", "note"), show="headings", height=7,
+        self.s_res = ttk.Treeview(g1, columns=("code", "name", "pct", "price", "note"), show="headings", height=5,
                                   selectmode="extended")
-        for c, t, w in (("code", "코드", 70), ("name", "종목명", 120), ("pct", "등락률", 70), ("note", "급등일·눌림", 190)):
+        for c, t, w in (("code", "코드", 64), ("name", "종목명", 110), ("pct", "등락률", 64), ("price", "현재가", 72),
+                        ("note", "급등일·눌림", 170)):
             self.s_res.heading(c, text=t)
-            self.s_res.column(c, width=w, anchor="w" if c in ("name", "note") else "center")
+            self.s_res.column(c, width=w, anchor="w" if c in ("name", "note") else "e" if c == "price" else "center")
         self.s_res.pack(fill=tk.BOTH, expand=True, pady=4)
         r2 = ttk.Frame(g1)
         r2.pack(fill=tk.X)
@@ -1179,8 +1180,12 @@ class App:
         for x in lst:
             note = (f"{x['surge_day'][5:]} 뒤 {x['after']}일, 고가 대비 -{x['drop']:.1f}%" if "drop" in x
                     else qday)
-            self.s_res.insert("", tk.END, iid=x["code"], values=(x["code"], x["name"], f"{x['pct']:+.2f}%", note))
-        self.out(f"{qday or '최근'} {pct:g}% 이상 급등 {len(lst)}종목 (출처 {src}, 스팩·ETF·우선주 뺌). "
+            price = f"{x['close']:,}" if x.get("close") else ""
+            self.s_res.insert("", tk.END, iid=x["code"], values=(x["code"], x["name"], f"{x['pct']:+.2f}%", price, note))
+        import stock_db
+        extra = ", ".join(stock_db.LAST_FILTER)
+        self.out(f"{qday or '최근'} {pct:g}% 이상 급등 {len(lst)}종목 (출처 {src}, 스팩·ETF·우선주 뺌"
+                 + (f", {extra}" if extra else "") + "). "
                  "골라서 [선택 등록] 또는 [전부 등록]\n", "star")
 
     def stocks_add_surge(self, all_: bool):
