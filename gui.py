@@ -88,9 +88,53 @@ SETTINGS = [
 
 
 # ------------------------------------------------------------------ config
+_IMPORT_LOCK = threading.Lock()
+
+
 def load_cfg() -> dict:
-    from capture import load_config
+    with _IMPORT_LOCK:          # 여러 스레드가 capture 를 동시에 처음 불러오면 'cannot import name' 오류가 남
+        from capture import load_config
     return load_config(CFG_PATH) or {}
+
+
+# install.bat(requirements.txt) 로 설치되는 것 중 제어판·알림에 꼭 필요한 것: 모듈 이름 → pip 이름
+NEEDED = {"yaml": "PyYAML", "numpy": "numpy", "PIL": "Pillow", "pyautogui": "pyautogui", "win32gui": "pywin32"}
+
+
+def missing_modules() -> list[str]:
+    import importlib.util
+    names = NEEDED if WIN else {k: v for k, v in NEEDED.items() if k not in ("win32gui", "pyautogui")}
+    return [pip for mod, pip in names.items() if importlib.util.find_spec(mod) is None]
+
+
+def startup_check(root: tk.Tk) -> bool:
+    """라이브러리가 없는 Python 으로 열렸거나(gui.py 를 직접 더블클릭 등) 관리자가 아니면 gui.bat 으로 다시 열기.
+    False 면 이 창은 닫는다."""
+    miss = missing_modules()
+    admin = is_admin()
+    if not miss and (admin or not WIN):
+        return True
+    bat = BASE / "gui.bat"
+    via_bat = os.environ.get("HERO_GUI_BAT") == "1"     # gui.bat 으로 열렸는데도 라이브러리가 없으면
+    if miss and via_bat:
+        if messagebox.askyesno(
+                "라이브러리 없음",
+                f"이 Python 에 필요한 라이브러리가 없습니다: {', '.join(miss)}\n({sys.executable})\n\n"
+                "지금 install.bat 으로 설치할까요? (새 창, 끝나면 제어판을 다시 여세요)"):
+            subprocess.Popen(["cmd", "/c", str(BASE / "install.bat")], cwd=str(BASE), creationflags=NEW_CONSOLE)
+        return False
+    why = []
+    if miss:
+        why.append(f"이 Python 에 라이브러리가 없음: {', '.join(miss)}\n  ({sys.executable})")
+    if not admin:
+        why.append("관리자 권한이 아님 (영웅문 클릭·입력이 막힘)")
+    if WIN and bat.exists() and messagebox.askyesno(
+            "gui.bat 으로 다시 열기",
+            "제어판이 gui.bat 이 아닌 방법으로 열린 것 같습니다.\n\n" + "\n".join(why) +
+            "\n\ngui.bat 으로 다시 열까요? (install.bat 과 같은 Python, 관리자 권한)"):
+        os.startfile(str(bat))
+        return False
+    return not miss          # 라이브러리가 없으면 열어 봐야 오류만 나므로 닫음
 
 
 def get_val(cfg: dict, key: str):
@@ -267,6 +311,8 @@ class App:
         self.job: subprocess.Popen | None = None
         self.job_name = ""
         self.job_then = None
+        self.big: tk.Text | None = None
+        self.big_win = None
         self.job_started = 0.0
         self.status: dict = {}
         self.tail_path: Path | None = None
@@ -274,7 +320,7 @@ class App:
         self.vars: dict[str, tk.StringVar] = {}
 
         root.title("패턴 알림 제어판" + ("" if is_admin() else "  (관리자 아님)"))
-        root.geometry("1180x800")
+        root.geometry("1180x960")
         root.minsize(900, 600)
         try:
             ttk.Style().theme_use("vista" if WIN else "clam")
@@ -298,9 +344,12 @@ class App:
         self._tab_settings()
         self._tab_tools()
         self._tab_logs()
-        pane.add(self._output_frame(pane), minsize=110, height=200, stretch="never")
+        pane.add(self._output_frame(pane), minsize=220, height=400, stretch="always")   # 최대화하면 같이 커짐
 
         root.protocol("WM_DELETE_WINDOW", self.on_close)
+        self._mon = None            # 최대화 전 창이 있던 모니터 (최대화를 그 모니터에서 하도록)
+        self._last_state = "normal"
+        root.bind("<Configure>", self._on_configure, add="+")
         root.after(100, self.pump)
         root.after(500, self.refresh_status)
         root.after(1000, self.tail_tick)
@@ -373,7 +422,8 @@ class App:
         top.pack(fill=tk.X, pady=(4, 2))
         self.job_label = ttk.Label(top, text="실행 출력 (작업 없음)", font=(self.font[0], 10, "bold"))
         self.job_label.pack(side=tk.LEFT)
-        ttk.Button(top, text="지우기", command=lambda: self.text_out.delete("1.0", tk.END)).pack(side=tk.RIGHT)
+        ttk.Button(top, text="지우기", command=self.clear_out).pack(side=tk.RIGHT)
+        ttk.Button(top, text="⛶ 로그 크게 보기", command=self.big_log).pack(side=tk.RIGHT, padx=6)
         self.stop_btn = ttk.Button(top, text="■ 작업 중지", command=self.stop_job, state=tk.DISABLED)
         self.stop_btn.pack(side=tk.RIGHT, padx=6)
         self.text_out = self._text(f)
@@ -428,6 +478,54 @@ class App:
 
     def out(self, line: str, tag: str | None = None):
         self.write(self.text_out, line, tag)
+        if self.big is not None:
+            try:
+                self.write(self.big, line, tag)
+            except tk.TclError:
+                self.big = None
+
+    def clear_out(self):
+        self.text_out.delete("1.0", tk.END)
+        if self.big is not None:
+            try:
+                self.big.delete("1.0", tk.END)
+            except tk.TclError:
+                self.big = None
+
+    def big_log(self):
+        """실행 출력만 따로 큰 창으로 (같은 모니터에서 최대화, 출력이 실시간으로 이어짐)."""
+        if self.big is not None:
+            try:
+                self.big_win.deiconify()
+                self.big_win.lift()
+                return
+            except tk.TclError:
+                self.big = None
+        w = tk.Toplevel(self.root)
+        w.title("실행 출력 - 패턴 알림 제어판")
+        bar = ttk.Frame(w, padding=(6, 4))
+        bar.pack(fill=tk.X)
+        ttk.Label(bar, text="실행 출력 (실시간)", font=(self.font[0], 11, "bold")).pack(side=tk.LEFT)
+        ttk.Button(bar, text="닫기", command=w.destroy).pack(side=tk.RIGHT)
+        ttk.Button(bar, text="지우기", command=self.clear_out).pack(side=tk.RIGHT, padx=4)
+        ttk.Button(bar, text="■ 작업 중지", command=self.stop_job).pack(side=tk.RIGHT, padx=4)
+        t = self._text(w)
+        t.configure(font=(self.mono[0], self.mono[1] + 1))
+        for line in self.text_out.get("1.0", "end-1c").splitlines(True):
+            self.write(t, line, follow=False)
+        t.see(tk.END)
+        self.big, self.big_win = t, w
+        # 제어판이 있는 모니터에서 최대화
+        w.geometry(f"900x600+{self.root.winfo_rootx() + 20}+{self.root.winfo_rooty() + 20}")
+        w.update_idletasks()
+        try:
+            w.state("zoomed")
+        except tk.TclError:
+            w.attributes("-zoomed", True)
+
+        def closed(_e=None):
+            self.big = None
+        w.bind("<Destroy>", lambda e: closed() if e.widget is w else None)
 
     # ---------------------------------------------------------- 작업 실행
     def run_job(self, title: str, script: str, args: list[str] | None = None, confirm_busy: bool = False,
@@ -1441,6 +1539,48 @@ class App:
             self.follow.set(False)
 
     # ---------------------------------------------------------- 닫기
+    # ---------------------------------------------------------- 최대화를 지금 모니터에서
+    def _hwnd(self):
+        import ctypes
+        return ctypes.windll.user32.GetParent(self.root.winfo_id()) or self.root.winfo_id()
+
+    def _monitor_work(self, hwnd):
+        """창이 걸친 모니터의 작업 영역 (l, t, r, b) 와 모니터 핸들."""
+        import ctypes
+        from ctypes import wintypes
+
+        class MI(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
+                        ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
+        u = ctypes.windll.user32
+        u.MonitorFromWindow.restype = ctypes.c_void_p
+        hm = u.MonitorFromWindow(wintypes.HWND(hwnd), 2)      # MONITOR_DEFAULTTONEAREST
+        mi = MI()
+        mi.cbSize = ctypes.sizeof(MI)
+        u.GetMonitorInfoW(ctypes.c_void_p(hm), ctypes.byref(mi))
+        r = mi.rcWork
+        return hm, (r.left, r.top, r.right, r.bottom)
+
+    def _on_configure(self, event):
+        if event.widget is not self.root or not WIN:
+            return
+        try:
+            state = self.root.state()
+            if state == "normal":
+                self._mon = self._monitor_work(self._hwnd())
+            elif state == "zoomed" and self._last_state != "zoomed" and self._mon:
+                hm, _ = self._monitor_work(self._hwnd())
+                if hm != self._mon[0]:              # 다른 모니터에서 최대화됨 → 원래 모니터로 옮겨 다시 최대화
+                    l, t, r, b = self._mon[1]
+                    self.root.state("normal")
+                    self.root.geometry(f"+{l + 20}+{t + 20}")
+                    self.root.update_idletasks()
+                    self.root.state("zoomed")
+                    state = "zoomed"
+            self._last_state = state
+        except Exception:
+            pass
+
     def on_close(self):
         if self.job and self.job.poll() is None:
             if not messagebox.askyesno("닫기", f"'{self.job_name}' 이(가) 실행 중입니다.\n중지하고 닫을까요?"):
@@ -1460,10 +1600,14 @@ def single_instance() -> bool:
 
 def main():
     root = tk.Tk()
+    root.withdraw()
+    if not startup_check(root):
+        root.destroy()
+        return
     if not single_instance():
-        root.withdraw()
         messagebox.showinfo("패턴 알림 제어판", "제어판이 이미 열려 있습니다 (작업 표시줄 확인).")
         return
+    root.deiconify()
     try:
         App(root)
     except Exception:
