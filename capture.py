@@ -196,7 +196,7 @@ def _switch(win, hwnd, cfg, code, name):
         old_title = win.window_title(hwnd)
         how = "type"
         if cfg.get("switch_mode", "type_code") == "type_code":
-            how = ["type", "slow", "paste"][min(i, 2)]      # 다시 넣을 때는 입력 방식을 바꿔 봄
+            how = ["slow", "paste", "type"][min(i, 2)]      # 빠른 입력은 '종목오류'가 잦아 천천히 먼저 (12-09 실PC)
             win.type_code(hwnd, off, code, cfg.get("press_enter", True), method=how)
         win.wait_title_change(hwnd, old_title, cfg.get("switch_timeout", 5.0))
         time.sleep(cfg.get("wait_after_switch", 1.5))
