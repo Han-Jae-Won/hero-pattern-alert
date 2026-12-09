@@ -426,6 +426,9 @@ class App:
         self.job_then = None
         self.big: tk.Text | None = None
         self.big_win = None
+        self.mini = None                 # 알림 시작 뒤 작은 진행 창
+        self.mini_lines: list = []
+        self.mini_next = ""
         from collections import deque
         self.buf: deque = deque(maxlen=20000)     # 실행 출력 원본 줄 (간단히/자세히 바꿀 때 다시 그림)
         self.detail = tk.BooleanVar(value=True)      # 기본 자세히 (F8 로 간단히/자세히)
@@ -522,6 +525,8 @@ class App:
 
     def show_status(self, s: dict):
         self.status.update(s)
+        if self.mini is not None:
+            self._mini_draw()
         pid = self.status.get("alert")
         self.st_alert.configure(text=f"● 알림 실행 중 (PID {pid})" if pid else "○ 알림 꺼짐",
                                 foreground="#0a7d2c" if pid else "#b00020")
@@ -601,6 +606,94 @@ class App:
         if follow and at_end:
             t.see(tk.END)
 
+    # ---------------------------------------------------------- 작은 진행 창 (알림 시작 뒤)
+    MINI_N = 8
+
+    def mini_mode(self):
+        """제어판은 최소화하고, 화면 오른쪽 아래에 항상 위 작은 창: 상태·다음 캡처·최근 진행 줄(최신이 맨 위)."""
+        if self.mini is not None:
+            try:
+                self.mini.deiconify()
+                self.mini.lift()
+                return
+            except tk.TclError:
+                self.mini = None
+        w = tk.Toplevel(self.root)
+        w.title("패턴 알림 - 진행")
+        w.attributes("-topmost", True)
+        w.configure(bg="#1e1e1e")
+        top = tk.Frame(w, bg="#1e1e1e")
+        top.pack(fill=tk.X, padx=6, pady=(6, 2))
+        self.mini_head = tk.Label(top, text="● 알림 시작 중…", fg="#7ee787", bg="#1e1e1e",
+                                  font=(self.font[0], 11, "bold"), anchor="w")
+        self.mini_head.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        btns = tk.Frame(w, bg="#1e1e1e")
+        btns.pack(fill=tk.X, padx=6, pady=(0, 4))
+        ttk.Button(btns, text="■ 알림 중지 (F6)", command=self.stop_alert).pack(side=tk.LEFT)
+        ttk.Button(btns, text="⛶ 로그", command=self.big_log).pack(side=tk.LEFT, padx=4)
+        ttk.Button(btns, text="제어판 열기", command=self.mini_close).pack(side=tk.RIGHT)
+        self.mini_list = tk.Text(w, height=self.MINI_N, width=64, wrap=tk.NONE, font=self.mono,
+                                 bg="#1e1e1e", fg="#dcdcdc", bd=0, highlightthickness=0)
+        self.mini_list.pack(fill=tk.BOTH, expand=True, padx=6, pady=(0, 6))
+        for tg, col in (("err", "#ff5c5c"), ("warn", "#f0c674"), ("star", "#7ee787"), ("dim", "#8a8a8a")):
+            self.mini_list.tag_configure(tg, foreground=col)
+        self.mini = w
+        self.mini_lines, self.mini_next = [], ""
+        for line, _ in list(self.buf)[-40:]:          # 방금 전 줄들로 채움
+            self._mini_feed(line, redraw=False)
+        self._mini_draw()
+        self._bind_keys(w)
+        w.protocol("WM_DELETE_WINDOW", self.mini_close)
+        # 오른쪽 아래 (제어판이 있는 모니터)
+        w.update_idletasks()
+        ww, wh = w.winfo_reqwidth(), w.winfo_reqheight()
+        try:
+            _, (l, t, r, b) = self._monitor_work(self._hwnd()) if WIN else (None, (0, 0, w.winfo_screenwidth(), w.winfo_screenheight()))
+        except Exception:
+            l, t, r, b = 0, 0, w.winfo_screenwidth(), w.winfo_screenheight()
+        w.geometry(f"+{max(l, r - ww - 16)}+{max(t, b - wh - 48)}")
+        self.root.iconify()                          # 제어판은 최소화
+
+    def mini_close(self):
+        """작은 창을 닫고 제어판을 다시 띄움 (알림은 계속 돎)."""
+        if self.mini is not None:
+            try:
+                self.mini.destroy()
+            except tk.TclError:
+                pass
+        self.mini = None
+        self.root.deiconify()
+        self.root.lift()
+
+    def _mini_feed(self, line: str, redraw: bool = True):
+        s = simplify(line)
+        if s is None or hide_monitor(line):
+            return
+        s = s.strip()
+        m = re.search(r"다음 캡처: (?:\d{2}-\d{2} )?(\d{2}:\d{2})", s)
+        if m:
+            self.mini_next = m.group(1)
+        self.mini_lines.insert(0, s)                 # 최신이 맨 위
+        del self.mini_lines[self.MINI_N:]
+        if redraw:
+            self._mini_draw()
+
+    def _mini_draw(self):
+        try:
+            run = bool(self.status.get("alert") or time.time() < self.alert_follow_until)
+            self.mini_head.configure(
+                text=("● 알림 실행 중" if run else "○ 알림 꺼짐") + (f"  ·  다음 캡처 {self.mini_next}" if self.mini_next else ""),
+                fg="#7ee787" if run else "#ff5c5c")
+            t = self.mini_list
+            t.configure(state=tk.NORMAL)
+            t.delete("1.0", tk.END)
+            for i, s in enumerate(self.mini_lines):
+                tag = "err" if "❌" in s else "warn" if "⚠" in s else "star" if "★" in s else ("" if i == 0 else "dim")
+                t.insert(tk.END, s + "\n", tag or ())
+            t.configure(state=tk.DISABLED)
+        except tk.TclError:
+            self.mini = None
+
     def _shown(self, line: str) -> str | None:
         if hide_monitor(line):
             return None
@@ -608,6 +701,8 @@ class App:
 
     def out(self, line: str, tag: str | None = None):
         self.buf.append((line, tag))
+        if self.mini is not None:
+            self._mini_feed(line)
         disp = self._shown(line)
         if disp is None:
             return
@@ -838,8 +933,8 @@ class App:
         except OSError:
             self.alert_pos = 0
         self.alert_follow_until = time.time() + 60
-        self.out("알림 시작 → 알림 로그를 아래 칸과 '로그 크게 보기' 창에 실시간으로 보여 줍니다.\n", "star")
-        self.big_log()
+        self.out("알림 시작 → 제어판은 작은 진행 창으로 바뀝니다 (최근 진행 상황이 위에).\n", "star")
+        self.mini_mode()
         self.root.after(3000, lambda: self.refresh_status(force=True))
 
     def stop_alert(self, quiet: bool = False, confirm: bool = True) -> bool:
