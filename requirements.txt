@@ -7,3 +7,4 @@ PyYAML>=6.0
 keyring>=24.0
 pywinauto>=0.6.8
 pykrx>=1.2
+truststore>=0.9

@@ -39,6 +39,10 @@ import sys
 import urllib.request
 from pathlib import Path
 
+import netcert
+
+netcert.use_system_certs()       # KRX·네이버 조회가 Windows 인증서 저장소를 쓰게 (보안 프로그램 HTTPS 검사 대비)
+
 BASE = Path(__file__).resolve().parent
 
 SCHEMA = """
@@ -267,6 +271,8 @@ def surge_naver(day: str, min_pct: float, cfg: dict | None = None) -> list[dict]
                     out[m.group(1)] = dict(code=m.group(1), name=m.group(2).strip(), pct=float(p.group(1)), market=mk)
         return sorted(out.values(), key=lambda x: -x["pct"])
     except Exception as e:
+        if netcert.is_cert_error(first) or netcert.is_cert_error(e):
+            raise SurgeError(netcert.CERT_HINT)
         raise SurgeError(f"네이버 조회 실패: {first} / {e}")
 
 
@@ -317,7 +323,7 @@ def surge_krx(day: str, min_pct: float, cfg: dict | None = None) -> list[dict]:
                 out.append(dict(code=norm_code(str(code)), name=str(name), pct=round(float(row["등락률"]), 2),
                                 market=mk))
     except Exception as e:
-        raise SurgeError(f"KRX(pykrx) 조회 실패: {e} (KRX 계정·인터넷 확인)")
+        raise SurgeError(netcert.CERT_HINT if netcert.is_cert_error(e) else f"KRX(pykrx) 조회 실패: {e} (KRX 계정·인터넷 확인)")
     if not out and dt.date.fromisoformat(norm_day(day)).weekday() >= 5:
         raise SurgeError(f"{norm_day(day)} 은 주말이라 시세가 없습니다")
     return sorted(out, key=lambda x: -x["pct"])
@@ -401,7 +407,7 @@ def find_pullback(cfg: dict | None = None, end_day: str | None = None, **over) -
                 days.append((d.isoformat(), frames))
             d = prev_weekday(d)
     except Exception as e:
-        raise SurgeError(f"KRX(pykrx) 조회 실패: {e}")
+        raise SurgeError(netcert.CERT_HINT if netcert.is_cert_error(e) else f"KRX(pykrx) 조회 실패: {e}")
     if not days:
         raise SurgeError("KRX 시세를 하나도 못 받았습니다")
     days.reverse()                          # 과거 → 최신
