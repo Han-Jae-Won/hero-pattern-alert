@@ -485,25 +485,25 @@ def run_search(win, hwnd, cfg: dict, name=None, idx: int = 0, use_offset: bool =
         else:
             msg.append("condition.name 이 비어 있어 지금 골라진 조건식으로 검색")
     time.sleep(1.0)
-    if c.get("search_button_offset"):
-        off = c["search_button_offset"]
-        win.click(l + int(off[0]), t + int(off[1]))
+    # [검색] 버튼은 화면에서 글자로 먼저 찾는다 (설정 위치는 화면 배율이 바뀌면 표 안을 누르게 됨). 못 찾을 때만 설정 위치
+    if msg and "클릭" in msg[0]:                    # 조건식을 누른 뒤 화면이 바뀌었을 수 있어 다시 읽음
+        words, lines = _ocr(win.capture_screen(hwnd))
+    btns = [w for w in words if w[0] in ("검색", "조건검색", "검색실행")]
+    exact = [w for w in btns if w[0] in ("검색", "검색실행")] or btns
+    anchor = [w for w in words if w[0] in ("다음", "초기화")]    # [검색] 은 [다음]·[초기화] 와 같은 줄
+    if exact and anchor:
+        b = min(exact, key=lambda w: abs(w[2] - anchor[0][2]) + abs(w[1] - anchor[0][1]) / 1000)
+    elif exact:
+        b = min(exact, key=lambda w: w[2])          # 맨 위 줄 버튼
+    if exact:
+        win.click(l + int(b[1]), t + int(b[2]))
+        msg.append(f"'{b[0]}' 버튼 클릭")
+    elif c.get("search_button_offset"):
+        off2 = c["search_button_offset"]
+        win.click(l + int(off2[0]), t + int(off2[1]))
         msg.append("검색 클릭(설정 위치)")
     else:
-        if msg and "클릭" in msg[0]:                    # 조건식을 누른 뒤 화면이 바뀌었을 수 있어 다시 읽음
-            words, lines = _ocr(win.capture_screen(hwnd))
-        btns = [w for w in words if w[0] in ("검색", "조건검색", "검색실행")]
-        exact = [w for w in btns if w[0] in ("검색", "검색실행")] or btns
-        anchor = [w for w in words if w[0] in ("다음", "초기화")]    # [검색] 은 [다음]·[초기화] 와 같은 줄
-        if exact and anchor:
-            b = min(exact, key=lambda w: abs(w[2] - anchor[0][2]) + abs(w[1] - anchor[0][1]) / 1000)
-        elif exact:
-            b = max(exact, key=lambda w: w[2])
-        if exact:
-            win.click(l + int(b[1]), t + int(b[2]))
-            msg.append(f"'{b[0]}' 버튼 클릭")
-        else:
-            msg.append("'검색' 버튼을 못 찾음 (calibrate.bat 6번)")
+        msg.append("'검색' 버튼을 못 찾음 (calibrate.bat 6번)")
     time.sleep(float(c.get("wait_after_search", 3.0)))
     try:
         from PIL import ImageDraw
