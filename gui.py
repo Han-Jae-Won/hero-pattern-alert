@@ -86,6 +86,27 @@ SETTINGS = [
     ("stock_db.surge_pct", "num", "급등 종목 기준 % (종목 DB)", None),
 ]
 
+# 설정 탭 아래: 종목 DB 급등·눌림목 조회 기준 (config 에 없으면 프로그램 기본값을 보여 줌)
+PB_SETTINGS = [
+    ("stock_db.pullback.days", "int", "눌림목 찾는 기간 (거래일, 최대 20)", 10),
+    ("stock_db.pullback.surge_pct", "num", "눌림목 급등 기준 %", 15),
+    ("stock_db.pullback.min_days_after", "int", "급등 뒤 최소 거래일", 2),
+    ("stock_db.pullback.max_days_after", "int", "급등 뒤 최대 거래일 (0=제한 없음)", 5),
+    ("stock_db.pullback.drop_min", "num", "고가 대비 최소 하락 %", 5),
+    ("stock_db.pullback.drop_max", "num", "고가 대비 최대 하락 %", 25),
+    ("stock_db.pullback.keep_base", "bool", "급등 전날 종가 위만", True),
+    ("stock_db.pullback.vol_mult", "num", "급등일 거래량 배수 이상 (0=안 봄)", 3.0),
+    ("stock_db.pullback.base_days", "int", "평소 거래량 = 급등 전 며칠 평균", 5),
+    ("stock_db.pullback.vol_dry", "num", "조정 거래량 ≤ 급등일의 (0~1, 0=안 봄)", 0.4),
+    ("stock_db.pullback.obv_keep", "num", "OBV 유지율 이상 (0~1, 0=안 봄)", 0.9),
+    ("stock_db.pullback.obv_slope", "bool", "OBV 기울기 0 이상", True),
+    ("stock_db.pullback.obv_slope_days", "int", "OBV 기울기 볼 거래일", 3),
+    ("stock_db.filters.min_price", "int", "최저 가격 원 (0=안 뺌)", 2000),
+    ("stock_db.filters.exclude_managed", "bool", "관리종목 빼기", True),
+    ("stock_db.filters.exclude_deficit", "bool", "적자(EPS<0) 빼기", True),
+    ("stock_db.filters.apply_to_surge", "bool", "급등 조회에도 빼기 적용", True),
+]
+
 
 # ------------------------------------------------------------------ config
 _IMPORT_LOCK = threading.Lock()
@@ -192,8 +213,63 @@ def stock_db_norm(s: str) -> str:
 
 
 def set_config(key: str, value: str) -> None:
+    if key.count(".") >= 2:                      # stock_db.pullback.vol_mult 같은 3단계 키
+        set_config_nested(key, value)
+        return
     from discord_bot import set_config as _set   # 주석을 지키며 한 줄만 바꿈 (!설정 과 같은 방식)
     _set(key, value)
+
+
+def set_config_nested(key: str, value: str, path: Path | None = None) -> None:
+    """config.yaml 에서 a.b.c 값을 주석을 지키며 한 줄만 바꾼다. 없는 단계(섹션)는 그 블록 끝에 만든다."""
+    path = path or CFG_PATH
+    lines = path.read_text(encoding="utf-8").splitlines()
+    parts = key.split(".")
+    start, end, indent = 0, len(lines), -1          # 지금 찾는 블록 [start, end), 부모 들여쓰기
+
+    def ind(s: str) -> int:
+        return len(s) - len(s.lstrip(" "))
+
+    for depth, part in enumerate(parts):
+        last = depth == len(parts) - 1
+        idx = None
+        child = None
+        for i in range(start, end):
+            t = lines[i]
+            if not t.strip() or t.lstrip().startswith("#"):
+                continue
+            n = ind(t)
+            if n <= indent:
+                continue
+            if child is None:
+                child = n
+            if n == child and re.match(rf"^\s*{re.escape(part)}:(\s|$)", t):
+                idx = i
+                break
+        if child is None:
+            child = indent + 2 if indent >= 0 else 0
+        if idx is None:                              # 없으면 블록 끝(뒤 빈 줄 앞)에 새로
+            at = end
+            while at > start and (not lines[at - 1].strip() or lines[at - 1].lstrip().startswith("#")):
+                at -= 1                              # 블록 뒤 빈 줄·다음 섹션 설명 주석 앞에
+            new = " " * child + part + ":" + (f" {value}" if last else "")
+            lines.insert(at, new)
+            idx = at
+            if last:
+                break
+        elif last:
+            m = re.match(r"^(\s*[\w.]+:\s*)(.*?)(\s+#.*)?$", lines[idx])
+            lines[idx] = f"{m.group(1)}{value}{m.group(3) or ''}" if m else lines[idx]
+            if m and not m.group(1).endswith(" "):
+                lines[idx] = lines[idx].replace(":", ": ", 1)
+            break
+        # 다음 단계: 이 줄 아래 블록
+        indent = child
+        start = idx + 1
+        end = next((i for i in range(start, len(lines))
+                    if lines[i].strip() and not lines[i].lstrip().startswith("#") and ind(lines[i]) <= indent),
+                   len(lines))
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 # ------------------------------------------------------------------ 프로세스·Windows 상태
@@ -1301,11 +1377,13 @@ class App:
     def _tab_settings(self):
         f = ttk.Frame(self.nb, padding=10)
         self.nb.add(f, text="  설정  ")
-        g = ttk.LabelFrame(f, text="config.yaml 자주 바꾸는 값 (주석·다른 값은 그대로)", padding=10)
+        b = ttk.Frame(f)                 # 버튼 줄은 맨 아래 고정 (창이 낮아도 가려지지 않게 먼저 자리 잡음)
+        b.pack(side=tk.BOTTOM, fill=tk.X, pady=(6, 0))
+        g = ttk.LabelFrame(f, text="config.yaml 자주 바꾸는 값 (주석·다른 값은 그대로)", padding=(10, 4))
         g.pack(fill=tk.X)
         for i, (key, kind, desc, choices) in enumerate(SETTINGS):
             row, col = i % 7, (i // 7) * 3
-            ttk.Label(g, text=desc).grid(row=row, column=col, sticky="w", pady=3)
+            ttk.Label(g, text=desc).grid(row=row, column=col, sticky="w", pady=1)
             v = tk.StringVar()
             self.vars[key] = v
             if kind == "bool":
@@ -1316,14 +1394,22 @@ class App:
             else:
                 w = ttk.Entry(g, textvariable=v, width=24 if kind in ("str", "list") else 18)
             w.grid(row=row, column=col + 1, sticky="w", padx=(6, 24))
-        b = ttk.Frame(f)
-        b.pack(fill=tk.X, pady=8)
+        g2 = ttk.LabelFrame(f, text="종목 DB 급등·눌림목 조회 기준 (빈 config 면 기본값 표시)", padding=(10, 4))
+        g2.pack(fill=tk.X, pady=(6, 0))
+        for i, (key, kind, desc, _d) in enumerate(PB_SETTINGS):
+            row, col = i % 5, (i // 5) * 2
+            ttk.Label(g2, text=desc).grid(row=row, column=col, sticky="w", pady=1)
+            v = tk.StringVar()
+            self.vars[key] = v
+            w = (ttk.Combobox(g2, textvariable=v, values=["true", "false"], width=7, state="readonly")
+                 if kind == "bool" else ttk.Entry(g2, textvariable=v, width=8))
+            w.grid(row=row, column=col + 1, sticky="w", padx=(4, 16))
         ttk.Button(b, text="저장", style="Big.TButton", command=self.save_settings).pack(side=tk.LEFT, padx=4)
         ttk.Button(b, text="다시 읽기", command=self.load_settings).pack(side=tk.LEFT, padx=4)
         ttk.Button(b, text="config.yaml 메모장으로 열기", command=self.edit_config).pack(side=tk.LEFT, padx=16)
         ttk.Button(b, text="watchlist.txt 열기", command=lambda: self.notepad(BASE / "watchlist.txt")).pack(side=tk.LEFT, padx=4)
-        ttk.Label(f, text="토큰·채널 ID·좌표 같은 나머지 값은 메모장으로 고치세요. "
-                          "저장할 때 알림이 돌고 있으면 재시작할지 묻습니다.", foreground="#555").pack(anchor="w")
+        ttk.Label(b, text="나머지 값은 메모장으로. 저장 때 알림이 돌면 재시작할지 묻습니다.",
+                  foreground="#555").pack(side=tk.LEFT, padx=8)
         self.root.after(300, self.load_settings)
 
     def load_settings(self):
@@ -1332,8 +1418,14 @@ class App:
         except Exception as e:
             self.out(f"config.yaml 읽기 실패: {e}\n", "err")
             return
+        self.loaded: dict[str, str] = {}
         for key, *_ in SETTINGS:
-            self.vars[key].set(show_val(get_val(cfg, key)))
+            self.loaded[key] = show_val(get_val(cfg, key))
+            self.vars[key].set(self.loaded[key])
+        for key, _k, _d, default in PB_SETTINGS:
+            v = get_val(cfg, key)
+            self.loaded[key] = show_val(default if v is None else v)
+            self.vars[key].set(self.loaded[key])
 
     def save_settings(self):
         try:
@@ -1342,9 +1434,10 @@ class App:
             messagebox.showerror("설정", f"config.yaml 읽기 실패: {e}")
             return
         changes = []
-        for key, kind, desc, _ in SETTINGS:
+        loaded = getattr(self, "loaded", {})
+        for key, kind, desc, _ in SETTINGS + PB_SETTINGS:
             new = self.vars[key].get().strip()
-            if new == show_val(get_val(cfg, key)):
+            if new == loaded.get(key, show_val(get_val(cfg, key))):
                 continue
             try:
                 changes.append((key, fmt_val(kind, new), show_val(get_val(cfg, key)), new))
