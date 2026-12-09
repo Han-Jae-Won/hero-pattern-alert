@@ -389,6 +389,8 @@ class App:
         root.after(500, self.refresh_status)
         root.after(1000, self.tail_tick)
         root.after(1500, self.alert_tick)
+        self._bind_keys(root)
+        self._global_hotkeys()
         if not is_admin() and WIN:
             self.out("⚠ 관리자 권한이 아닙니다. 영웅문(관리자)에 클릭·입력이 막힐 수 있으니 gui.bat 으로 여세요.\n", "err")
         self.out(f"제어판 시작 ({BASE})\n", "dim")
@@ -459,9 +461,9 @@ class App:
         self.job_label = ttk.Label(top, text="실행 출력 (작업 없음)", font=(self.font[0], 10, "bold"))
         self.job_label.pack(side=tk.LEFT)
         ttk.Button(top, text="지우기", command=self.clear_out).pack(side=tk.RIGHT)
-        ttk.Button(top, text="⛶ 로그 크게 보기", command=self.big_log).pack(side=tk.RIGHT, padx=6)
+        ttk.Button(top, text="⛶ 로그 크게 보기 (F7)", command=self.big_log).pack(side=tk.RIGHT, padx=6)
         ttk.Checkbutton(top, text="자세히", variable=self.detail, command=self.rerender).pack(side=tk.RIGHT, padx=6)
-        self.stop_btn = ttk.Button(top, text="■ 작업 중지", command=self.stop_job, state=tk.DISABLED)
+        self.stop_btn = ttk.Button(top, text="■ 작업 중지 (시험 등)", command=self.stop_job, state=tk.DISABLED)
         self.stop_btn.pack(side=tk.RIGHT, padx=6)
         self.text_out = self._text(f)
         return f
@@ -570,13 +572,14 @@ class App:
         ttk.Label(bar, text="실행 출력 (실시간)", font=(self.font[0], 11, "bold")).pack(side=tk.LEFT)
         ttk.Button(bar, text="닫기", command=w.destroy).pack(side=tk.RIGHT)
         ttk.Button(bar, text="지우기", command=self.clear_out).pack(side=tk.RIGHT, padx=4)
-        ttk.Button(bar, text="■ 작업 중지", command=self.stop_job).pack(side=tk.RIGHT, padx=4)
-        ttk.Button(bar, text="■ 알림 중지", style="Big.TButton", command=self.stop_alert).pack(side=tk.RIGHT, padx=10)
+        ttk.Button(bar, text="■ 작업 중지 (시험 등)", command=self.stop_job).pack(side=tk.RIGHT, padx=4)
+        ttk.Button(bar, text="■ 알림 중지 (F6)", style="Big.TButton", command=self.stop_alert).pack(side=tk.RIGHT, padx=10)
         ttk.Checkbutton(bar, text="자세히", variable=self.detail, command=self.rerender).pack(side=tk.RIGHT, padx=8)
         t = self._text(w)
         t.configure(font=(self.mono[0], self.mono[1] + 2))
         self._render(t)
         self.big, self.big_win = t, w
+        self._bind_keys(w)
         # 제어판이 있는 모니터에서 최대화
         w.geometry(f"900x600+{self.root.winfo_rootx() + 20}+{self.root.winfo_rooty() + 20}")
         w.update_idletasks()
@@ -660,6 +663,8 @@ class App:
                     self._fill_alerts(val)
                 elif kind == "call":
                     val()
+                elif kind == "hotkey":
+                    self.on_hotkey(val)
         except queue.Empty:
             pass
         self.root.after(100, self.pump)
@@ -693,12 +698,13 @@ class App:
         self.nb.add(f, text="  운영  ")
         g = ttk.LabelFrame(f, text="알림 프로그램 (alert.py)", padding=10)
         g.pack(fill=tk.X)
-        ttk.Button(g, text="▶ 알림 시작 (자동 로그인)", style="Big.TButton", command=self.morning_check).pack(side=tk.LEFT, padx=4)
-        ttk.Button(g, text="■ 알림 중지", style="Big.TButton", command=self.stop_alert).pack(side=tk.LEFT, padx=4)
+        ttk.Button(g, text="▶ 알림 시작 (F5)", style="Big.TButton", command=self.morning_check).pack(side=tk.LEFT, padx=4)
+        ttk.Button(g, text="■ 알림 중지 (F6)", style="Big.TButton", command=self.stop_alert).pack(side=tk.LEFT, padx=4)
         ttk.Button(g, text="↻ 재시작", command=self.restart_alert).pack(side=tk.LEFT, padx=4)
         ttk.Button(g, text="알림 로그 보기", command=lambda: self.open_log("alert.log")).pack(side=tk.LEFT, padx=16)
-        ttk.Label(g, text="창 없이 따로 돌아서 이 제어판을 닫아도 계속 돕니다.\n"
-                          "평일 alert.end_time 에 스스로 끝납니다.", foreground="#555").pack(side=tk.LEFT, padx=10)
+        ttk.Label(g, text="시작 = 영웅문 자동 로그인 → 알림. 창 없이 따로 돌아 제어판을 닫아도 계속 돕니다.\n"
+                          "단축키: 제어판에서 F5 시작 / F6 중지 / F7 로그 크게 보기,\n"
+                          "어디서나 Ctrl+Alt+F5 시작 / Ctrl+Alt+F6 중지", foreground="#555").pack(side=tk.LEFT, padx=10)
 
         g2 = ttk.LabelFrame(f, text="영웅문", padding=10)
         g2.pack(fill=tk.X, pady=8)
@@ -748,13 +754,13 @@ class App:
         self.big_log()
         self.root.after(3000, lambda: self.refresh_status(force=True))
 
-    def stop_alert(self, quiet: bool = False) -> bool:
+    def stop_alert(self, quiet: bool = False, confirm: bool = True) -> bool:
         pid = read_pid("alert.pid")
         if not pid:
             if not quiet:
                 self.out("알림이 실행 중이 아닙니다.\n", "warn")
             return False
-        if not quiet and not messagebox.askyesno("알림 중지", f"알림 프로그램(PID {pid})을 중지할까요?"):
+        if not quiet and confirm and not messagebox.askyesno("알림 중지", f"알림 프로그램(PID {pid})을 중지할까요?"):
             return False
         kill_tree(pid)
         (root_dir() / "alert.pid").unlink(missing_ok=True)
@@ -1569,6 +1575,43 @@ class App:
             if disp is not None:
                 self.write(self.log_text, disp, follow=False)
         self.log_text.see(tk.END)
+
+    # ---------------------------------------------------------- 단축키
+    def _bind_keys(self, w):
+        """제어판·크게 보기 창에 포커스가 있을 때: F5 알림 시작, F6 알림 중지, F7 로그 크게 보기."""
+        w.bind("<F5>", lambda e: self.morning_check())
+        w.bind("<F6>", lambda e: self.stop_alert())
+        w.bind("<F7>", lambda e: self.big_log())
+
+    def _global_hotkeys(self):
+        """어느 창에 있든 Ctrl+Alt+F5 시작 / Ctrl+Alt+F6 중지 (Windows RegisterHotKey).
+        영웅문·Windows 가 잘 안 쓰는 조합. 다른 프로그램이 이미 쓰면 등록 실패만 알림."""
+        if not WIN:
+            return
+
+        def loop():
+            import ctypes
+            from ctypes import wintypes
+            u = ctypes.windll.user32
+            MOD = 0x0002 | 0x0001 | 0x4000          # CTRL | ALT | NOREPEAT
+            keys = {1: (0x74, "start"), 2: (0x75, "stop")}   # VK_F5, VK_F6
+            bad = [n for i, (vk, n) in keys.items() if not u.RegisterHotKey(None, i, MOD, vk)]
+            if bad:
+                self.q.put(("msg", (f"전역 단축키 등록 실패 (다른 프로그램이 사용 중): "
+                                    f"{', '.join('Ctrl+Alt+F5' if b == 'start' else 'Ctrl+Alt+F6' for b in bad)}\n", "warn")))
+            msg = wintypes.MSG()
+            while u.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+                if msg.message == 0x0312 and msg.wParam in keys:     # WM_HOTKEY
+                    self.q.put(("hotkey", keys[msg.wParam][1]))
+        threading.Thread(target=loop, daemon=True).start()
+
+    def on_hotkey(self, what: str):
+        if what == "start":
+            self.out("[Ctrl+Alt+F5] 알림 시작\n", "head")
+            self.morning_check()
+        elif what == "stop":
+            self.out("[Ctrl+Alt+F6] 알림 중지\n", "head")
+            self.stop_alert(confirm=False)
 
     def alert_tick(self):
         """알림이 돌고 있으면 alert.log 새 줄을 실행 출력 칸(과 크게 보기 창)에 이어 붙인다."""
