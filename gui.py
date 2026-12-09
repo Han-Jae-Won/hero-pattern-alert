@@ -352,7 +352,10 @@ class App:
         self.vars: dict[str, tk.StringVar] = {}
 
         root.title("패턴 알림 제어판" + ("" if is_admin() else "  (관리자 아님)"))
-        root.geometry("1180x960")
+        # 기본 1360x1060, 화면(주 모니터)보다 크면 화면에 맞춤
+        gw = min(1360, root.winfo_screenwidth() - 40)
+        gh = min(1060, root.winfo_screenheight() - 80)
+        root.geometry(f"{gw}x{gh}")
         root.minsize(900, 600)
         try:
             ttk.Style().theme_use("vista" if WIN else "clam")
