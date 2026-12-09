@@ -303,6 +303,33 @@ def hero_state(cfg: dict) -> str:
 # ------------------------------------------------------------------ 화면
 ANSI = re.compile(r"\x1b\[([0-9;]*)m")
 
+# ---- 간단히 보기: 로그 줄을 사람이 읽기 쉽게 (원본 로그 파일은 그대로, 화면 표시만)
+TS_LINE = re.compile(r"^(?:\d{4}-\d{2}-\d{2} )?(\d{2}:\d{2}:\d{2})(?:,\d+)? (DEBUG|INFO|WARNING|ERROR|CRITICAL) (.*)$", re.S)
+NOISY = ("저장 (패널", "입력칸", "클릭 화면좌표", "컨트롤 목록", "입력에서 바뀜", "연결 확인", "알림 기준 점수",
+         "알림 채널:", "알림 기록 DB", "디스코드 사용", "HTTP Request", "가격축 읽기", "현재가 읽기 실패",
+         "종목 읽기 일부", "다시 입력 (", "자동 분리 실패", "화면번호 입력칸")
+
+
+def simplify(line: str) -> str | None:
+    """'2026-12-09 09:10:01,123 INFO 메시지' → '09:10:01  메시지'. 세부 줄(들여쓴 줄·좌표·연결 확인 등)과
+    오류 추적(Traceback) 중간 줄은 숨김. None = 보이지 않음."""
+    s = line.rstrip("\n")
+    m = TS_LINE.match(s)
+    if m:
+        hm, lvl, msg = m.groups()
+        if lvl == "DEBUG":
+            return None
+        if lvl == "INFO" and ((msg.startswith(" ") and "★" not in msg) or any(k in msg for k in NOISY)):
+            return None
+        mark = {"WARNING": "⚠ ", "ERROR": "❌ ", "CRITICAL": "❌ "}.get(lvl, "")
+        msg = " ".join(msg.split())
+        if len(msg) > 140:                       # 긴 종목 목록 등은 줄여서 (자세히 에서 전체)
+            msg = msg[:137] + "…"
+        return f"{hm}  {mark}{msg}\n"
+    if not s.strip() or s.startswith(("Traceback", "  File ", "    ")):
+        return None
+    return line
+
 
 class App:
     def __init__(self, root: tk.Tk):
@@ -313,6 +340,11 @@ class App:
         self.job_then = None
         self.big: tk.Text | None = None
         self.big_win = None
+        from collections import deque
+        self.buf: deque = deque(maxlen=20000)     # 실행 출력 원본 줄 (간단히/자세히 바꿀 때 다시 그림)
+        self.detail = tk.BooleanVar(value=False)
+        self.alert_pos: int | None = None          # alert.log 를 실행 출력 칸에 이어 붙이는 위치
+        self.alert_follow_until = 0.0
         self.job_started = 0.0
         self.status: dict = {}
         self.tail_path: Path | None = None
@@ -353,6 +385,7 @@ class App:
         root.after(100, self.pump)
         root.after(500, self.refresh_status)
         root.after(1000, self.tail_tick)
+        root.after(1500, self.alert_tick)
         if not is_admin() and WIN:
             self.out("⚠ 관리자 권한이 아닙니다. 영웅문(관리자)에 클릭·입력이 막힐 수 있으니 gui.bat 으로 여세요.\n", "err")
         self.out(f"제어판 시작 ({BASE})\n", "dim")
@@ -424,6 +457,7 @@ class App:
         self.job_label.pack(side=tk.LEFT)
         ttk.Button(top, text="지우기", command=self.clear_out).pack(side=tk.RIGHT)
         ttk.Button(top, text="⛶ 로그 크게 보기", command=self.big_log).pack(side=tk.RIGHT, padx=6)
+        ttk.Checkbutton(top, text="자세히", variable=self.detail, command=self.rerender).pack(side=tk.RIGHT, padx=6)
         self.stop_btn = ttk.Button(top, text="■ 작업 중지", command=self.stop_job, state=tk.DISABLED)
         self.stop_btn.pack(side=tk.RIGHT, padx=6)
         self.text_out = self._text(f)
@@ -476,15 +510,40 @@ class App:
         if follow and at_end:
             t.see(tk.END)
 
+    def _shown(self, line: str) -> str | None:
+        return line if self.detail.get() else simplify(line)
+
     def out(self, line: str, tag: str | None = None):
-        self.write(self.text_out, line, tag)
+        self.buf.append((line, tag))
+        disp = self._shown(line)
+        if disp is None:
+            return
+        self.write(self.text_out, disp, tag)
         if self.big is not None:
             try:
-                self.write(self.big, line, tag)
+                self.write(self.big, disp, tag)
+            except tk.TclError:
+                self.big = None
+
+    def _render(self, t: tk.Text):
+        t.delete("1.0", tk.END)
+        for line, tag in self.buf:
+            disp = self._shown(line)
+            if disp is not None:
+                self.write(t, disp, tag, follow=False)
+        t.see(tk.END)
+
+    def rerender(self):
+        self._render(self.text_out)
+        self.load_log()
+        if self.big is not None:
+            try:
+                self._render(self.big)
             except tk.TclError:
                 self.big = None
 
     def clear_out(self):
+        self.buf.clear()
         self.text_out.delete("1.0", tk.END)
         if self.big is not None:
             try:
@@ -509,11 +568,11 @@ class App:
         ttk.Button(bar, text="닫기", command=w.destroy).pack(side=tk.RIGHT)
         ttk.Button(bar, text="지우기", command=self.clear_out).pack(side=tk.RIGHT, padx=4)
         ttk.Button(bar, text="■ 작업 중지", command=self.stop_job).pack(side=tk.RIGHT, padx=4)
+        ttk.Button(bar, text="■ 알림 중지", style="Big.TButton", command=self.stop_alert).pack(side=tk.RIGHT, padx=10)
+        ttk.Checkbutton(bar, text="자세히", variable=self.detail, command=self.rerender).pack(side=tk.RIGHT, padx=8)
         t = self._text(w)
-        t.configure(font=(self.mono[0], self.mono[1] + 1))
-        for line in self.text_out.get("1.0", "end-1c").splitlines(True):
-            self.write(t, line, follow=False)
-        t.see(tk.END)
+        t.configure(font=(self.mono[0], self.mono[1] + 2))
+        self._render(t)
         self.big, self.big_win = t, w
         # 제어판이 있는 모니터에서 최대화
         w.geometry(f"900x600+{self.root.winfo_rootx() + 20}+{self.root.winfo_rooty() + 20}")
@@ -677,8 +736,13 @@ class App:
         subprocess.Popen([PY, "-u", str(BASE / "alert.py")], cwd=str(BASE), stdout=con, stderr=subprocess.STDOUT,
                          stdin=subprocess.DEVNULL, env=env, creationflags=NO_WINDOW | NEW_GROUP)
         con.close()
-        self.out("알림 시작 → '로그 보기' 탭에서 alert.log 를 띄웠습니다.\n", "star")
-        self.open_log("alert.log")
+        try:
+            self.alert_pos = (root / "alert.log").stat().st_size      # 이번 실행부터의 줄만 이어 붙임
+        except OSError:
+            self.alert_pos = 0
+        self.alert_follow_until = time.time() + 60
+        self.out("알림 시작 → 알림 로그를 아래 칸과 '로그 크게 보기' 창에 실시간으로 보여 줍니다.\n", "star")
+        self.big_log()
         self.root.after(3000, lambda: self.refresh_status(force=True))
 
     def stop_alert(self, quiet: bool = False) -> bool:
@@ -1498,8 +1562,36 @@ class App:
         if start:
             text = text.split("\n", 1)[-1]
         for line in text.splitlines(True):
-            self.write(self.log_text, line, follow=False)
+            disp = self._shown(line)            # 간단히 보기 (아래 실행 출력 칸의 '자세히' 와 같이)
+            if disp is not None:
+                self.write(self.log_text, disp, follow=False)
         self.log_text.see(tk.END)
+
+    def alert_tick(self):
+        """알림이 돌고 있으면 alert.log 새 줄을 실행 출력 칸(과 크게 보기 창)에 이어 붙인다."""
+        try:
+            if self.status.get("alert") or time.time() < self.alert_follow_until:
+                p = root_dir() / "alert.log"
+                if p.exists():
+                    size = p.stat().st_size
+                    if self.alert_pos is None or size < self.alert_pos:     # 제어판을 열 때 이미 돌고 있었음
+                        self.alert_pos = max(0, size - 4000)
+                        with open(p, "rb") as fh:
+                            fh.seek(self.alert_pos)
+                            head = fh.read()
+                        self.alert_pos += (head.find(b"\n") + 1) if self.alert_pos else 0
+                    if size > self.alert_pos:
+                        with open(p, "rb") as fh:
+                            fh.seek(self.alert_pos)
+                            data = fh.read()
+                        cut = data.rfind(b"\n") + 1
+                        if cut:
+                            self.alert_pos += cut
+                            for line in data[:cut].decode("utf-8", errors="replace").splitlines(True):
+                                self.out(line)
+        except Exception:
+            pass
+        self.root.after(1000, self.alert_tick)
 
     def tail_tick(self):
         try:
@@ -1516,7 +1608,9 @@ class App:
                     if cut:
                         self.tail_pos += cut
                         for line in data[:cut].decode("utf-8", errors="replace").splitlines(True):
-                            self.write(self.log_text, line)
+                            disp = self._shown(line)
+                            if disp is not None:
+                                self.write(self.log_text, disp)
             elif p and not p.exists() and self.tail_pos:
                 self.tail_pos = 0
         except Exception:
