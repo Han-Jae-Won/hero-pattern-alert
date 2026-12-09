@@ -134,17 +134,41 @@ def capture_printwindow(hwnd) -> Image.Image:
     return img
 
 
-def type_code(hwnd, offset, code: str, press_enter: bool = True):
-    """차트 창의 종목코드 입력칸을 클릭하고 코드를 입력."""
+def _set_clipboard(text: str) -> bool:
+    try:
+        import win32clipboard
+        win32clipboard.OpenClipboard()
+        try:
+            win32clipboard.EmptyClipboard()
+            win32clipboard.SetClipboardText(text, win32con.CF_UNICODETEXT)
+        finally:
+            win32clipboard.CloseClipboard()
+        return True
+    except Exception:
+        return False
+
+
+def type_code(hwnd, offset, code: str, press_enter: bool = True, method: str = "type"):
+    """차트 창의 종목코드 입력칸을 클릭하고 코드를 입력.
+    method: type = 빠르게 입력(기본) / slow = 한 글자씩 천천히 / paste = 클립보드 붙여넣기"""
     l, t, _, _ = window_rect(hwnd)
     x, y = l + offset[0], t + offset[1]
     click(x, y)
-    time.sleep(0.25)
+    time.sleep(0.25 if method == "type" else 0.5)
     pyautogui.hotkey("ctrl", "a")
     pyautogui.press("end")                      # 전체 선택이 안 되는 입력칸도 있어 끝에서 지움
     for _ in range(8):
         pyautogui.press("backspace")
-    pyautogui.typewrite(code, interval=0.05)
+    if method == "paste" and _set_clipboard(code):
+        pyautogui.hotkey("ctrl", "v")
+        time.sleep(0.3)
+    elif method in ("slow", "paste"):
+        for ch in code:
+            pyautogui.press(ch)
+            time.sleep(0.15)
+        time.sleep(0.3)
+    else:
+        pyautogui.typewrite(code, interval=0.05)
     if press_enter:
         pyautogui.press("enter")
 

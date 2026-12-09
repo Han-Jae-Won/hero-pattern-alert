@@ -184,7 +184,8 @@ def _switch(win, hwnd, cfg, code, name):
     if auto:
         _AUTO_BOX[img0.size] = auto
     conf = tuple(int(v) for v in cfg["code_box_offset"])
-    offs = [o for o in dict.fromkeys([auto, conf]) if o]
+    # 그림에서 입력칸을 찾았으면 다시 입력할 때도 그 자리 (설정값은 화면 배율이 바뀌면 차트 안을 누름)
+    offs = [auto] if auto else [conf]
     if cfg.get("code_box_fixed"):            # 설정값만 쓰기
         offs = [conf]
     before = _name_area(img0, auto)
@@ -193,8 +194,10 @@ def _switch(win, hwnd, cfg, code, name):
     for i in range(tries):
         off = offs[min(i, len(offs) - 1)]
         old_title = win.window_title(hwnd)
+        how = "type"
         if cfg.get("switch_mode", "type_code") == "type_code":
-            win.type_code(hwnd, off, code, cfg.get("press_enter", True))
+            how = ["type", "slow", "paste"][min(i, 2)]      # 다시 넣을 때는 입력 방식을 바꿔 봄
+            win.type_code(hwnd, off, code, cfg.get("press_enter", True), method=how)
         win.wait_title_change(hwnd, old_title, cfg.get("switch_timeout", 5.0))
         time.sleep(cfg.get("wait_after_switch", 1.5))
         img = _grab(win, hwnd, cfg)
@@ -212,7 +215,7 @@ def _switch(win, hwnd, cfg, code, name):
             continue
         if got == code.upper() or same_name or _area_changed(before, _name_area(img, auto)):
             if i:
-                log.info("%s: %d번째 입력에서 바뀜 (입력칸 위치 %s)", code, i + 1, off)
+                log.info("%s: %d번째 입력에서 바뀜 (입력칸 위치 %s, 입력 방식 %s)", code, i + 1, off, how)
             if off != conf and not cfg.get("_box_noted"):
                 cfg["_box_noted"] = True
                 log.info("종목코드 입력칸을 그림에서 찾은 자리 %s 를 씀 (설정값 %s)", off, list(conf))
