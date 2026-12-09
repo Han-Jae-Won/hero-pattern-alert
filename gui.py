@@ -609,15 +609,24 @@ class App:
     # ---------------------------------------------------------- 작은 진행 창 (알림 시작 뒤)
     MINI_N = 8
 
-    def mini_mode(self):
-        """제어판은 최소화하고, 화면 오른쪽 아래에 항상 위 작은 창: 상태·다음 캡처·최근 진행 줄(최신이 맨 위)."""
+    def mini_mode(self, kind: str = "alert"):
+        """제어판은 최소화하고, 화면 오른쪽 아래에 항상 위 작은 창: 상태·다음 캡처·최근 진행 줄(최신이 맨 위).
+        kind: alert = 알림(운영), job = 시험 등 제어판 작업."""
         if self.mini is not None:
+            if getattr(self, "mini_kind", "alert") == kind:
+                try:
+                    self.mini.deiconify()
+                    self.mini.lift()
+                    self._mini_draw()
+                    return
+                except tk.TclError:
+                    pass
             try:
-                self.mini.deiconify()
-                self.mini.lift()
-                return
+                self.mini.destroy()
             except tk.TclError:
-                self.mini = None
+                pass
+            self.mini = None
+        self.mini_kind = kind
         w = tk.Toplevel(self.root)
         w.title("패턴 알림 - 진행")
         w.attributes("-topmost", True)
@@ -629,7 +638,10 @@ class App:
         self.mini_head.pack(side=tk.LEFT, fill=tk.X, expand=True)
         btns = tk.Frame(w, bg="#1e1e1e")
         btns.pack(fill=tk.X, padx=6, pady=(0, 4))
-        ttk.Button(btns, text="■ 알림 중지 (F6)", command=self.stop_alert).pack(side=tk.LEFT)
+        if kind == "job":
+            ttk.Button(btns, text="■ 시험 중지", command=self.stop_job).pack(side=tk.LEFT)
+        else:
+            ttk.Button(btns, text="■ 알림 중지 (F6)", command=self.stop_alert).pack(side=tk.LEFT)
         ttk.Button(btns, text="⛶ 로그", command=self.big_log).pack(side=tk.LEFT, padx=4)
         ttk.Button(btns, text="제어판 열기", command=self.mini_close).pack(side=tk.RIGHT)
         self.mini_list = tk.Text(w, height=self.MINI_N, width=64, wrap=tk.NONE, font=self.mono,
@@ -639,6 +651,8 @@ class App:
             self.mini_list.tag_configure(tg, foreground=col)
         self.mini = w
         self.mini_lines, self.mini_next = [], ""
+        if kind == "job":
+            self.root.after(1000, self._mini_tick)
         for line, _ in list(self.buf)[-40:]:          # 방금 전 줄들로 채움
             self._mini_feed(line, redraw=False)
         self._mini_draw()
@@ -678,12 +692,28 @@ class App:
         if redraw:
             self._mini_draw()
 
+    def _mini_tick(self):
+        """시험 작은 창: 걸린 시간 갱신 (작업이 끝나면 멈춤)."""
+        if self.mini is None or getattr(self, "mini_kind", "") != "job":
+            return
+        self._mini_draw()
+        if self.job and self.job.poll() is None:
+            self.root.after(1000, self._mini_tick)
+
     def _mini_draw(self):
         try:
-            run = bool(self.status.get("alert") or time.time() < self.alert_follow_until)
-            self.mini_head.configure(
-                text=("● 알림 실행 중" if run else "○ 알림 꺼짐") + (f"  ·  다음 캡처 {self.mini_next}" if self.mini_next else ""),
-                fg="#7ee787" if run else "#ff5c5c")
+            if getattr(self, "mini_kind", "alert") == "job":
+                run = bool(self.job and self.job.poll() is None)
+                took = int(time.time() - self.job_started) if self.job_started else 0
+                head = (f"● {self.job_name} 실행 중 ({took // 60}분 {took % 60}초)" if run else
+                        f"○ {self.job_name} 끝" + (f" (종료 코드 {self.job.returncode})" if self.job else ""))
+                ok = run or (self.job is not None and self.job.returncode == 0)
+                self.mini_head.configure(text=head, fg="#7ee787" if run else ("#79c0ff" if ok else "#ff5c5c"))
+            else:
+                run = bool(self.status.get("alert") or time.time() < self.alert_follow_until)
+                self.mini_head.configure(
+                    text=("● 알림 실행 중" if run else "○ 알림 꺼짐") + (f"  ·  다음 캡처 {self.mini_next}" if self.mini_next else ""),
+                    fg="#7ee787" if run else "#ff5c5c")
             t = self.mini_list
             t.configure(state=tk.NORMAL)
             t.delete("1.0", tk.END)
@@ -802,6 +832,7 @@ class App:
         self.job_label.configure(text=f"실행 중: {title}")
         self.stop_btn.configure(state=tk.NORMAL)
         threading.Thread(target=self._reader, args=(self.job,), daemon=True).start()
+        return True
 
     def _reader(self, p: subprocess.Popen):
         for raw in iter(p.stdout.readline, b""):
@@ -1049,7 +1080,7 @@ class App:
         ttk.Label(b, text="1~4단계만, 캡처·판정 없이 (full_test --check)").grid(row=1, column=1, sticky="w")
         ttk.Button(b, text="한 바퀴 시험", command=self.test_round).grid(row=2, column=0, padx=4, sticky="we")
         ttk.Label(b, text="창은 열려 있다고 보고 종목마다 캡처 → 판정 → [시험] 알림 (test_run, 판정기록.txt)").grid(row=2, column=1, sticky="w")
-        ttk.Button(b, text="조건검색만 읽기", command=lambda: self.run_job("조건검색 읽기", "condition_list.py", confirm_busy=True)
+        ttk.Button(b, text="조건검색만 읽기", command=lambda: self.run_job("조건검색 읽기", "condition_list.py", confirm_busy=True) and self.mini_mode("job")
                    ).grid(row=3, column=0, padx=4, pady=3, sticky="we")
         ttk.Label(b, text="[0150] 조건식 검색 결과 종목 목록만 (condition_test)").grid(row=3, column=1, sticky="w")
 
@@ -1114,12 +1145,13 @@ class App:
             return
         if check:
             a = ["--check"] + [x for x in a if x == "--no-send"]
-        self.run_job("창·모니터 점검" if check else "전체 흐름 시험", "full_test.py", a, confirm_busy=True)
+        if self.run_job("창·모니터 점검" if check else "전체 흐름 시험", "full_test.py", a, confirm_busy=True):
+            self.mini_mode("job")
 
     def test_round(self):
         a = self._test_args(False)
-        if a is not None:
-            self.run_job("한 바퀴 시험", "test_run.py", a, confirm_busy=True)
+        if a is not None and self.run_job("한 바퀴 시험", "test_run.py", a, confirm_busy=True):
+            self.mini_mode("job")
 
     def pick_and_run(self, title: str, script: str):
         files = filedialog.askopenfilenames(title=title + ": 차트 그림 고르기", initialdir=str(root_dir()),
