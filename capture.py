@@ -147,6 +147,16 @@ def _name_area(img, box):
     return img.convert("L").crop((cx + 45, max(0, cy - 12), min(img.width, cx + 230), cy + 12))
 
 
+def _code_box_empty(img, box) -> bool:
+    """종목코드 칸이 텅 비었는지 (잘못 입력돼 '종목오류'가 뜨면 칸이 비워짐). 칸 안이 거의 다 흰색이면 True."""
+    import numpy as np
+    if not box:
+        return False
+    cx, cy = box
+    a = np.asarray(img.convert("RGB").crop((cx - 28, max(0, cy - 7), cx + 28, cy + 7))).astype(int)
+    return a.size > 0 and float((a.min(axis=2) > 225).mean()) > 0.98
+
+
 def _area_changed(a, b) -> bool:
     import numpy as np
     x, y = np.asarray(a).astype(int), np.asarray(b).astype(int)
@@ -194,6 +204,12 @@ def _switch(win, hwnd, cfg, code, name):
         import difflib           # 글자 인식이 한두 글자 틀려도 (롯데시주 ↔ 롯데지주) 같은 이름으로
         same_name = bool(name and got_name and difflib.SequenceMatcher(
             None, got_name.replace(" ", ""), name.replace(" ", "")).ratio() >= 0.7)
+        if _code_box_empty(img, off):
+            _mark(img, off, BASE / cfg.get("output_dir", "captures") / "switch_click.png")
+            log.warning("%s: 종목코드 칸이 비어 있음('종목오류') → 다시 입력 (%d/%d)", code, i + 1, tries)
+            got, got_name = "", "종목오류"
+            time.sleep(0.3)
+            continue
         if got == code.upper() or same_name or _area_changed(before, _name_area(img, auto)):
             if i:
                 log.info("%s: %d번째 입력에서 바뀜 (입력칸 위치 %s)", code, i + 1, off)
