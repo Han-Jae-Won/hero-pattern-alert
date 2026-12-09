@@ -1180,7 +1180,10 @@ class App:
             note = (f"{x['surge_day'][5:]} 뒤 {x['after']}일, 고가 대비 -{x['drop']:.1f}%" if "drop" in x
                     else qday)
             self.s_res.insert("", tk.END, iid=x["code"], values=(x["code"], x["name"], f"{x['pct']:+.2f}%", note))
-        self.out(f"{qday or '최근'} {pct:g}% 이상 급등 {len(lst)}종목 (출처 {src}, 스팩·ETF·우선주 뺌). "
+        import stock_db
+        extra = ", ".join(stock_db.LAST_FILTER)
+        self.out(f"{qday or '최근'} {pct:g}% 이상 급등 {len(lst)}종목 (출처 {src}, 스팩·ETF·우선주 뺌"
+                 + (f", {extra}" if extra else "") + "). "
                  "골라서 [선택 등록] 또는 [전부 등록]\n", "star")
 
     def stocks_add_surge(self, all_: bool):
