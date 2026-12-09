@@ -388,6 +388,20 @@ def total_limit(cfg: dict) -> int:
     return lim
 
 
+def _find_name(lines, name: str):
+    """OCR 줄에서 조건식 이름 줄을 찾는다. 글자가 조금 틀려도(유사도 0.6↑) 찾음. 없으면 None."""
+    import difflib
+    name = _nospace(name)
+    if not name:
+        return None
+    exact = [ln for ln in lines if name in _nospace(ln[0])]
+    if exact:
+        return exact[0]
+    best = max(((difflib.SequenceMatcher(None, name, _nospace(ln[0])).ratio(), ln) for ln in lines
+                if HANGUL.search(ln[0])), default=(0, None), key=lambda x: x[0])
+    return best[1] if best[0] >= 0.6 else None
+
+
 def run_search(win, hwnd, cfg: dict, name=None, idx: int = 0, use_offset: bool = True) -> str:
     """[0150] 에서 조건식을 고르고 [검색] 을 누른다. 결과 문장을 돌려준다.
     name 이 None 이면 condition.name. 이름이 비면 내조건식 탭의 idx 번째(0부터) 조건식.
@@ -406,37 +420,48 @@ def run_search(win, hwnd, cfg: dict, name=None, idx: int = 0, use_offset: bool =
         log.warning("관리자 권한이 아니라 영웅문(관리자) 창 클릭이 막힐 수 있습니다 → .bat 을 관리자 권한으로 실행하세요")
     pts: list[tuple[int, int, str]] = []
     _click0 = win.click
+    _win0 = win          # 아래에서 win 을 _W 로 바꾸므로 원래 모듈을 따로 잡아 둠 (안 그러면 무한 재귀)
     dbl = bool(c.get("double_click", False))
 
     class _W:            # 누른 자리 기록용
         def __getattr__(self, k):
-            return getattr(win, k)
+            return getattr(_win0, k)
 
         def click(self, x, y, tag=""):
             pts.append((x - l, y - t, tag))
             log.info("  클릭 화면좌표 (%d,%d) = 창 안 (%d,%d)", x, y, x - l, y - t)
             _click0(x, y)
     win = _W()
-    if use_offset and c.get("condition_offset"):
-        off = c["condition_offset"]
+    off = c.get("condition_offset") if use_offset else None
+
+    def click_offset():
         win.click(l + int(off[0]), t + int(off[1]))
         if dbl:
             time.sleep(0.1)
             win.click(l + int(off[0]), t + int(off[1]))
         msg.append("조건식 클릭(설정 위치)")
-    elif name:
+
+    if name:
+        # 이름이 화면에 보이면 이름을 누른다 (설정 위치가 어긋나 빈 곳을 누르는 일 방지). 못 찾을 때만 설정 위치
+        hit = _find_name(lines, name)
         tab = [w for w in words if w[0] == "내조건식"]
-        if tab and not any(name in ln[0].replace(" ", "") for ln in lines):
+        if not hit and tab:
             win.click(l + int(tab[0][1]), t + int(tab[0][2]))      # 왼쪽 '내조건식' 탭을 먼저 연다
             time.sleep(1.0)
             words, lines = _ocr(win.capture_screen(hwnd))
-        hit = [ln for ln in lines if name in ln[0].replace(" ", "")]
+            hit = _find_name(lines, name)
         if hit:
-            x, y = hit[0][1], hit[0][2]
-            win.click(l + int(x), t + int(y))
-            msg.append(f"조건식 '{hit[0][0]}' 클릭")
+            win.click(l + int(hit[1]), t + int(hit[2]))
+            if dbl:
+                time.sleep(0.1)
+                win.click(l + int(hit[1]), t + int(hit[2]))
+            msg.append(f"조건식 '{hit[0]}' 클릭")
+        elif off:
+            click_offset()
         else:
             msg.append(f"조건식 '{shown}' 을 화면에서 못 찾음 (calibrate.bat 5번)")
+    elif off:
+        click_offset()
     else:
         # 이름이 없으면 '내조건식' 탭 아래 첫 번째 조건식
         tab = [w for w in words if w[0] == "내조건식"]
@@ -448,7 +473,7 @@ def run_search(win, hwnd, cfg: dict, name=None, idx: int = 0, use_offset: bool =
         first = []
         if tab:
             tx, ty = tab[0][1], tab[0][2]
-            first = sorted([ln for ln in lines if ty + 30 < ln[2] < ty + 400 and ln[1] < tx + 120
+            first = sorted([ln for ln in lines if ty + 30 < ln[2] < ty + 400 and ln[1] < tx + 40
                             and HANGUL.search(ln[0]) and ln[0] not in NAME_SKIP], key=lambda ln: ln[2])
         if len(first) > idx:
             win.click(l + int(first[idx][1]), t + int(first[idx][2]))
