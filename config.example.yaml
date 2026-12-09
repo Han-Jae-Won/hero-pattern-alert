@@ -250,3 +250,9 @@ autostart:
   # 평일 08:30 점검 때: 접속이 끊겼다고 볼 안내 창 속 글자, 다시 시작할 때 끝낼 영웅문 프로그램 이름
   disconnect_keywords: ["접속이 종료", "접속종료", "접속이 끊", "연결이 끊", "재접속", "통신이 끊"]
   hero_process_names: ["nkmini.exe", "nkministarter.exe", "nkstarter.exe"]
+
+# ---- 가상머신 원격 제어 (선택, remote_agent.bat) : 실제 PC 의 remote_gui.bat 으로 가상머신 안 알림을 조작 ----
+# 호스트↔가상머신 가상 네트워크만 씀 (인터넷·회사 방화벽과 무관). 안내: README_4단계_슬랙.md 14장
+remote:
+  port: 8765              # 받을 포트 (바꾸면 remote_agent_setup.bat 다시 실행)
+  token: ""               # 비밀 열쇠. 비우면 처음 켤 때 만들어 여기에 저장 → 원격 제어판에 같은 값 입력
