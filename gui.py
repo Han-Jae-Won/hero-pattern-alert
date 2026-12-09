@@ -311,6 +311,8 @@ class App:
         self.job: subprocess.Popen | None = None
         self.job_name = ""
         self.job_then = None
+        self.big: tk.Text | None = None
+        self.big_win = None
         self.job_started = 0.0
         self.status: dict = {}
         self.tail_path: Path | None = None
@@ -420,7 +422,8 @@ class App:
         top.pack(fill=tk.X, pady=(4, 2))
         self.job_label = ttk.Label(top, text="실행 출력 (작업 없음)", font=(self.font[0], 10, "bold"))
         self.job_label.pack(side=tk.LEFT)
-        ttk.Button(top, text="지우기", command=lambda: self.text_out.delete("1.0", tk.END)).pack(side=tk.RIGHT)
+        ttk.Button(top, text="지우기", command=self.clear_out).pack(side=tk.RIGHT)
+        ttk.Button(top, text="⛶ 로그 크게 보기", command=self.big_log).pack(side=tk.RIGHT, padx=6)
         self.stop_btn = ttk.Button(top, text="■ 작업 중지", command=self.stop_job, state=tk.DISABLED)
         self.stop_btn.pack(side=tk.RIGHT, padx=6)
         self.text_out = self._text(f)
@@ -475,6 +478,54 @@ class App:
 
     def out(self, line: str, tag: str | None = None):
         self.write(self.text_out, line, tag)
+        if self.big is not None:
+            try:
+                self.write(self.big, line, tag)
+            except tk.TclError:
+                self.big = None
+
+    def clear_out(self):
+        self.text_out.delete("1.0", tk.END)
+        if self.big is not None:
+            try:
+                self.big.delete("1.0", tk.END)
+            except tk.TclError:
+                self.big = None
+
+    def big_log(self):
+        """실행 출력만 따로 큰 창으로 (같은 모니터에서 최대화, 출력이 실시간으로 이어짐)."""
+        if self.big is not None:
+            try:
+                self.big_win.deiconify()
+                self.big_win.lift()
+                return
+            except tk.TclError:
+                self.big = None
+        w = tk.Toplevel(self.root)
+        w.title("실행 출력 - 패턴 알림 제어판")
+        bar = ttk.Frame(w, padding=(6, 4))
+        bar.pack(fill=tk.X)
+        ttk.Label(bar, text="실행 출력 (실시간)", font=(self.font[0], 11, "bold")).pack(side=tk.LEFT)
+        ttk.Button(bar, text="닫기", command=w.destroy).pack(side=tk.RIGHT)
+        ttk.Button(bar, text="지우기", command=self.clear_out).pack(side=tk.RIGHT, padx=4)
+        ttk.Button(bar, text="■ 작업 중지", command=self.stop_job).pack(side=tk.RIGHT, padx=4)
+        t = self._text(w)
+        t.configure(font=(self.mono[0], self.mono[1] + 1))
+        for line in self.text_out.get("1.0", "end-1c").splitlines(True):
+            self.write(t, line, follow=False)
+        t.see(tk.END)
+        self.big, self.big_win = t, w
+        # 제어판이 있는 모니터에서 최대화
+        w.geometry(f"900x600+{self.root.winfo_rootx() + 20}+{self.root.winfo_rooty() + 20}")
+        w.update_idletasks()
+        try:
+            w.state("zoomed")
+        except tk.TclError:
+            w.attributes("-zoomed", True)
+
+        def closed(_e=None):
+            self.big = None
+        w.bind("<Destroy>", lambda e: closed() if e.widget is w else None)
 
     # ---------------------------------------------------------- 작업 실행
     def run_job(self, title: str, script: str, args: list[str] | None = None, confirm_busy: bool = False,
