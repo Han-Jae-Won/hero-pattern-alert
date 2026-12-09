@@ -193,7 +193,15 @@ stock_db:
     drop_min: 5           # 고가 대비 최소 하락 %
     drop_max: 25          # 고가 대비 최대 하락 %
     keep_base: true       # 급등 전날 종가보다는 위 (급등분을 다 반납한 종목 빼기)
-    min_days_after: 1     # 급등 뒤 최소 지난 거래일 (0 이면 급등 당일도)
+    # 아래 기본값은 단타용 (짧은 조정, 거래량·OBV 강하게)
+    min_days_after: 2     # 급등 뒤 최소 지난 거래일 (0 이면 급등 당일도)
+    max_days_after: 5     # 급등 뒤 최대 지난 거래일 (0 = 제한 없음, days 안에서)
+    vol_mult: 3.0         # 거래량: 급등일 거래량이 급등 전 base_days 일 평균의 이 배수 이상 (0 = 안 봄)
+    base_days: 5
+    vol_dry: 0.4          # 거래량: 급등 뒤 조정 기간 하루 평균이 급등일 거래량의 이 비율 이하 (0 = 안 봄)
+    obv_keep: 0.9         # OBV: 급등으로 늘어난 OBV(급등 전날→급등 뒤 최고)를 지금 이 비율 이상 유지 (0 = 안 봄)
+    obv_slope: true       # OBV: 최근 obv_slope_days 거래일 OBV 회귀 기울기 0 이상 (false = 안 봄)
+    obv_slope_days: 3
   # 우선주 빼기
   exclude_preferred: true
   # 이름에 이 글자가 있으면 빼기 (스팩·ETF·ETN)
