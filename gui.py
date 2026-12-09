@@ -408,6 +408,8 @@ def simplify(line: str) -> str | None:
 
 
 class App:
+    G1_TITLE = "급등 종목 조회 (오늘 = 네이버, 지난 날짜 = KRX 계정)"
+
     def __init__(self, root: tk.Tk):
         self.root = root
         self.q: queue.Queue = queue.Queue()
@@ -1058,7 +1060,7 @@ class App:
         # 가운데: 그 날짜 등록 종목 (위) + 고정 종목 (아래)
         mid = ttk.Frame(body)
         mid.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=6)
-        mf = ttk.LabelFrame(mid, text="이 날짜의 판정 종목 (출처 db)", padding=4)
+        mf = self.s_mf = ttk.LabelFrame(mid, text="이 날짜의 판정 종목 (출처 db)", padding=4)
         mf.pack(fill=tk.BOTH, expand=True)
         cols = ("code", "name", "how", "pct")
         self.s_tree = ttk.Treeview(mf, columns=cols, show="headings", height=4, selectmode="extended")
@@ -1071,11 +1073,12 @@ class App:
         ttk.Button(mb, text="선택 지우기", command=self.stocks_remove).pack(side=tk.LEFT)
         ttk.Button(mb, text="이 날짜 전부 지우기", command=lambda: self.stocks_remove(all_=True)).pack(side=tk.LEFT, padx=4)
         ttk.Button(mb, text="선택 → 고정 종목", command=self.fixed_from_selection).pack(side=tk.LEFT, padx=4)
+        ttk.Button(mb, text="전부 → 고정 종목", command=lambda: self.fixed_from_selection(all_=True)).pack(side=tk.LEFT)
         ttk.Label(mb, text="복사해 올 날짜").pack(side=tk.LEFT, padx=(12, 2))
         self.s_copy = tk.StringVar()
         ttk.Entry(mb, textvariable=self.s_copy, width=11).pack(side=tk.LEFT)
         ttk.Button(mb, text="→ 이 날짜로 복사", command=self.stocks_copy).pack(side=tk.LEFT, padx=4)
-        ff = ttk.LabelFrame(mid, text="고정 종목 (날짜와 관계없이 매일, 출처 fixed)", padding=4)
+        ff = self.s_ff = ttk.LabelFrame(mid, text="고정 종목 (날짜와 관계없이 매일, 출처 fixed)", padding=4)
         ff.pack(fill=tk.X, pady=(6, 0))
         self.f_tree = ttk.Treeview(ff, columns=("code", "name"), show="headings", height=3, selectmode="extended")
         for c, t, w in (("code", "코드", 70), ("name", "종목명", 160)):
@@ -1091,7 +1094,7 @@ class App:
         # 오른쪽: 등록하기
         rf = ttk.Frame(body)
         rf.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        g1 = ttk.LabelFrame(rf, text="급등 종목 조회 (오늘 = 네이버, 지난 날짜 = KRX 계정)", padding=6)
+        g1 = self.s_g1 = ttk.LabelFrame(rf, text=self.G1_TITLE, padding=6)
         g1.pack(fill=tk.BOTH, expand=True)
         r1 = ttk.Frame(g1)
         r1.pack(fill=tk.X)
@@ -1123,6 +1126,7 @@ class App:
         r2.pack(fill=tk.X)
         ttk.Button(r2, text="선택 등록", command=lambda: self.stocks_add_surge(False)).pack(side=tk.LEFT)
         ttk.Button(r2, text="전부 등록", command=lambda: self.stocks_add_surge(True)).pack(side=tk.LEFT, padx=4)
+        ttk.Button(r2, text="전부 → 고정 종목", command=self.fixed_from_found).pack(side=tk.LEFT, padx=4)
         ttk.Label(r2, text="→ 맨 위 '날짜'(판정할 날)에 등록. 예: 조회 날짜 [어제] + 맨 위 [오늘]",
                   foreground="#555").pack(side=tk.LEFT, padx=6)
         g2 = ttk.LabelFrame(rf, text="종목 직접 등록", padding=6)
@@ -1193,6 +1197,8 @@ class App:
         self.f_tree.delete(*self.f_tree.get_children())
         for r in fixed:
             self.f_tree.insert("", tk.END, iid=r["code"], values=(r["code"], r["name"] or ""))
+        self.s_mf.configure(text=f"이 날짜의 판정 종목 (출처 db) — {len(rows)}건")
+        self.s_ff.configure(text=f"고정 종목 (날짜와 관계없이 매일, 출처 fixed) — {len(fixed)}건")
         run_s, test_s = str(cfg.get("stock_source", "condition")), sdb.test_source(cfg)
         use = bool((sdb.source_set(run_s) | sdb.source_set(test_s)) & {"db", "fixed"})
         self.s_src.configure(text=f"{d}: {len(rows)}종목, 고정 {len(fixed)}종목.  종목 출처: 운영 = {run_s}, 시험 = {test_s}"
@@ -1260,6 +1266,7 @@ class App:
         import stock_db
         self.s_found, self.s_found_day = lst, qday
         self.s_res.delete(*self.s_res.get_children())
+        self.s_g1.configure(text=f"{self.G1_TITLE} — 조회 {len(lst)}건")
         for x in lst:
             note = (f"{x['surge_day'][5:]} 뒤 {x['after']}일, 고가 -{x['drop']:.1f}%, {stock_db.vol_text(x)}"
                     if "drop" in x else qday)
@@ -1283,7 +1290,7 @@ class App:
         ref = getattr(self, "s_found_day", "") or dt.date.today().isoformat()
         how = "pullback" if items and "drop" in items[0] else "surge"
         n, o = db.add(d, items, how=how, ref_day=ref)
-        self.out(f"{d} 판정 종목 등록 ({ref} 급등): 새로 {n}, 이미 있음 {o}\n", "star")
+        self.out(f"{d} 판정 종목 등록 ({ref} 급등): 새로 {n}" + (f", 중복 {o}건은 등록 안 함" if o else "") + "\n", "star")
         self.stocks_load()
 
     def stocks_add_manual(self):
@@ -1300,7 +1307,7 @@ class App:
                 sdb, db = self._sdb()
                 items = sdb.fill_names([tuple(t.partition(":")[::2]) for t in toks], db)
                 n, o = db.add(d, items, how="manual")
-                self.q.put(("msg", (f"{d} 직접 등록: 새로 {n}, 이미 있음 {o}\n", "star")))
+                self.q.put(("msg", (f"{d} 직접 등록: 새로 {n}" + (f", 중복 {o}건은 등록 안 함" if o else "") + "\n", "star")))
             except Exception as e:
                 self.q.put(("msg", (f"등록 실패: {e}\n", "err")))
             self.q.put(("call", self.stocks_load))
@@ -1316,21 +1323,32 @@ class App:
             try:
                 sdb, db = self._sdb()
                 n, o = db.fixed_add(sdb.fill_names([tuple(t.partition(":")[::2]) for t in toks], db))
-                self.q.put(("msg", (f"고정 종목 추가: 새로 {n}, 이미 있음 {o}\n", "star")))
+                self.q.put(("msg", (f"고정 종목 추가: 새로 {n}" + (f", 중복 {o}건은 등록 안 함" if o else "") + "\n", "star")))
             except Exception as e:
                 self.q.put(("msg", (f"고정 종목 추가 실패: {e}\n", "err")))
             self.q.put(("call", self.stocks_load))
         threading.Thread(target=work, daemon=True).start()
 
-    def fixed_from_selection(self):
-        sel = list(self.s_tree.selection())
+    def fixed_from_selection(self, all_: bool = False):
+        sel = list(self.s_tree.get_children() if all_ else self.s_tree.selection())
         if not sel:
-            messagebox.showinfo("고정 종목", "위 표에서 고정으로 둘 종목을 고르세요.")
+            messagebox.showinfo("고정 종목", "이 날짜에 판정 종목이 없습니다." if all_ else
+                                "위 표에서 고정으로 둘 종목을 고르세요.")
             return
+        self._fixed_add_items([(c, self.s_tree.set(c, "name")) for c in sel], "판정 종목")
+
+    def fixed_from_found(self):
+        if not getattr(self, "s_found", None):
+            messagebox.showinfo("고정 종목", "먼저 급등·눌림목 [조회] 를 하세요.")
+            return
+        self._fixed_add_items([(x["code"], x.get("name", "")) for x in self.s_found], "조회 종목")
+
+    def _fixed_add_items(self, items: list[tuple[str, str]], what: str):
+        """고정 종목에 넣기. 이미 있는 코드(고정 표 PK)는 새로 넣지 않고 건수만 알림."""
         _, db = self._sdb()
-        items = [(c, self.s_tree.set(c, "name")) for c in sel]
         n, o = db.fixed_add(items)
-        self.out(f"고정 종목 추가: 새로 {n}, 이미 있음 {o}\n", "star")
+        self.out(f"{what} {len(items)}건 → 고정 종목: 새로 {n}" + (f", 중복 {o}건은 등록 안 함" if o else "") + "\n",
+                 "star")
         self.stocks_load()
 
     def fixed_remove(self):
