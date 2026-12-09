@@ -342,7 +342,7 @@ class App:
         self.big_win = None
         from collections import deque
         self.buf: deque = deque(maxlen=20000)     # 실행 출력 원본 줄 (간단히/자세히 바꿀 때 다시 그림)
-        self.detail = tk.BooleanVar(value=False)
+        self.detail = tk.BooleanVar(value=True)      # 기본 자세히 (F8 로 간단히/자세히)
         self.alert_pos: int | None = None          # alert.log 를 실행 출력 칸에 이어 붙이는 위치
         self.alert_follow_until = 0.0
         self.job_started = 0.0
@@ -462,7 +462,7 @@ class App:
         self.job_label.pack(side=tk.LEFT)
         ttk.Button(top, text="지우기", command=self.clear_out).pack(side=tk.RIGHT)
         ttk.Button(top, text="⛶ 로그 크게 보기 (F7)", command=self.big_log).pack(side=tk.RIGHT, padx=6)
-        ttk.Checkbutton(top, text="자세히", variable=self.detail, command=self.rerender).pack(side=tk.RIGHT, padx=6)
+        ttk.Checkbutton(top, text="자세히 (F8)", variable=self.detail, command=self.rerender).pack(side=tk.RIGHT, padx=6)
         self.stop_btn = ttk.Button(top, text="■ 작업 중지 (시험 등)", command=self.stop_job, state=tk.DISABLED)
         self.stop_btn.pack(side=tk.RIGHT, padx=6)
         self.text_out = self._text(f)
@@ -574,7 +574,7 @@ class App:
         ttk.Button(bar, text="지우기", command=self.clear_out).pack(side=tk.RIGHT, padx=4)
         ttk.Button(bar, text="■ 작업 중지 (시험 등)", command=self.stop_job).pack(side=tk.RIGHT, padx=4)
         ttk.Button(bar, text="■ 알림 중지 (F6)", style="Big.TButton", command=self.stop_alert).pack(side=tk.RIGHT, padx=10)
-        ttk.Checkbutton(bar, text="자세히", variable=self.detail, command=self.rerender).pack(side=tk.RIGHT, padx=8)
+        ttk.Checkbutton(bar, text="자세히 (F8)", variable=self.detail, command=self.rerender).pack(side=tk.RIGHT, padx=8)
         t = self._text(w)
         t.configure(font=(self.mono[0], self.mono[1] + 2))
         self._render(t)
@@ -703,7 +703,7 @@ class App:
         ttk.Button(g, text="↻ 재시작", command=self.restart_alert).pack(side=tk.LEFT, padx=4)
         ttk.Button(g, text="알림 로그 보기", command=lambda: self.open_log("alert.log")).pack(side=tk.LEFT, padx=16)
         ttk.Label(g, text="시작 = 영웅문 자동 로그인 → 알림. 창 없이 따로 돌아 제어판을 닫아도 계속 돕니다.\n"
-                          "단축키: 제어판에서 F5 시작 / F6 중지 / F7 로그 크게 보기,\n"
+                          "단축키: 제어판에서 F5 시작 / F6 중지 / F7 로그 크게 보기 / F8 로그 간단히·자세히,\n"
                           "어디서나 Ctrl+Alt+F5 시작 / Ctrl+Alt+F6 중지", foreground="#555").pack(side=tk.LEFT, padx=10)
 
         g2 = ttk.LabelFrame(f, text="영웅문", padding=10)
@@ -1582,6 +1582,11 @@ class App:
         w.bind("<F5>", lambda e: self.morning_check())
         w.bind("<F6>", lambda e: self.stop_alert())
         w.bind("<F7>", lambda e: self.big_log())
+        w.bind("<F8>", lambda e: self.toggle_detail())
+
+    def toggle_detail(self):
+        self.detail.set(not self.detail.get())
+        self.rerender()
 
     def _global_hotkeys(self):
         """어느 창에 있든 Ctrl+Alt+F5 시작 / Ctrl+Alt+F6 중지 (Windows RegisterHotKey).
