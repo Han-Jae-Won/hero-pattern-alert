@@ -1038,8 +1038,8 @@ class App:
         ttk.Button(r1b, text="KRX 계정", command=lambda: self.console("krx_login.bat")).pack(side=tk.LEFT, padx=4)
         self.s_res = ttk.Treeview(g1, columns=("code", "name", "pct", "price", "note"), show="headings", height=5,
                                   selectmode="extended")
-        for c, t, w in (("code", "코드", 64), ("name", "종목명", 110), ("pct", "등락률", 64), ("price", "현재가", 72),
-                        ("note", "급등일·눌림", 170)):
+        for c, t, w in (("code", "코드", 60), ("name", "종목명", 100), ("pct", "등락률", 60), ("price", "현재가", 68),
+                        ("note", "급등일·눌림·거래량", 300)):
             self.s_res.heading(c, text=t)
             self.s_res.column(c, width=w, anchor="w" if c in ("name", "note") else "e" if c == "price" else "center")
         self.s_res.pack(fill=tk.BOTH, expand=True, pady=4)
@@ -1164,7 +1164,10 @@ class App:
         self.s_res.delete(*self.s_res.get_children())
         self.s_found, self.s_found_day = [], ""
         self.out(f"눌림목 조회 중 ({qday} 기준 최근 {p['days']}거래일, {pct:g}% 이상 급등 뒤 고가 대비 "
-                 f"{p['drop_min']:g}~{p['drop_max']:g}% 하락, 급등 전 종가 위). KRX 에서 {p['days']}일치 받는 중…\n", "dim")
+                 f"{p['drop_min']:g}~{p['drop_max']:g}% 하락, 급등 전 종가 위"
+                 + (f", 급등일 거래량 {p['vol_mult']:g}배↑" if p["vol_mult"] > 0 else "")
+                 + (f", 조정 거래량 {p['vol_dry'] * 100:g}%↓" if p["vol_dry"] > 0 else "")
+                 + f"). KRX 에서 {p['days']}일치 받는 중…\n", "dim")
 
         def work():
             try:
@@ -1175,14 +1178,14 @@ class App:
         threading.Thread(target=work, daemon=True).start()
 
     def _show_surge(self, lst: list[dict], pct: float, qday: str = "", src: str = ""):
+        import stock_db
         self.s_found, self.s_found_day = lst, qday
         self.s_res.delete(*self.s_res.get_children())
         for x in lst:
-            note = (f"{x['surge_day'][5:]} 뒤 {x['after']}일, 고가 대비 -{x['drop']:.1f}%" if "drop" in x
-                    else qday)
+            note = (f"{x['surge_day'][5:]} 뒤 {x['after']}일, 고가 -{x['drop']:.1f}%, {stock_db.vol_text(x)}"
+                    if "drop" in x else qday)
             price = f"{x['close']:,}" if x.get("close") else ""
             self.s_res.insert("", tk.END, iid=x["code"], values=(x["code"], x["name"], f"{x['pct']:+.2f}%", price, note))
-        import stock_db
         extra = ", ".join(stock_db.LAST_FILTER)
         self.out(f"{qday or '최근'} {pct:g}% 이상 급등 {len(lst)}종목 (출처 {src}, 스팩·ETF·우선주 뺌"
                  + (f", {extra}" if extra else "") + "). "

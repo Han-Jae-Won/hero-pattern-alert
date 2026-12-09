@@ -154,7 +154,7 @@ class StockDB:
                     code, name, pct, mk = it.get("code"), it.get("name", ""), it.get("pct"), it.get("market", "")
                     rd = it.get("surge_day") or it.get("ref_day") or ref_day
                     if it.get("drop") is not None:
-                        mm = f"고가 {it.get('high', 0):,}→{it.get('close', 0):,} -{it['drop']}%"
+                        mm = f"고가 {it.get('high', 0):,}→{it.get('close', 0):,} -{it['drop']}% {vol_text(it)}".strip()
                 else:
                     code, name = it[0], (it[1] if len(it) > 1 else "")
                     pct, mk = None, ""
@@ -379,7 +379,11 @@ def pb_cfg(cfg: dict | None) -> dict:
             "surge_pct": float(p.get("surge_pct") or scfg(cfg).get("surge_pct") or 15),
             "drop_min": float(p.get("drop_min", 5)), "drop_max": float(p.get("drop_max", 25)),
             "keep_base": p.get("keep_base", True) is not False,
-            "min_days_after": int(p.get("min_days_after", 1))}
+            "min_days_after": int(p.get("min_days_after", 1)),
+            # 거래량: 급등일 거래량이 급등 전 base_days 일 평균의 vol_mult 배 이상 (0 = 안 봄)
+            "vol_mult": float(p.get("vol_mult", 2.0) or 0), "base_days": max(int(p.get("base_days", 5) or 5), 1),
+            # 거래량: 급등 뒤 조정 기간 하루 평균 거래량이 급등일의 vol_dry 배 이하 (0 = 안 봄)
+            "vol_dry": float(p.get("vol_dry", 0.5) or 0)}
 
 
 def find_pullback(cfg: dict | None = None, end_day: str | None = None, **over) -> list[dict]:
@@ -401,7 +405,8 @@ def find_pullback(cfg: dict | None = None, end_day: str | None = None, **over) -
     days: list[tuple[str, dict]] = []       # 최신 → 과거, (날짜, {시장: DataFrame})
     tries = 0
     try:
-        while len(days) < p["days"] and tries < p["days"] + 15:
+        need = p["days"] + (p["base_days"] if p["vol_mult"] > 0 else 0)   # 급등 전 평균 거래량용 며칠 더
+        while len(days) < need and tries < need + 15:
             tries += 1
             frames = {mk: stock.get_market_ohlcv(d.strftime("%Y%m%d"), market=mk) for mk in markets}
             if any(f is not None and not f.empty and float(f["종가"].sum()) > 0 for f in frames.values()):
@@ -413,9 +418,10 @@ def find_pullback(cfg: dict | None = None, end_day: str | None = None, **over) -
         raise SurgeError("KRX 시세를 하나도 못 받았습니다")
     days.reverse()                          # 과거 → 최신
     last_day = days[-1][0]
+    window = {d_ for d_, _ in days[-p["days"]:]}     # 급등일을 찾는 최근 N거래일
     out = []
     for mk in markets:
-        series: dict[str, list] = {}        # code → [(day, 시가, 고가, 종가, 등락률)]
+        series: dict[str, list] = {}        # code → [(day, 시가, 고가, 종가, 등락률, 거래량)]
         for day, frames in days:
             f = frames.get(mk)
             if f is None or f.empty:
@@ -423,12 +429,13 @@ def find_pullback(cfg: dict | None = None, end_day: str | None = None, **over) -
             for code, r in f.iterrows():
                 if float(r["종가"]) > 0:
                     series.setdefault(str(code), []).append((day, float(r["시가"]), float(r["고가"]),
-                                                             float(r["종가"]), float(r["등락률"])))
+                                                             float(r["종가"]), float(r["등락률"]),
+                                                             float(r.get("거래량", 0) or 0)))
         for code, rows in series.items():
             if rows[-1][0] != last_day:
                 continue
             # 가장 최근 급등일 (그 뒤로 min_days_after 이상 지나야 눌림)
-            idx = [i for i, r in enumerate(rows) if r[4] >= p["surge_pct"]]
+            idx = [i for i, r in enumerate(rows) if r[4] >= p["surge_pct"] and r[0] in window]
             if not idx:
                 continue
             i = idx[-1]
@@ -443,8 +450,20 @@ def find_pullback(cfg: dict | None = None, end_day: str | None = None, **over) -
                 continue
             if p["keep_base"] and close <= base:
                 continue
+            # 거래량: 급등일에 크게 늘고(vol_mult), 조정 기간엔 줄어야(vol_dry) 눌림목
+            sv = rows[i][5]
+            prev = [r[5] for r in rows[max(0, i - p["base_days"]):i] if r[5] > 0]
+            mult = sv / (sum(prev) / len(prev)) if prev and sv > 0 else None
+            if p["vol_mult"] > 0 and mult is not None and mult < p["vol_mult"]:
+                continue
+            aft = [r[5] for r in rows[i + 1:]]
+            dry = (sum(aft) / len(aft)) / sv if aft and sv > 0 else None
+            if p["vol_dry"] > 0 and dry is not None and dry > p["vol_dry"]:
+                continue
             out.append(dict(code=norm_code(code), name="", pct=round(rows[i][4], 2), surge_day=rows[i][0],
-                            high=int(high), close=int(close), drop=round(drop, 1), after=after, market=mk))
+                            high=int(high), close=int(close), drop=round(drop, 1), after=after, market=mk,
+                            vol_mult=None if mult is None else round(mult, 1),
+                            vol_dry=None if dry is None else round(dry * 100)))
     sc = scfg(cfg)
     for x in out:
         try:
@@ -453,6 +472,16 @@ def find_pullback(cfg: dict | None = None, end_day: str | None = None, **over) -
             pass
     out = quality_filter([x for x in out if not _skip(x, sc)], cfg, last_day)
     return sorted(out, key=lambda x: (x["surge_day"], x["pct"]), reverse=True)
+
+
+def vol_text(x: dict) -> str:
+    """'거래량 급등일 3.2배, 조정 38%' (급등 전 평균 대비 / 급등일 대비 조정 기간 평균)."""
+    parts = []
+    if x.get("vol_mult") is not None:
+        parts.append(f"급등일 {x['vol_mult']:g}배")
+    if x.get("vol_dry") is not None:
+        parts.append(f"조정 {x['vol_dry']}%")
+    return ("거래량 " + ", ".join(parts)) if parts else ""
 
 
 def find_surge(day: str, cfg: dict | None = None, min_pct: float | None = None,
@@ -728,7 +757,7 @@ def main(argv=None) -> int:
                   + (f"  뺀 종목: {', '.join(LAST_FILTER)}" if LAST_FILTER else ""))
             for x in lst:
                 print(f"  {x['code']} {x['name']:12s} {x['surge_day']} {x['pct']:+.1f}%  고가 {x['high']:,} → "
-                      f"{x['close']:,} (-{x['drop']:.1f}%, {x['after']}일 지남)")
+                      f"{x['close']:,} (-{x['drop']:.1f}%, {x['after']}일 지남)  {vol_text(x)}")
             if a.add:
                 to = (next_weekday(dt.date.today()).isoformat() if str(a.to).lower() == "next" else norm_day(a.to))
                 n, o = db.add(to, lst, how="pullback", ref_day=lst[0]["surge_day"] if lst else "")
