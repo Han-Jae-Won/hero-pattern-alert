@@ -383,7 +383,11 @@ def pb_cfg(cfg: dict | None) -> dict:
             # 거래량: 급등일 거래량이 급등 전 base_days 일 평균의 vol_mult 배 이상 (0 = 안 봄)
             "vol_mult": float(p.get("vol_mult", 2.0) or 0), "base_days": max(int(p.get("base_days", 5) or 5), 1),
             # 거래량: 급등 뒤 조정 기간 하루 평균 거래량이 급등일의 vol_dry 배 이하 (0 = 안 봄)
-            "vol_dry": float(p.get("vol_dry", 0.5) or 0)}
+            "vol_dry": float(p.get("vol_dry", 0.5) or 0),
+            # OBV: 급등으로 늘어난 OBV(급등 전날 → 급등 뒤 최고)를 지금 obv_keep 비율 이상 유지 (0 = 안 봄)
+            "obv_keep": float(p.get("obv_keep", 0.8) or 0),
+            # OBV: 급등 다음 날부터 지금까지 OBV 직선(회귀) 기울기가 0 이상 = 조정 중에도 매집 유지 (false = 안 봄)
+            "obv_slope": p.get("obv_slope", True) is not False}
 
 
 def find_pullback(cfg: dict | None = None, end_day: str | None = None, **over) -> list[dict]:
@@ -405,7 +409,7 @@ def find_pullback(cfg: dict | None = None, end_day: str | None = None, **over) -
     days: list[tuple[str, dict]] = []       # 최신 → 과거, (날짜, {시장: DataFrame})
     tries = 0
     try:
-        need = p["days"] + (p["base_days"] if p["vol_mult"] > 0 else 0)   # 급등 전 평균 거래량용 며칠 더
+        need = p["days"] + p["base_days"]       # 급등 전 평균 거래량·OBV 시작용으로 며칠 더
         while len(days) < need and tries < need + 15:
             tries += 1
             frames = {mk: stock.get_market_ohlcv(d.strftime("%Y%m%d"), market=mk) for mk in markets}
@@ -460,10 +464,31 @@ def find_pullback(cfg: dict | None = None, end_day: str | None = None, **over) -
             dry = (sum(aft) / len(aft)) / sv if aft and sv > 0 else None
             if p["vol_dry"] > 0 and dry is not None and dry > p["vol_dry"]:
                 continue
+            # OBV (받은 기간 처음을 0 으로): 오르면 +거래량, 내리면 -거래량
+            obv = [0.0]
+            for k in range(1, len(rows)):
+                ch = rows[k][3] - rows[k - 1][3]
+                obv.append(obv[-1] + (rows[k][5] if ch > 0 else -rows[k][5] if ch < 0 else 0))
+            o0 = obv[i - 1] if i > 0 else obv[i] - sv          # 급등 전날 OBV
+            gain = max(obv[i:]) - o0
+            keep = (obv[-1] - o0) / gain if gain > 0 else None
+            if p["obv_keep"] > 0 and keep is not None and keep < p["obv_keep"]:
+                continue
+            ys = obv[i + 1:]
+            slope = None
+            if len(ys) >= 2 and sv > 0:
+                n = len(ys)
+                mx, my = (n - 1) / 2, sum(ys) / n
+                slope = sum((k - mx) * (y - my) for k, y in enumerate(ys)) / sum((k - mx) ** 2 for k in range(n))
+                slope = slope / sv * 100          # 하루 기울기, 급등일 거래량 대비 %
+            if p["obv_slope"] and slope is not None and slope < 0:
+                continue
             out.append(dict(code=norm_code(code), name="", pct=round(rows[i][4], 2), surge_day=rows[i][0],
                             high=int(high), close=int(close), drop=round(drop, 1), after=after, market=mk,
                             vol_mult=None if mult is None else round(mult, 1),
-                            vol_dry=None if dry is None else round(dry * 100)))
+                            vol_dry=None if dry is None else round(dry * 100),
+                            obv_keep=None if keep is None else round(keep * 100),
+                            obv_slope=None if slope is None else round(slope, 1)))
     sc = scfg(cfg)
     for x in out:
         try:
@@ -481,7 +506,13 @@ def vol_text(x: dict) -> str:
         parts.append(f"급등일 {x['vol_mult']:g}배")
     if x.get("vol_dry") is not None:
         parts.append(f"조정 {x['vol_dry']}%")
-    return ("거래량 " + ", ".join(parts)) if parts else ""
+    s = ("거래량 " + ", ".join(parts)) if parts else ""
+    o = []
+    if x.get("obv_keep") is not None:
+        o.append(f"유지 {x['obv_keep']}%")
+    if x.get("obv_slope") is not None:
+        o.append(f"기울기 {x['obv_slope']:+g}")
+    return (s + (" / " if s and o else "") + ("OBV " + ", ".join(o) if o else "")).strip()
 
 
 def find_surge(day: str, cfg: dict | None = None, min_pct: float | None = None,

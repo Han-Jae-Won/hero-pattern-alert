@@ -1039,7 +1039,7 @@ class App:
         self.s_res = ttk.Treeview(g1, columns=("code", "name", "pct", "price", "note"), show="headings", height=5,
                                   selectmode="extended")
         for c, t, w in (("code", "코드", 60), ("name", "종목명", 100), ("pct", "등락률", 60), ("price", "현재가", 68),
-                        ("note", "급등일·눌림·거래량", 300)):
+                        ("note", "급등일·눌림·거래량·OBV", 380)):
             self.s_res.heading(c, text=t)
             self.s_res.column(c, width=w, anchor="w" if c in ("name", "note") else "e" if c == "price" else "center")
         self.s_res.pack(fill=tk.BOTH, expand=True, pady=4)
@@ -1167,6 +1167,8 @@ class App:
                  f"{p['drop_min']:g}~{p['drop_max']:g}% 하락, 급등 전 종가 위"
                  + (f", 급등일 거래량 {p['vol_mult']:g}배↑" if p["vol_mult"] > 0 else "")
                  + (f", 조정 거래량 {p['vol_dry'] * 100:g}%↓" if p["vol_dry"] > 0 else "")
+                 + (f", OBV 유지 {p['obv_keep'] * 100:g}%↑" if p["obv_keep"] > 0 else "")
+                 + (", OBV 기울기 0↑" if p["obv_slope"] else "")
                  + f"). KRX 에서 {p['days']}일치 받는 중…\n", "dim")
 
         def work():

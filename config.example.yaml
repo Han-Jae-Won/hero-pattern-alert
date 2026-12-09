@@ -197,6 +197,8 @@ stock_db:
     vol_mult: 2.0         # 거래량: 급등일 거래량이 급등 전 base_days 일 평균의 이 배수 이상 (0 = 안 봄)
     base_days: 5
     vol_dry: 0.5          # 거래량: 급등 뒤 조정 기간 하루 평균이 급등일 거래량의 이 비율 이하 (0 = 안 봄)
+    obv_keep: 0.8         # OBV: 급등으로 늘어난 OBV(급등 전날→급등 뒤 최고)를 지금 이 비율 이상 유지 (0 = 안 봄)
+    obv_slope: true       # OBV: 급등 다음 날부터 지금까지 OBV 회귀 기울기 0 이상 (false = 안 봄)
   # 우선주 빼기
   exclude_preferred: true
   # 이름에 이 글자가 있으면 빼기 (스팩·ETF·ETN)
