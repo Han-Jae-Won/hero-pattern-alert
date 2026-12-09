@@ -159,7 +159,7 @@ def main(argv=None):
     if main_w and cfg.get("chart_maximize", True):
         win.maximize(main_w)
     if moved:
-        log.info("영웅문을 %d번 모니터로 옮김", mon)
+        log.debug("영웅문을 %d번 모니터로 옮김", mon)
 
     # 2) 조건검색 창
     log.info("[2/5] 조건검색 창 %s", cond_kw)
@@ -184,7 +184,7 @@ def main(argv=None):
         return finish(cfg, a, steps, 1)
     if mon and win.move_to_monitor(h_chart, mon):     # 차트가 따로 뜬 창이면 그것도 옮김
         moved = True
-        log.info("차트를 %d번 모니터로 옮김", mon)
+        log.debug("차트를 %d번 모니터로 옮김", mon)
     win.bring_to_front(h_chart)
     if cfg.get("chart_maximize", True):
         win.maximize(h_chart)
@@ -198,13 +198,13 @@ def main(argv=None):
                  (", 전체창" if cfg.get("chart_maximize", True) else ""))
 
     # 4) 멀티 모니터 점검 (캡처 전에 창 위치 기록)
-    log.info("[4/5] 모니터·창 위치 점검")
+    log.debug("[4/5] 모니터·창 위치 점검")
     marks = {"차트 " + chart_kw: h_chart}
     if use_cond:
         marks["조건검색 " + cond_kw] = win.find_chart_window(cond_kw)
     rep = monitor_report(cfg, marks)
     for line in rep:
-        log.info("  %s", line)
+        log.debug("  %s", line)
     try:
         img = win.capture_screen(h_chart)
         img.save(root / "full_test_chart.png")
@@ -215,7 +215,8 @@ def main(argv=None):
                      ("" if n >= 2 else " ⚠ (가격·지표 패널을 못 나눔, captures\\full_test_chart.png 확인)"))
     except Exception as e:
         steps.append(f"4 화면 점검: ❌ 차트 캡처 실패 {e}")
-    steps += ["   " + x for x in rep]
+    # 모니터·배율·창 위치 줄은 점검만(--check) 일 때만 요약에 넣고, 평소엔 경고(⚠)만
+    steps += ["   " + x for x in rep if a.check or "⚠" in x]
 
     if a.check:
         steps.append("5 판정·알림: 건너뜀 (--check)")

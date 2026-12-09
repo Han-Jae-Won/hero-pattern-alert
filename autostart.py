@@ -322,7 +322,7 @@ def login(cfg: dict, method: str | None = None) -> bool:
     time.sleep(2)                       # 로그인 창이 다 그려질 때까지
     mon = win.pick_monitor(cfg.get("chart_monitor", "auto"))
     if mon and win.center_on_monitor(h, mon):   # 로그인 창도 영웅문을 둘 모니터로
-        log.info("로그인 창을 %d번 모니터로 옮김", mon)
+        log.debug("로그인 창을 %d번 모니터로 옮김", mon)
         time.sleep(0.5)
     enter_login(h, c, a, str(method or a.get("login_method", "auto")))
     log.info("로그인 입력 완료, 차트 창(%s)이 뜨기를 기다립니다 (최대 %d초)...",
@@ -334,7 +334,7 @@ def login(cfg: dict, method: str | None = None) -> bool:
         try:                            # 본창도 같은 모니터로 옮겨 전체창
             main_w = win.find_main_window(cfg, [cfg["window_keyword"]])
             if main_w and mon and win.move_to_monitor(main_w, mon):
-                log.info("영웅문 본창을 %d번 모니터로 옮김", mon)
+                log.debug("영웅문 본창을 %d번 모니터로 옮김", mon)
             if main_w and cfg.get("chart_maximize", True):
                 win.maximize(main_w)
         except Exception as e:

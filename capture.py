@@ -295,7 +295,7 @@ def run_round(cfg, items, bar_label: str | None = None, collect: list | None = N
         return False
     mon = win.pick_monitor(cfg.get("chart_monitor", "auto"))
     if mon and win.move_to_monitor(hwnd, mon):
-        log.info("영웅문을 %d번 모니터로 옮겼습니다", mon)
+        log.debug("영웅문을 %d번 모니터로 옮겼습니다", mon)
     win.bring_to_front(hwnd)
     if cfg.get("chart_maximize", True):
         win.maximize(hwnd)      # 차트 창을 전체창으로 (조건검색 창을 읽은 뒤에도 다시 전체창)
