@@ -342,9 +342,12 @@ class App:
         self._tab_settings()
         self._tab_tools()
         self._tab_logs()
-        pane.add(self._output_frame(pane), minsize=220, height=400, stretch="never")
+        pane.add(self._output_frame(pane), minsize=220, height=400, stretch="always")   # 최대화하면 같이 커짐
 
         root.protocol("WM_DELETE_WINDOW", self.on_close)
+        self._mon = None            # 최대화 전 창이 있던 모니터 (최대화를 그 모니터에서 하도록)
+        self._last_state = "normal"
+        root.bind("<Configure>", self._on_configure, add="+")
         root.after(100, self.pump)
         root.after(500, self.refresh_status)
         root.after(1000, self.tail_tick)
@@ -1485,6 +1488,48 @@ class App:
             self.follow.set(False)
 
     # ---------------------------------------------------------- 닫기
+    # ---------------------------------------------------------- 최대화를 지금 모니터에서
+    def _hwnd(self):
+        import ctypes
+        return ctypes.windll.user32.GetParent(self.root.winfo_id()) or self.root.winfo_id()
+
+    def _monitor_work(self, hwnd):
+        """창이 걸친 모니터의 작업 영역 (l, t, r, b) 와 모니터 핸들."""
+        import ctypes
+        from ctypes import wintypes
+
+        class MI(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
+                        ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
+        u = ctypes.windll.user32
+        u.MonitorFromWindow.restype = ctypes.c_void_p
+        hm = u.MonitorFromWindow(wintypes.HWND(hwnd), 2)      # MONITOR_DEFAULTTONEAREST
+        mi = MI()
+        mi.cbSize = ctypes.sizeof(MI)
+        u.GetMonitorInfoW(ctypes.c_void_p(hm), ctypes.byref(mi))
+        r = mi.rcWork
+        return hm, (r.left, r.top, r.right, r.bottom)
+
+    def _on_configure(self, event):
+        if event.widget is not self.root or not WIN:
+            return
+        try:
+            state = self.root.state()
+            if state == "normal":
+                self._mon = self._monitor_work(self._hwnd())
+            elif state == "zoomed" and self._last_state != "zoomed" and self._mon:
+                hm, _ = self._monitor_work(self._hwnd())
+                if hm != self._mon[0]:              # 다른 모니터에서 최대화됨 → 원래 모니터로 옮겨 다시 최대화
+                    l, t, r, b = self._mon[1]
+                    self.root.state("normal")
+                    self.root.geometry(f"+{l + 20}+{t + 20}")
+                    self.root.update_idletasks()
+                    self.root.state("zoomed")
+                    state = "zoomed"
+            self._last_state = state
+        except Exception:
+            pass
+
     def on_close(self):
         if self.job and self.job.poll() is None:
             if not messagebox.askyesno("닫기", f"'{self.job_name}' 이(가) 실행 중입니다.\n중지하고 닫을까요?"):
