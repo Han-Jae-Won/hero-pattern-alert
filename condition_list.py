@@ -441,7 +441,8 @@ def run_search(win, hwnd, cfg: dict, name=None, idx: int = 0, use_offset: bool =
     pts: list[tuple[int, int, str]] = []
     _click0 = win.click
     _win0 = win          # 아래에서 win 을 _W 로 바꾸므로 원래 모듈을 따로 잡아 둠 (안 그러면 무한 재귀)
-    dbl = bool(c.get("double_click", False))
+    # 내조건식 목록은 한 번 누르면 골라지기만 하고, 두 번 눌러야 그 조건식을 불러옴 (12-09 실PC: 한 번 누르면 두 조건식 결과가 같았음)
+    dbl = c.get("double_click", True) is not False
 
     class _W:            # 누른 자리 기록용
         def __getattr__(self, k):
@@ -497,6 +498,9 @@ def run_search(win, hwnd, cfg: dict, name=None, idx: int = 0, use_offset: bool =
                             and HANGUL.search(ln[0]) and ln[0] not in NAME_SKIP], key=lambda ln: ln[2])
         if len(first) > idx:
             win.click(l + int(first[idx][1]), t + int(first[idx][2]))
+            if dbl:
+                time.sleep(0.1)
+                win.click(l + int(first[idx][1]), t + int(first[idx][2]))
             msg.append(f"내조건식 {idx + 1}번째 조건식 '{first[idx][0]}' 클릭")
         elif idx > 0:
             msg.append(f"내조건식 {idx + 1}번째 조건식을 못 찾음 (조건식이 {len(first)}개)")
@@ -751,6 +755,9 @@ def load_condition_items(cfg: dict, chart_hwnd=None) -> list[tuple[str, str]]:
         got = _read_results(win, hwnd, cfg, root, "" if i == 0 else f"_{i + 1}")
         have = {cd for cd, _ in items}
         add = [(cd, n) for cd, n in got if cd not in have]
+        if i > 0 and got and not add:
+            log.warning("%d번째 조건식 결과가 앞 조건식과 똑같습니다 → 조건식이 안 바뀌었을 수 있음 (그림 condition_clicks_%d.png)",
+                        i + 1, i + 1)
         if i > 0:
             log.info("%d번째 조건식에서 %d종목 (겹치지 않는 새 종목 %d개)", i + 1, len(got), len(add))
         items += add

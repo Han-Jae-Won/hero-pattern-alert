@@ -148,7 +148,7 @@ def _set_clipboard(text: str) -> bool:
         return False
 
 
-def type_code(hwnd, offset, code: str, press_enter: bool = True, method: str = "type"):
+def type_code(hwnd, offset, code: str, press_enter: bool = True, method: str = "slow"):
     """차트 창의 종목코드 입력칸을 클릭하고 코드를 입력.
     method: type = 빠르게 입력(기본) / slow = 한 글자씩 천천히 / paste = 클립보드 붙여넣기"""
     l, t, _, _ = window_rect(hwnd)
@@ -165,8 +165,8 @@ def type_code(hwnd, offset, code: str, press_enter: bool = True, method: str = "
     elif method in ("slow", "paste"):
         for ch in code:
             pyautogui.press(ch)
-            time.sleep(0.15)
-        time.sleep(0.3)
+            time.sleep(0.12)
+        time.sleep(0.2)
     else:
         pyautogui.typewrite(code, interval=0.05)
     if press_enter:
