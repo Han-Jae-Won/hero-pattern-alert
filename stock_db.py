@@ -509,10 +509,10 @@ def _int(v) -> int | None:
 
 
 def fcfg(cfg: dict | None) -> dict:
-    """조회 결과에서 뺄 종목 (config stock_db.filters). 기본: 관리종목·1,000원 미만·적자(EPS<0) 빼기."""
+    """조회 결과에서 뺄 종목 (config stock_db.filters). 기본: 관리종목·2,000원 미만·적자(EPS<0) 빼기."""
     f = scfg(cfg).get("filters") or {}
     return {"managed": f.get("exclude_managed", True) is not False,
-            "min_price": int(f.get("min_price", 1000) or 0),
+            "min_price": int(f.get("min_price", 2000) or 0),
             "deficit": f.get("exclude_deficit", True) is not False,
             "apply_to_surge": f.get("apply_to_surge", True) is not False}
 
@@ -710,7 +710,8 @@ def main(argv=None) -> int:
             print(f"{day} {pct:g}% 이상 급등 {len(lst)}종목 (출처 {used})"
                   + (f"  뺀 종목: {', '.join(LAST_FILTER)}" if LAST_FILTER else ""))
             for x in lst:
-                print(f"  {x['code']} {x['name']:12s} {x['pct']:+.2f}%  {x.get('market', '')}")
+                print(f"  {x['code']} {x['name']:12s} {x['pct']:+.2f}%  "
+                      f"{(format(x['close'], ',') + '원') if x.get('close') else '-':>10s}  {x.get('market', '')}")
             if a.add:
                 to = (next_weekday(dt.date.fromisoformat(day)).isoformat() if str(a.to).lower() == "next"
                       else norm_day(a.to) if a.to else day)

@@ -182,7 +182,7 @@ stock_db:
   # 급등·눌림목 조회 결과에서 뺄 종목 (각각 끄려면 false / 0)
   filters:
     exclude_managed: true   # 관리종목 (네이버 증권 관리종목 목록)
-    min_price: 1000         # 이 가격(원) 미만 종가 빼기. 0 = 안 뺌
+    min_price: 2000         # 이 가격(원) 미만 종가 빼기. 0 = 안 뺌
     exclude_deficit: true   # 적자 (KRX 기본 지표 EPS < 0 = 최근 결산 순손실, KRX 계정 필요)
     apply_to_surge: true    # 급등 조회에도 적용 (false 면 눌림목만)
   # 눌림목 조회 (제어판 [눌림목 조회] / python stock_db.py pullback, KRX 계정 필요)
