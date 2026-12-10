@@ -36,6 +36,8 @@ from tkinter import filedialog, messagebox, ttk
 BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE))
 CFG_PATH = BASE / "config.yaml"
+START_FLAG = BASE / "gui_start.flag"     # gui.bat start 가 만들면 제어판이 알림 시작 (alert_start.sh)
+START_DONE = BASE / "gui_start.done"
 
 WIN = sys.platform == "win32"
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -478,6 +480,7 @@ class App:
         root.after(500, self.refresh_status)
         root.after(1000, self.tail_tick)
         root.after(1500, self.alert_tick)
+        root.after(1200, self.start_flag_tick)
         self._bind_keys(root)
         self._global_hotkeys()
         if not is_admin() and WIN:
@@ -1877,6 +1880,20 @@ class App:
             self.out("[Ctrl+Alt+F6] 알림 중지\n", "head")
             self.stop_alert(confirm=False)
 
+    def start_flag_tick(self):
+        """alert_start.sh / alert_start.bat (= gui.bat start) 가 남긴 표시 파일이 있으면 바로 알림 시작 (F5 와 같음).
+        제어판이 이미 열려 있어도 이 표시를 보고 시작한다."""
+        try:
+            if START_FLAG.exists():
+                age = time.time() - START_FLAG.stat().st_mtime
+                START_FLAG.replace(START_DONE)       # 늦게 뜬 두 번째 제어판이 '이미 열림' 창을 안 띄우게 남김
+                if age < 180:                        # 오래된 표시(예: 실패하고 남은 것)는 무시
+                    self.out("바깥에서 '알림 시작' 요청 → 영웅문 로그인 → 알림 시작\n", "star")
+                    self.morning_check()
+        except Exception as e:
+            self.out(f"시작 요청 처리 실패: {e}\n", "err")
+        self.root.after(1000, self.start_flag_tick)
+
     def alert_tick(self):
         """알림이 돌고 있으면 alert.log 새 줄을 실행 출력 칸(과 크게 보기 창)에 이어 붙인다."""
         try:
@@ -2009,6 +2026,11 @@ def main():
         root.destroy()
         return
     if not single_instance():
+        try:                                         # 열려 있는 제어판이 표시를 보고 알림을 시작함
+            if START_FLAG.exists() or time.time() - START_DONE.stat().st_mtime < 60:
+                return
+        except OSError:
+            pass
         messagebox.showinfo("패턴 알림 제어판", "제어판이 이미 열려 있습니다 (작업 표시줄 확인).")
         return
     root.deiconify()
