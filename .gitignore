@@ -9,3 +9,5 @@ __pycache__/
 .env
 # 원격 제어판 연결 정보 (토큰)
 remote_gui.json
+gui_start.flag
+gui_start.done

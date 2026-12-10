@@ -1,6 +1,8 @@
 @echo off
 chcp 65001 > nul
 cd /d "%~dp0"
+rem "gui.bat start" (alert_start.sh / alert_start.bat): the panel starts the alert right away (same as F5).
+if /i "%~1"=="start" echo start> "%~dp0gui_start.flag"
 rem Control panel (GUI) for start/stop, tests, settings and logs. Runs as administrator:
 rem uses task HeroPatternGUI when registered (no UAC prompt), otherwise one UAC prompt.
 net session >nul 2>&1

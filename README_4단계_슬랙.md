@@ -504,3 +504,28 @@ VM 이 재부팅되면 Windows 로그인이 돼야 영웅문·봇이 시작됩�
 
 보안: 가상 네트워크 안에서만 열리고, 모든 요청에 토큰이 필요합니다. 정해 둔 작업(로그인·알림·시험·설정 탭 키)만 할 수 있고
 아무 명령이나 실행하지는 못합니다. 브리지(Bridged) 네트워크면 같은 회사망 다른 PC 에서도 주소가 보이니 Host-only/NAT 를 권합니다.
+
+## 15. 어느 폴더에서든 제어판 열기·알림 바로 시작 (`gui.sh` / `alert_start.sh`)
+
+| 파일 | 하는 일 |
+|---|---|
+| `gui.sh` (Git Bash) / `gui.bat` | 제어판 열기 |
+| `alert_start.sh` (Git Bash) / `alert_start.bat` | 제어판을 열고 **바로 알림 시작** (= F5: 영웅문 자동 로그인 → 알림). 제어판이 이미 열려 있으면 그 제어판이 시작 |
+
+두 sh 모두 뒤에 `pull` 을 붙이면 최신으로 받은 뒤 실행합니다 (`alert_start.sh pull`).
+스크립트가 자기 폴더로 옮겨 가서 실행하므로 **지금 있는 폴더와 상관없이** 동작합니다.
+
+### 다른 경로에서 실행하는 방법 (저장소가 `D:\prj\hero-pattern-alert` 일 때)
+1. **전체 경로로** (Git Bash): `/d/prj/hero-pattern-alert/alert_start.sh`
+   (cmd·PowerShell: `D:\prj\hero-pattern-alert\alert_start.bat`)
+2. **별칭(alias)** — Git Bash 에서 한 번:
+   ```bash
+   echo "alias hgui='/d/prj/hero-pattern-alert/gui.sh'" >> ~/.bashrc
+   echo "alias hstart='/d/prj/hero-pattern-alert/alert_start.sh'" >> ~/.bashrc
+   source ~/.bashrc
+   ```
+   이후 어디서나 `hgui`, `hstart` (`hstart pull` 도 됨).
+3. **PATH 에 폴더 추가** — `echo 'export PATH="$PATH:/d/prj/hero-pattern-alert"' >> ~/.bashrc` 후 새 창에서 `alert_start.sh`, `gui.sh`.
+4. **바탕화면·작업 표시줄** — `alert_start.bat` 바로가기를 만들어 두고 더블클릭.
+
+관리자 확인 창(UAC)을 없애려면 제어판 '자동 시작·도구' 탭에서 제어판 예약 작업(HeroPatternGUI)을 켜 두세요.
