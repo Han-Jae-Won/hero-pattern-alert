@@ -19,8 +19,10 @@
   python stock_db.py add 2026-12-08 006920 065440:이루온   직접 등록 (이름은 '코드:이름', 생략 가능)
   python stock_db.py remove 2026-12-08 006920      지우기 (코드 없이 날짜만 주면 그날 전부)
   python stock_db.py copy 2026-12-05 2026-12-08    그날 종목을 다른 날짜로 복사
-  python stock_db.py fixed                          고정 종목 보기 (날짜와 관계없이 매일, 종목 출처 fixed)
-  python stock_db.py fixed add 006920 065440:이루온  고정 종목 추가 / fixed remove 006920 지우기
+  python stock_db.py fixed                          관심종목 보기 (날짜와 관계없이 매일, 종목 출처 fixed)
+  python stock_db.py fixed add 006920 065440:이루온  관심종목 추가 / fixed remove 006920 지우기
+  python stock_db.py fixed md [파일.md]              관심종목을 MD 파일로 저장 (기본 captures/관심종목_날짜.md)
+  python stock_db.py fixed send                     관심종목 목록을 알림 채널(notify.channels)로 보내기
 
 급등 조회 출처 (stock_db.surge_source, 기본 auto)
   오늘      = 네이버 증권 상승 종목 (키 필요 없음, 장중이면 지금 기준)
@@ -60,7 +62,7 @@ CREATE TABLE IF NOT EXISTS stocks (
     UNIQUE(day, code)
 );
 CREATE INDEX IF NOT EXISTS stocks_day ON stocks(day);
--- 고정 종목: 날짜와 관계없이 매일 판정 (종목 출처 fixed)
+-- 관심종목: 날짜와 관계없이 매일 판정 (종목 출처 fixed)
 CREATE TABLE IF NOT EXISTS fixed_stocks (
     code TEXT PRIMARY KEY,      -- 종목코드 6자리
     name TEXT,
@@ -193,7 +195,7 @@ class StockDB:
             return [(r[0], r[1]) for r in c.execute(
                 "SELECT day, COUNT(*) FROM stocks GROUP BY day ORDER BY day DESC LIMIT ?", (limit,))]
 
-    # ---- 고정 종목 (날짜 무관)
+    # ---- 관심종목 (날짜 무관)
     def fixed_add(self, items, memo: str = "") -> tuple[int, int]:
         now = dt.datetime.now().isoformat(timespec="seconds")
         new = old = 0
@@ -697,8 +699,57 @@ def fixed_items(cfg: dict | None) -> list[tuple[str, str]]:
         return []
 
 
+def naver_url(code: str) -> str:
+    return f"https://finance.naver.com/item/main.naver?code={code}"
+
+
+def fixed_markdown(rows) -> str:
+    """관심종목 표 → Markdown (코드·종목명(네이버 링크)·메모·등록일)."""
+    now = dt.datetime.now()
+    out = [f"# 관심종목 ({len(rows)}개)", "", f"{now:%Y-%m-%d %H:%M} 기준 · 종목 출처 `fixed` (날짜와 관계없이 매일 판정)", ""]
+    if not rows:
+        out.append("(등록된 관심종목 없음)")
+    else:
+        out += ["| # | 코드 | 종목명 | 메모 | 등록일 |", "|---:|---|---|---|---|"]
+        for i, r in enumerate(rows, 1):
+            name = (r["name"] or "").replace("|", "/")
+            memo = (r["memo"] or "").replace("|", "/").replace("\n", " ")
+            out.append(f"| {i} | {r['code']} | [{name or r['code']}]({naver_url(r['code'])}) | {memo} | "
+                       f"{str(r['created_at'] or '')[:10]} |")
+    return "\n".join(out) + "\n"
+
+
+def fixed_text(rows) -> str:
+    """알림으로 보낼 관심종목 글 (Slack·디스코드·카카오 공통으로 쓸 수 있게 단순하게)."""
+    lines = [f"⭐ 관심종목 {len(rows)}개 ({dt.datetime.now():%m-%d %H:%M})"]
+    lines += [f"• {r['code']} {r['name'] or ''}" + (f"  ({r['memo']})" if r["memo"] else "") for r in rows]
+    if not rows:
+        lines.append("(등록된 관심종목 없음)")
+    return "\n".join(lines)
+
+
+def export_fixed_md(cfg: dict | None, path: str | Path | None = None) -> Path:
+    rows = StockDB.from_config(cfg).fixed_rows()
+    if path:
+        p = Path(path)
+    else:
+        root = BASE / ((cfg or {}).get("output_dir") or "captures")
+        p = root / f"관심종목_{dt.date.today():%Y%m%d}.md"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(fixed_markdown(rows), encoding="utf-8")
+    return p
+
+
+def send_fixed(cfg: dict) -> int:
+    """관심종목 목록을 config notify.channels 로 보낸다 (시험 알림과 같은 경로, 알림 기록에는 안 남김)."""
+    rows = StockDB.from_config(cfg).fixed_rows()
+    import quick_judge
+    quick_judge.send_sim(cfg, fixed_text(rows), None)
+    return len(rows)
+
+
 def db_items(cfg: dict | None, src: set, day: str | None = None) -> list[tuple[str, str]]:
-    """종목 출처 중 DB 쪽(db = 그 날짜 등록 종목, fixed = 고정 종목)을 합친 목록 (겹치면 한 번)."""
+    """종목 출처 중 DB 쪽(db = 그 날짜 등록 종목, fixed = 관심종목)을 합친 목록 (겹치면 한 번)."""
     out, seen = [], set()
     for code, name in (items_for_day(cfg, day) if "db" in src else []) + (fixed_items(cfg) if "fixed" in src else []):
         if code not in seen:
@@ -750,8 +801,9 @@ def main(argv=None) -> int:
     p = sub.add_parser("remove")
     p.add_argument("day")
     p.add_argument("codes", nargs="*")
-    p = sub.add_parser("fixed", help="고정 종목 (날짜 무관): fixed / fixed add 006920 / fixed remove 006920")
-    p.add_argument("action", nargs="?", choices=["list", "add", "remove"], default="list")
+    p = sub.add_parser("fixed", help="관심종목 (날짜 무관): fixed / fixed add 006920 / fixed remove 006920 / "
+                                     "fixed md [파일] / fixed send")
+    p.add_argument("action", nargs="?", choices=["list", "add", "remove", "md", "send"], default="list")
     p.add_argument("codes", nargs="*")
     p = sub.add_parser("copy")
     p.add_argument("src")
@@ -804,16 +856,23 @@ def main(argv=None) -> int:
         elif a.cmd == "remove":
             print(f"{norm_day(a.day)} {db.remove(a.day, a.codes)}종목 지움")
         elif a.cmd == "fixed":
+            if a.action == "md":
+                p = export_fixed_md(cfg, a.codes[0] if a.codes else None)
+                print(f"관심종목 {len(db.fixed_rows())}개 → {p}")
+                return 0
+            if a.action == "send":
+                print(f"관심종목 {send_fixed(cfg)}개 보내기 끝 (채널별 결과는 위 줄)")
+                return 0
             if a.action == "add":
                 n, o = db.fixed_add(fill_names([tuple((c.split(":", 1) + [""])[:2]) for c in a.codes], db))
-                print(f"고정 종목 등록: 새로 {n}, 이미 있음 {o}")
+                print(f"관심종목 등록: 새로 {n}, 이미 있음 {o}")
             elif a.action == "remove":
                 if not a.codes:
                     print("지울 종목코드를 주세요 (전부 지우기는 제어판에서)")
                     return 1
-                print(f"고정 종목 {db.fixed_remove(a.codes)}개 지움")
+                print(f"관심종목 {db.fixed_remove(a.codes)}개 지움")
             rows = db.fixed_rows()
-            print(f"고정 종목 {len(rows)}개 (날짜와 관계없이 매일, 종목 출처에 fixed)")
+            print(f"관심종목 {len(rows)}개 (날짜와 관계없이 매일, 종목 출처에 fixed)")
             for r in rows:
                 print(f"  {r['code']} {r['name'] or ''}")
         elif a.cmd == "copy":

@@ -418,7 +418,7 @@ def _condition_items(cfg: dict) -> list[tuple[str, str]]:
 def current_items(cfg: dict) -> list[tuple[str, str]]:
     """stock_source 에 따라 이번 바퀴 종목 목록.
     watchlist = watchlist.txt / condition = 영웅문 [0150] 조건검색 결과 / both = 둘 합침
-    db = 종목 DB 에 오늘 날짜로 등록한 종목 / fixed = 고정 종목(날짜 무관) (stock_db.py, 제어판 '종목 DB' 탭).
+    db = 종목 DB 에 오늘 날짜로 등록한 종목 / fixed = 관심종목(날짜 무관) (stock_db.py, 제어판 '종목 DB' 탭).
     'condition,db,fixed' 처럼 합칠 수 있음."""
     src = source_set(cfg.get("stock_source", "condition"))
     wl = load_watchlist(BASE / cfg["watchlist_file"]) if "watchlist" in src else []
@@ -510,7 +510,7 @@ def main(argv=None):
         log.info("종목 출처: %s%s", ",".join(sorted(src)), "" if src != {"watchlist"} else
                  " (조건검색 종목으로 하려면 config.yaml 의 stock_source: condition — full_test 와 같게)")
         if "fixed" in src:
-            log.info("고정 종목 %d개 (%s)", len(stock_db.fixed_items(cfg)), stock_db.db_path(cfg))
+            log.info("관심종목 %d개 (%s)", len(stock_db.fixed_items(cfg)), stock_db.db_path(cfg))
         if "db" in src:
             n_reg = len(stock_db.items_for_day(cfg))
             log.info("종목 DB 오늘(%s) 등록 %d종목 (%s)%s", dt.date.today().isoformat(), n_reg,
