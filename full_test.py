@@ -94,7 +94,7 @@ def main(argv=None):
     ap.add_argument("--check", action="store_true", help="창 열기·모니터 점검만 (캡처·판정·알림 없음)")
     ap.add_argument("--source",
                     help="종목 가져올 곳 (안 주면 config 의 test_stock_source, 비었으면 stock_source). "
-                         "condition / watchlist / both / db(종목 DB 그 날짜 종목) / fixed(고정 종목) / condition,db,fixed 처럼 합치기. "
+                         "condition / watchlist / both / db(종목 DB 그 날짜 종목) / fixed=관심종목 / condition,db,fixed 처럼 합치기. "
                          "조건검색(condition)이 없으면 조건검색 창은 열지 않음")
     ap.add_argument("--db-day", help="--source db 일 때 종목 DB 날짜 (안 주면 오늘)")
     ap.add_argument("--codes", help="쉼표로 구분한 종목코드 (조건검색 대신)")

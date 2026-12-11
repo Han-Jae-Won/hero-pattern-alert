@@ -51,7 +51,7 @@ SETTABLE = {
     "cyan_min": ("num", "하늘색 두께 기준 (0~1)"),
     "blue_bottom_min": ("num", "파란 선 바닥 기준 (0~1)"),
     "alert_threshold": ("num", "모델 점수 기준 (비우면 학습값)"),
-    "stock_source": ("word", "운영 종목 출처: watchlist / condition / both / db / fixed / condition,db,fixed"),
+    "stock_source": ("word", "운영 종목 출처: watchlist / condition / both / db / fixed(관심종목) / condition,db,fixed"),
     "test_stock_source": ("word", "시험 종목 출처 (비우면 운영과 같음)"),
     "notify.channels": ("list", "알림 채널 (예: slack,discord)"),
     "condition.read_time": ("time", "조건검색 읽는 시각 (HH:MM)"),
