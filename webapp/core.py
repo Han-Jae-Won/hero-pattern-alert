@@ -1,0 +1,273 @@
+"""눌림목 웹앱의 계산 부분: 설정 읽기, KRX 일별 시세 캐시, 종목 차트 데이터(캔들·거래량·OBV·눌림 구간).
+
+눌림목 판정 자체는 기존 stock_db.find_pullback 을 그대로 쓴다 (제어판·명령줄과 같은 결과).
+"""
+from __future__ import annotations
+
+import datetime as dt
+import pickle
+import re
+import threading
+import time
+
+import yaml
+
+import stock_db
+from stock_db import SurgeError, norm_code, pb_cfg, scfg
+
+BASE = stock_db.BASE
+CACHE_DIR = BASE / "captures" / "webapp_cache"
+KST = dt.timezone(dt.timedelta(hours=9))
+FINAL_HOUR = 16          # 이 시각(한국 시간) 뒤에는 그날 시세를 확정된 것으로 보고 캐시
+
+_LOCK = threading.Lock()  # pykrx 는 한 번에 하나씩
+_RESULTS: dict = {}       # 같은 조건 다시 조회 → 10분 동안 바로 돌려줌
+RESULT_TTL = 600
+
+
+def load_cfg() -> dict:
+    for name in ("config.yaml", "config.example.yaml"):
+        p = BASE / name
+        if p.exists():
+            with open(p, encoding="utf-8") as f:
+                return yaml.safe_load(f) or {}
+    return {}
+
+
+def wcfg(cfg: dict | None) -> dict:
+    return (cfg or {}).get("webapp") or {}
+
+
+# ------------------------------------------------------------------ KRX 일별 시세 캐시
+def _final(day: str) -> bool:
+    """그날 시세가 다 나왔는지 (지난 날짜, 또는 오늘 장 마감 정리 뒤)."""
+    now = dt.datetime.now(KST)
+    today = now.date().isoformat()
+    return day < today or (day == today and now.hour >= FINAL_HOUR)
+
+
+def _cached(fn, kind: str):
+    """pykrx 의 전 종목 하루치 함수(fn(YYYYMMDD, market=..)) 를 날짜·시장별 파일 캐시로 감싼다.
+    한 번 받은 지난 날짜는 다시 KRX 에 묻지 않아서 조건만 바꿔 다시 조회할 때 빠르다."""
+    def wrapper(*args, **kw):
+        simple = len(args) == 1 and set(kw) <= {"market"} and re.fullmatch(r"\d{8}", str(args[0]))
+        if not simple:
+            return fn(*args, **kw)
+        ymd = str(args[0])
+        day = f"{ymd[:4]}-{ymd[4:6]}-{ymd[6:]}"
+        market = str(kw.get("market", "KOSPI")).upper()
+        path = CACHE_DIR / f"{kind}_{market}_{ymd}.pkl"
+        if path.exists():
+            try:
+                with open(path, "rb") as f:
+                    return pickle.load(f)
+            except Exception:
+                path.unlink(missing_ok=True)
+        df = fn(*args, **kw)
+        ok = df is not None and not df.empty
+        if ok and kind == "ohlcv":
+            ok = float(df["종가"].sum()) > 0
+        if ok and _final(day):
+            CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".tmp")
+            with open(tmp, "wb") as f:
+                pickle.dump(df, f)
+            tmp.replace(path)
+        return df
+    wrapper.__wrapped__ = fn
+    return wrapper
+
+
+def install_cache(cfg: dict | None = None) -> bool:
+    """pykrx.stock 의 일별 전 종목 함수에 캐시를 씌운다 (stock_db 는 그대로). pykrx 가 없으면 False.
+    pykrx 는 import 할 때 KRX_ID·KRX_PW 로 로그인하므로 계정을 먼저 환경변수에 넣는다."""
+    stock_db.krx_login_env(cfg)
+    try:
+        from pykrx import stock
+    except ImportError:
+        return False
+    for name, kind in (("get_market_ohlcv", "ohlcv"), ("get_market_fundamental", "fund")):
+        fn = getattr(stock, name)
+        if not hasattr(fn, "__wrapped__"):
+            setattr(stock, name, _cached(fn, kind))
+    return True
+
+
+def clear_cache() -> int:
+    n = 0
+    if CACHE_DIR.exists():
+        for p in CACHE_DIR.glob("*.pkl"):
+            p.unlink(missing_ok=True)
+            n += 1
+    _RESULTS.clear()
+    return n
+
+
+# ------------------------------------------------------------------ 눌림목 조회
+PARAM_KEYS = ("days", "surge_pct", "drop_min", "drop_max", "keep_base", "min_days_after", "max_days_after",
+              "vol_mult", "base_days", "vol_dry", "obv_keep", "obv_slope", "obv_slope_days")
+
+
+def defaults(cfg: dict | None) -> dict:
+    p = pb_cfg(cfg)
+    return {k: p[k] for k in PARAM_KEYS}
+
+
+def search(cfg: dict | None, day: str | None, over: dict) -> dict:
+    over = {k: v for k, v in over.items() if k in PARAM_KEYS and v is not None}
+    if "days" in over:
+        over["days"] = max(1, min(int(over["days"]), 20))
+    day = stock_db.norm_day(day) if day else None
+    key = (day or dt.date.today().isoformat(), tuple(sorted(over.items())))
+    hit = _RESULTS.get(key)
+    if hit and time.time() - hit[0] < RESULT_TTL:
+        return {**hit[1], "cached": True}
+    t0 = time.time()
+    with _LOCK:
+        items = stock_db.find_pullback(cfg, day, **over)
+        notes = list(stock_db.LAST_FILTER)
+    for x in items:
+        x["summary"] = stock_db.vol_text(x)
+    params = defaults(cfg)
+    params.update(over)
+    res = {"day": day or dt.date.today().isoformat(), "params": params, "items": items, "filter_notes": notes,
+           "seconds": round(time.time() - t0, 1), "cached": False}
+    _RESULTS[key] = (time.time(), res)
+    return res
+
+
+# ------------------------------------------------------------------ 종목 차트
+def _naver_daily(code: str, count: int) -> list[dict]:
+    """네이버 증권 차트 자료 (일봉, 수정주가). 키 필요 없음."""
+    url = f"https://fchart.stock.naver.com/sise.nhn?symbol={code}&timeframe=day&count={count}&requestType=0"
+    xml = stock_db._get(url).decode("euc-kr", "replace")
+    out = []
+    for d in re.findall(r'<item data="([^"]+)"', xml):
+        p = d.split("|")
+        if len(p) < 6 or not p[0].isdigit():
+            continue
+        o, h, lo, c, v = (float(x or 0) for x in p[1:6])
+        if c <= 0:
+            continue
+        out.append(dict(time=f"{p[0][:4]}-{p[0][4:6]}-{p[0][6:8]}", open=o, high=h, low=lo, close=c, volume=v))
+    return out
+
+
+def _krx_daily(code: str, count: int, cfg: dict | None) -> list[dict]:
+    """네이버가 안 될 때: KRX(pykrx) 종목별 일봉."""
+    if not stock_db.krx_login_env(cfg):
+        raise SurgeError("KRX 계정이 없습니다")
+    from pykrx import stock
+    end = dt.date.today()
+    start = end - dt.timedelta(days=int(count * 1.6) + 20)
+    with _LOCK:
+        df = stock.get_market_ohlcv(start.strftime("%Y%m%d"), end.strftime("%Y%m%d"), code)
+    out = []
+    for idx, r in df.iterrows():
+        if float(r["종가"]) <= 0:
+            continue
+        out.append(dict(time=idx.strftime("%Y-%m-%d"), open=float(r["시가"]), high=float(r["고가"]),
+                        low=float(r["저가"]), close=float(r["종가"]), volume=float(r["거래량"])))
+    return out[-count:]
+
+
+def daily(code: str, count: int, cfg: dict | None) -> tuple[list[dict], str]:
+    errs = []
+    for src, fn in (("naver", lambda: _naver_daily(code, count)), ("krx", lambda: _krx_daily(code, count, cfg))):
+        try:
+            bars = fn()
+            if bars:
+                return bars, src
+            errs.append(f"{src}: 자료 없음")
+        except Exception as e:
+            errs.append(f"{src}: {e}")
+    raise SurgeError("일봉을 못 받았습니다 (" + "; ".join(errs) + ")")
+
+
+def obv(bars: list[dict]) -> list[float]:
+    out = [0.0]
+    for k in range(1, len(bars)):
+        ch = bars[k]["close"] - bars[k - 1]["close"]
+        v = bars[k]["volume"]
+        out.append(out[-1] + (v if ch > 0 else -v if ch < 0 else 0))
+    return out
+
+
+def pullback_zone(bars: list[dict], p: dict, surge_day: str | None = None) -> dict | None:
+    """차트에 그릴 눌림 정보. surge_day 가 없으면 최근 days 거래일 안의 마지막 급등일을 찾는다."""
+    if len(bars) < 2:
+        return None
+    pct = [None] + [(bars[k]["close"] / bars[k - 1]["close"] - 1) * 100 for k in range(1, len(bars))]
+    i = None
+    if surge_day:
+        i = next((k for k, b in enumerate(bars) if b["time"] == surge_day), None)
+    if i is None:
+        lo = max(1, len(bars) - p["days"])
+        cand = [k for k in range(lo, len(bars)) if pct[k] is not None and pct[k] >= p["surge_pct"]]
+        if not cand:
+            return None
+        i = cand[-1]
+    if i == 0:
+        return None
+    hk = max(range(i, len(bars)), key=lambda k: bars[k]["high"])
+    high = bars[hk]["high"]
+    close = bars[-1]["close"]
+    base = bars[i - 1]["close"]
+    prev = [b["volume"] for b in bars[max(0, i - p["base_days"]):i] if b["volume"] > 0]
+    sv = bars[i]["volume"]
+    aft = [b["volume"] for b in bars[i + 1:]]
+    return {"surge_day": bars[i]["time"], "surge_pct": round(pct[i], 2), "base": base,
+            "high": high, "high_day": bars[hk]["time"], "close": close,
+            "drop": round((high - close) / high * 100, 1) if high else 0,
+            "after": len(bars) - 1 - i,
+            "zone_top": round(high * (1 - p["drop_min"] / 100)),
+            "zone_bottom": round(high * (1 - p["drop_max"] / 100)),
+            "vol_mult": round(sv / (sum(prev) / len(prev)), 1) if prev and sv else None,
+            "vol_dry": round(sum(aft) / len(aft) / sv * 100) if aft and sv else None,
+            "pullback_days": [b["time"] for b in bars[i + 1:]]}
+
+
+_NAMES: dict[str, str] = {}
+
+
+def stock_name(code: str, cfg: dict | None) -> str:
+    if code in _NAMES:
+        return _NAMES[code]
+    name = ""
+    try:
+        stock_db.krx_login_env(cfg)
+        from pykrx import stock
+        with _LOCK:
+            name = str(stock.get_market_ticker_name(code) or "")
+    except Exception:
+        pass
+    _NAMES[code] = name
+    return name
+
+
+def chart(code: str, cfg: dict | None, count: int = 120, surge_day: str | None = None,
+          over: dict | None = None) -> dict:
+    code = norm_code(code)
+    if not re.fullmatch(r"[0-9A-Z]{6}", code):
+        raise ValueError(f"종목코드가 이상합니다: {code}")
+    count = max(30, min(int(count or 120), 500))
+    p = pb_cfg(cfg)
+    p.update({k: v for k, v in (over or {}).items() if k in PARAM_KEYS and v is not None})
+    bars, src = daily(code, count, cfg)
+    ob = obv(bars)
+    return {"code": code, "name": stock_name(code, cfg), "source": src,
+            "candles": [{k: b[k] for k in ("time", "open", "high", "low", "close")} for b in bars],
+            "volume": [{"time": b["time"], "value": b["volume"],
+                        "up": k > 0 and b["close"] >= bars[k - 1]["close"]} for k, b in enumerate(bars)],
+            "obv": [{"time": b["time"], "value": ob[k]} for k, b in enumerate(bars)],
+            "pullback": pullback_zone(bars, p, surge_day)}
+
+
+def add_fixed(cfg: dict | None, items: list[dict]) -> tuple[int, int]:
+    """관심종목(fixed_stocks)에 추가: 알림 프로그램이 매일 보는 종목."""
+    db = stock_db.StockDB.from_config(cfg)
+    return db.fixed_add([(norm_code(x["code"]), str(x.get("name") or "")) for x in items], memo="웹앱 눌림목")
+
+
+def markets(cfg: dict | None) -> list[str]:
+    return [str(m).upper() for m in (scfg(cfg).get("markets") or ["KOSPI", "KOSDAQ"])]

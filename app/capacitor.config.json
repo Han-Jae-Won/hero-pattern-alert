@@ -1,0 +1,12 @@
+{
+  "appId": "kr.pullback.finder",
+  "appName": "눌림목 검색기",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "http",
+    "cleartext": true
+  },
+  "android": {
+    "allowMixedContent": true
+  }
+}

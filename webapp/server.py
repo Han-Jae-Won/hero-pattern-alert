@@ -1,0 +1,190 @@
+"""눌림목 검색기 웹 서버 (집 PC 에서 실행). 휴대폰 앱·브라우저가 여기에 접속한다.
+
+  webapp_server.bat                 실행 (처음이면 필요한 라이브러리 설치)
+  python -m webapp.server           같은 것 (저장소 폴더에서)
+  python -m webapp.server --token   접속 토큰만 다시 보기
+
+config.yaml (없으면 기본값)
+  webapp:
+    port: 8770        # 받을 포트
+    host: 0.0.0.0     # 127.0.0.1 로 두면 이 PC 에서만
+
+API (모든 /api 요청에 X-Token 헤더 필요, 응답 JSON)
+  GET  /api/ping                      연결 확인 + 기본 조건
+  GET  /api/pullback?day=&surge_pct=..  눌림목 조회 (조건을 안 주면 config 의 stock_db.pullback)
+  GET  /api/chart/{code}?count=120&surge_day=   캔들·거래량·OBV·눌림 구간
+  POST /api/fixed {"items":[{"code","name"}]}   관심종목(fixed_stocks) 등록
+  POST /api/cache/clear               받아 둔 KRX 시세 지우기
+화면은 / (webapp/static) 에서 제공.
+"""
+from __future__ import annotations
+
+import argparse
+import hmac
+import json
+import secrets
+import socket
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query, Request  # noqa: E402
+from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
+from fastapi.responses import JSONResponse  # noqa: E402
+from fastapi.staticfiles import StaticFiles  # noqa: E402
+
+from stock_db import SurgeError  # noqa: E402
+from webapp import core  # noqa: E402
+
+STATIC = Path(__file__).resolve().parent / "static"
+TOKEN_FILE = ROOT / "captures" / "webapp.json"
+
+
+def get_token() -> str:
+    """접속 토큰 (captures/webapp.json, 처음 실행 때 만듦)."""
+    try:
+        t = json.loads(TOKEN_FILE.read_text(encoding="utf-8")).get("token")
+        if t:
+            return t
+    except Exception:
+        pass
+    t = secrets.token_urlsafe(18)
+    TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
+    TOKEN_FILE.write_text(json.dumps({"token": t}, ensure_ascii=False, indent=1), encoding="utf-8")
+    return t
+
+
+TOKEN = ""
+
+
+def need_token(x_token: str = Header(default="")):
+    if not TOKEN or not hmac.compare_digest(x_token.encode(), TOKEN.encode()):
+        raise HTTPException(401, "토큰이 맞지 않습니다 (앱 설정의 토큰을 서버 창에 나온 값으로)")
+
+
+app = FastAPI(title="눌림목 검색기", docs_url=None, redoc_url=None)
+# 앱(APK) 안의 화면은 출처가 http://localhost 라서 다른 출처 요청을 허용 (토큰으로 보호)
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["GET", "POST"],
+                   allow_headers=["X-Token", "Content-Type"])
+
+
+@app.exception_handler(SurgeError)
+async def _surge_err(_req: Request, e: SurgeError):
+    return JSONResponse({"detail": str(e)}, status_code=502)
+
+
+@app.get("/api/ping", dependencies=[Depends(need_token)])
+def ping():
+    cfg = core.load_cfg()
+    return {"ok": True, "defaults": core.defaults(cfg), "markets": core.markets(cfg)}
+
+
+@app.get("/api/pullback", dependencies=[Depends(need_token)])
+def pullback(day: str | None = None, days: int | None = None, surge_pct: float | None = None,
+             drop_min: float | None = None, drop_max: float | None = None, keep_base: bool | None = None,
+             min_days_after: int | None = None, max_days_after: int | None = None,
+             vol_mult: float | None = None, vol_dry: float | None = None, obv_keep: float | None = None,
+             obv_slope: bool | None = None):
+    over = dict(days=days, surge_pct=surge_pct, drop_min=drop_min, drop_max=drop_max, keep_base=keep_base,
+                min_days_after=min_days_after, max_days_after=max_days_after, vol_mult=vol_mult,
+                vol_dry=vol_dry, obv_keep=obv_keep, obv_slope=obv_slope)
+    try:
+        return core.search(core.load_cfg(), day or None, over)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/chart/{code}", dependencies=[Depends(need_token)])
+def chart(code: str, count: int = Query(120, ge=30, le=500), surge_day: str | None = None,
+          surge_pct: float | None = None, days: int | None = None,
+          drop_min: float | None = None, drop_max: float | None = None):
+    over = dict(surge_pct=surge_pct, days=days, drop_min=drop_min, drop_max=drop_max)
+    try:
+        return core.chart(code, core.load_cfg(), count, surge_day or None, over)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/fixed", dependencies=[Depends(need_token)])
+def fixed(items: list[dict] = Body(..., embed=True)):
+    try:
+        new, old = core.add_fixed(core.load_cfg(), items)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"added": new, "existing": old}
+
+
+@app.post("/api/cache/clear", dependencies=[Depends(need_token)])
+def cache_clear():
+    return {"removed": core.clear_cache()}
+
+
+app.mount("/", StaticFiles(directory=STATIC, html=True), name="static")
+
+
+def addresses() -> list[str]:
+    """이 PC 의 IP (Tailscale 은 100.x.x.x)."""
+    ips = set()
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ips.add(info[4][0])
+    except Exception:
+        pass
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("8.8.8.8", 80))
+            ips.add(s.getsockname()[0])
+    except Exception:
+        pass
+    ips.discard("127.0.0.1")
+    return sorted(ips, key=lambda ip: (not ip.startswith("100."), ip))
+
+
+def main(argv=None) -> int:
+    global TOKEN
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+    ap = argparse.ArgumentParser(description="눌림목 검색기 웹 서버")
+    ap.add_argument("--port", type=int)
+    ap.add_argument("--host")
+    ap.add_argument("--token", action="store_true", help="접속 토큰만 보여 주고 끝")
+    ap.add_argument("--new-token", action="store_true", help="토큰을 새로 만들기 (예전 토큰은 못 씀)")
+    ap.add_argument("--show-port", action="store_true", help="쓸 포트만 보여 주고 끝 (webapp_setup.bat 용)")
+    a = ap.parse_args(argv)
+    cfg = core.load_cfg()
+    w = core.wcfg(cfg)
+    port = int(a.port or w.get("port") or 8770)
+    if a.show_port:
+        print(port)
+        return 0
+    if a.new_token:
+        TOKEN_FILE.unlink(missing_ok=True)
+    TOKEN = get_token()
+    if a.token or a.new_token:
+        print(TOKEN)
+        return 0
+    host = str(a.host or w.get("host") or "0.0.0.0")
+    cache = core.install_cache(cfg)
+    print("=" * 60)
+    print(" 눌림목 검색기 서버")
+    print("=" * 60)
+    for ip in addresses():
+        tag = "  ← Tailscale (휴대폰 앱에 이 주소)" if ip.startswith("100.") else ""
+        print(f"  주소   http://{ip}:{port}{tag}")
+    print(f"  이 PC  http://127.0.0.1:{port}")
+    print(f"  토큰   {TOKEN}")
+    print(f"  KRX 시세 캐시 {'켬' if cache else '끔 (pykrx 없음)'}: {core.CACHE_DIR}")
+    print("  끄려면 이 창을 닫거나 Ctrl+C")
+    print("=" * 60)
+    import uvicorn
+    uvicorn.run(app, host=host, port=port, log_level="warning")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

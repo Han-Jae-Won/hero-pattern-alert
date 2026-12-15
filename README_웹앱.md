@@ -1,0 +1,90 @@
+# 눌림목 검색기 웹앱 (휴대폰 앱 + 브라우저)
+
+집 PC 에서 서버를 켜 두면, 휴대폰 앱(APK)이나 브라우저에서 눌림목 종목을 조회하고 차트를 볼 수 있습니다.
+눌림목 판정은 제어판 [눌림목 조회] 와 같은 `stock_db.find_pullback` 을 그대로 씁니다 (같은 조건이면 같은 결과).
+
+```text
+[휴대폰 앱] ──Tailscale(내 기기끼리만)──▶ [집 PC: webapp_server.bat] ──▶ KRX(pykrx) · 네이버 차트
+```
+
+## 화면
+
+- **목록**: 기준일과 조건(급등 %, 하락 폭, 경과일, 거래량·OBV)을 넣고 [눌림목 조회]. 종목 카드에 급등일, 고가 대비 하락률, 거래량 배수, OBV 유지율이 나옵니다.
+  [전부 관심종목 등록] 은 `fixed_stocks` 에 넣어 알림 프로그램이 매일 판정하게 합니다.
+- **차트**: 종목을 누르면 PC 브라우저에서는 새 창, 휴대폰·앱에서는 전체 화면으로 열립니다.
+  - 캔들 (상승 빨강, 하락 파랑, **급등일 주황**), 급등일 ▲·고점 ▼·현재 ● 표시
+  - 가로선: 고점, 눌림 상단·하단(고가 대비 하락 최소·최대 %), 급등 전 종가
+  - 거래량 (급등일 주황, 조정 기간은 흐리게 = 거래량이 줄었는지 확인)
+  - OBV (급등일 점)
+  - 3M / 6M / 1Y 기간 버튼
+
+## 1. 집 PC 준비 (한 번)
+
+1. KRX 계정이 저장돼 있어야 합니다 (`krx_login.bat`, 제어판 눌림목 조회와 같음).
+2. `webapp_setup.bat` 을 **마우스 오른쪽 버튼 → 관리자 권한으로 실행**
+   - 필요한 라이브러리 설치 (fastapi, uvicorn)
+   - Windows 방화벽에 8770 포트 열기
+   - 로그인할 때 서버 자동 시작 (작업 스케줄러 `PullbackFinderWeb`)
+   - 마지막에 **접속 토큰**을 보여 줍니다
+3. 지금 바로 켜려면 `webapp_server.bat`. 창에 주소와 토큰이 나옵니다.
+
+```text
+  주소   http://100.101.102.103:8770  ← Tailscale (휴대폰 앱에 이 주소)
+  토큰   Ab3k...
+```
+
+- 토큰은 `captures/webapp.json` 에 저장됩니다. 다시 보기: `webapp_server.bat --token`, 새로 만들기: `webapp_server.bat --new-token`
+- 포트 바꾸기: `config.yaml` 의 `webapp.port` (바꾼 뒤 `webapp_setup.bat` 다시 실행)
+- PC 가 절전 모드로 들어가면 접속이 안 됩니다. 전원 옵션에서 절전을 끄거나 길게 두세요.
+
+## 2. Tailscale (휴대폰 → 집 PC 연결)
+
+공유기 포트를 열지 않고, 내 기기끼리만 연결됩니다. 개인 사용은 무료입니다.
+
+1. 집 PC: <https://tailscale.com/download> 에서 Windows 용 설치 → 로그인
+2. 휴대폰: Play 스토어에서 **Tailscale** 설치 → **같은 계정**으로 로그인 → 연결 켜기
+3. PC 의 Tailscale 주소(100.x.x.x)는 서버 창이나 Tailscale 아이콘에서 확인
+
+## 3. APK 받기
+
+1. GitHub 저장소 → **Actions** 탭 → **Android APK** → **Run workflow**
+   (`webapp/static` 이나 `app/` 이 바뀌어 main 에 올라가면 자동으로도 만들어집니다)
+2. 끝나면 실행 화면 아래 **Artifacts → pullback-finder-apk** 를 받아 압축을 풀면 `pullback-finder.apk`
+3. 휴대폰에서 APK 열기 → "출처를 알 수 없는 앱 설치" 허용 → 설치
+
+새 버전으로 덮어 설치가 안 되면 (서명 키가 바뀐 경우) 앱을 지우고 다시 설치하세요. 서버 주소와 토큰만 다시 넣으면 됩니다.
+항상 덮어 설치되게 하려면 키를 만들어 저장소 Secrets 에 넣습니다 (`.github/workflows/android-apk.yml` 맨 위 설명).
+
+## 4. 앱 첫 실행
+
+⚙ 설정에 **서버 주소** `http://100.x.x.x:8770` 과 **토큰**을 넣고 [연결 확인] → [저장].
+
+PC 에서는 브라우저로 `http://127.0.0.1:8770` 을 열면 같은 화면이 나옵니다 (⚙ 에 토큰만 넣으면 됨).
+
+## 속도
+
+- 첫 조회는 KRX 에서 15거래일 × 2시장 시세를 받느라 30초쯤 걸립니다.
+- 받은 지난 날짜 시세는 `captures/webapp_cache/` 에 저장돼서, 조건만 바꿔 다시 조회하면 몇 초 안에 끝납니다.
+  오늘 시세는 오후 4시 이후에 저장합니다 (장중에는 매번 새로 받음).
+- 같은 조건을 10분 안에 다시 누르면 바로 보여 줍니다.
+
+## 파일
+
+| 파일 | 하는 일 |
+|---|---|
+| `webapp/server.py` | 웹 서버 (FastAPI). API 와 화면 제공, 토큰 확인 |
+| `webapp/core.py` | KRX 시세 캐시, 눌림목 조회(`stock_db.find_pullback`), 차트 자료(네이버 일봉, 안 되면 KRX), OBV·눌림 구간 계산 |
+| `webapp/static/` | 화면 (목록 `index.html`, 차트 `chart.html`). 차트 라이브러리 TradingView Lightweight Charts 5.4 포함 |
+| `app/` | 안드로이드 앱 설정 (Capacitor). `webapp/static` 을 앱 안에 넣음 |
+| `.github/workflows/android-apk.yml` | APK 자동 빌드 |
+| `webapp_server.bat` / `webapp_setup.bat` | 서버 실행 / 처음 설정 |
+
+## API (토큰은 `X-Token` 헤더)
+
+| 요청 | 내용 |
+|---|---|
+| `GET /api/ping` | 연결 확인, 기본 조건 |
+| `GET /api/pullback?day=2026-12-14&surge_pct=15&drop_min=5…` | 눌림목 조회. 안 준 조건은 `config.yaml` 의 `stock_db.pullback` |
+| `GET /api/chart/{code}?count=120&surge_day=2026-12-10` | 캔들·거래량·OBV·눌림 구간 |
+| `POST /api/fixed` `{"items":[{"code":"006920","name":"모헨즈"}]}` | 관심종목 등록 |
+| `POST /api/cache/clear` | 저장한 KRX 시세 지우기 |
