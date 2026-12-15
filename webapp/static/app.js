@@ -4,6 +4,7 @@ const statusEl = document.getElementById('status');
 const results = document.getElementById('results');
 const dlg = document.getElementById('dlgSettings');
 let defaults = null;
+let features = { fixed: true };
 let last = null;
 
 const NUM = ['surge_pct', 'days', 'drop_min', 'drop_max', 'min_days_after', 'max_days_after', 'vol_mult', 'vol_dry', 'obv_keep'];
@@ -35,6 +36,7 @@ async function connect() {
   try {
     const r = await api('/api/ping');
     defaults = r.defaults;
+    features = r.features || features;
     const saved = JSON.parse(localStorage.getItem('pb.form') || 'null');
     fillForm(defaults);
     if (saved) { fillForm(saved); if (saved.day) form.elements.day.value = saved.day; }
@@ -69,7 +71,7 @@ function render(r) {
   showStatus(`<b>${esc(r.day)}</b> 기준 <b>${r.items.length}</b>종목${notes}` +
     ` <span class="muted">(${r.cached ? '방금 조회 결과' : r.seconds + '초'})</span>`);
   if (!r.items.length) { results.innerHTML = '<p class="empty">조건에 맞는 종목이 없습니다. 조건을 넓혀 보세요.</p>'; return; }
-  results.innerHTML = `<div class="tools"><button id="btnFixAll" class="ghost">전부 관심종목 등록</button></div>` +
+  results.innerHTML = (features.fixed ? `<div class="tools"><button id="btnFixAll" class="ghost">전부 관심종목 등록</button></div>` : '') +
     '<div class="cards">' + r.items.map((x, i) => `
     <article class="card" data-i="${i}" tabindex="0">
       <div class="top">
@@ -89,7 +91,7 @@ function render(r) {
         ${x.obv_slope != null ? `<span class="tag obv">기울기 ${x.obv_slope > 0 ? '+' : ''}${x.obv_slope}</span>` : ''}
       </div>
     </article>`).join('') + '</div>';
-  document.getElementById('btnFixAll').onclick = () => addFixed(r.items);
+  if (features.fixed) document.getElementById('btnFixAll').onclick = () => addFixed(r.items);
 }
 
 async function addFixed(items) {

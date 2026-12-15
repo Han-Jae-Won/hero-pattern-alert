@@ -1,0 +1,6 @@
+captures/
+models/
+app/
+.github/
+*.bat
+*.ps1

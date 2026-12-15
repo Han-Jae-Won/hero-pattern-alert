@@ -1,4 +1,6 @@
 // 서버 주소·토큰 설정과 API 호출 (목록 화면·차트 화면 공통)
+// 앱(APK)에서 서버 주소를 따로 안 넣으면 쓰는 주소 (Vercel 배포)
+const DEFAULT_SERVER = 'https://pullback-finder.vercel.app';
 const IN_APP = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
 
 const Settings = {
@@ -6,7 +8,7 @@ const Settings = {
     const s = localStorage.getItem('pb.server');
     if (s) return s.replace(/\/+$/, '');
     // 서버가 직접 화면을 줄 때(브라우저)는 같은 주소
-    return IN_APP ? '' : location.origin;
+    return IN_APP ? DEFAULT_SERVER : location.origin;
   },
   set server(v) { localStorage.setItem('pb.server', (v || '').trim().replace(/\/+$/, '')); },
   get token() { return localStorage.getItem('pb.token') || ''; },

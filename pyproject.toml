@@ -1,0 +1,15 @@
+# Vercel 배포용 (눌림목 검색기 웹 서버). 집 PC 의 알림 프로그램은 requirements.txt (install.bat) 를 씀.
+[project]
+name = "pullback-finder"
+version = "1.0.0"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115",
+    "PyYAML>=6.0",
+    "pykrx>=1.2",
+    "keyring>=24.0",
+    "truststore>=0.9",
+]
+
+[tool.vercel]
+entrypoint = "webapp.server:app"

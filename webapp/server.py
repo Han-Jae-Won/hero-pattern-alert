@@ -22,6 +22,8 @@ from __future__ import annotations
 import argparse
 import hmac
 import json
+import logging
+import os
 import secrets
 import socket
 import sys
@@ -57,7 +59,15 @@ def get_token() -> str:
     return t
 
 
-TOKEN = ""
+ON_VERCEL = bool(os.environ.get("VERCEL"))
+# Vercel: 토큰과 KRX 계정은 프로젝트 환경변수 (WEBAPP_TOKEN, KRX_ID, KRX_PW). 집 PC: captures/webapp.json
+TOKEN = os.environ.get("WEBAPP_TOKEN", "")
+if ON_VERCEL:
+    core.CACHE_DIR = Path("/tmp/webapp_cache")     # Vercel 은 /tmp 만 쓸 수 있음 (인스턴스가 살아 있는 동안만)
+    try:
+        core.install_cache(core.load_cfg())
+    except Exception as e:                          # KRX 접속 실패여도 차트 등 나머지는 돌게
+        logging.warning("KRX 캐시 준비 실패: %s", e)
 
 
 def need_token(x_token: str = Header(default="")):
@@ -76,10 +86,17 @@ async def _surge_err(_req: Request, e: SurgeError):
     return JSONResponse({"detail": str(e)}, status_code=502)
 
 
+@app.exception_handler(Exception)
+async def _any_err(_req: Request, e: Exception):
+    logging.exception("처리 실패")
+    return JSONResponse({"detail": f"서버 오류: {type(e).__name__}: {e}"}, status_code=500)
+
+
 @app.get("/api/ping", dependencies=[Depends(need_token)])
 def ping():
     cfg = core.load_cfg()
-    return {"ok": True, "defaults": core.defaults(cfg), "markets": core.markets(cfg)}
+    return {"ok": True, "defaults": core.defaults(cfg), "markets": core.markets(cfg),
+            "server": "vercel" if ON_VERCEL else "pc", "features": {"fixed": not ON_VERCEL}}
 
 
 @app.get("/api/pullback", dependencies=[Depends(need_token)])
@@ -110,6 +127,8 @@ def chart(code: str, count: int = Query(120, ge=30, le=500), surge_day: str | No
 
 @app.post("/api/fixed", dependencies=[Depends(need_token)])
 def fixed(items: list[dict] = Body(..., embed=True)):
+    if ON_VERCEL:
+        raise HTTPException(501, "관심종목 등록은 집 PC 서버에서만 됩니다 (알림 프로그램의 DB 가 PC 에 있음)")
     try:
         new, old = core.add_fixed(core.load_cfg(), items)
     except ValueError as e:
