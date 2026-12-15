@@ -37,11 +37,24 @@
       </details>
       <div class="actions">
         <button type="button" id="btnReset" class="ghost">기본값</button>
+        <button type="button" id="btnCancel" class="ghost" hidden>취소</button>
         <button type="submit" id="btnSearch" class="primary">눌림목 조회</button>
       </div>
     </form>
 
     <div id="status" class="status" hidden></div>
+    <div id="tools" class="tools" hidden>
+      <input id="filter" type="search" placeholder="종목명·코드 찾기" autocomplete="off">
+      <select id="sort" aria-label="정렬">
+        <option value="recent">최근 급등순</option>
+        <option value="pct">급등률 높은순</option>
+        <option value="drop">많이 눌린순</option>
+        <option value="drop_asc">덜 눌린순</option>
+        <option value="vol">거래량 배수순</option>
+        <option value="obv">OBV 유지율순</option>
+      </select>
+      <button id="btnFixAll" class="ghost" hidden>전부 관심종목 등록</button>
+    </div>
 
     <section id="results"></section>
   </main>

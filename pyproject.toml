@@ -13,3 +13,7 @@ dependencies = [
 
 [tool.vercel]
 entrypoint = "webapp.server:app"
+
+# 화면 파일(webapp/static)은 함수를 깨우지 않고 Vercel CDN 에서 바로 (CORS 미들웨어가 있어도)
+[tool.vercel.fastapi.static]
+cdn = true

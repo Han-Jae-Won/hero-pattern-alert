@@ -5,10 +5,12 @@
 from __future__ import annotations
 
 import datetime as dt
+import logging
 import pickle
 import re
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import yaml
 
@@ -20,9 +22,15 @@ CACHE_DIR = BASE / "captures" / "webapp_cache"
 KST = dt.timezone(dt.timedelta(hours=9))
 FINAL_HOUR = 16          # 이 시각(한국 시간) 뒤에는 그날 시세를 확정된 것으로 보고 캐시
 
-_LOCK = threading.Lock()  # pykrx 는 한 번에 하나씩
+_LOCK = threading.Lock()  # find_pullback 은 한 번에 하나씩 (stock_db.LAST_FILTER 를 같이 씀)
 _RESULTS: dict = {}       # 같은 조건 다시 조회 → 10분 동안 바로 돌려줌
 RESULT_TTL = 600
+_MEM: dict = {}           # KRX 하루치 시세 메모리 캐시: 파일 경로 → (받은 시각, DataFrame, 확정 여부)
+MEM_TTL = 300             # 아직 확정 안 된 오늘 시세는 5분만
+MEM_MAX = 120             # 날짜·시장 120개 (약 2달치 × 2시장)
+PREFETCH_WORKERS = 4      # KRX 시세를 동시에 받을 개수
+_CHARTS: dict = {}        # 종목 일봉: (code, count) → (받은 시각, bars, 출처)
+CHART_TTL = 300
 
 
 def load_cfg() -> dict:
@@ -57,17 +65,25 @@ def _cached(fn, kind: str):
         day = f"{ymd[:4]}-{ymd[4:6]}-{ymd[6:]}"
         market = str(kw.get("market", "KOSPI")).upper()
         path = CACHE_DIR / f"{kind}_{market}_{ymd}.pkl"
+        hit = _MEM.get(path)
+        if hit and (hit[2] or time.time() - hit[0] < MEM_TTL):
+            return hit[1]
         if path.exists():
             try:
                 with open(path, "rb") as f:
-                    return pickle.load(f)
+                    df = pickle.load(f)
+                _remember(path, df, True)
+                return df
             except Exception:
                 path.unlink(missing_ok=True)
         df = fn(*args, **kw)
         ok = df is not None and not df.empty
         if ok and kind == "ohlcv":
             ok = float(df["종가"].sum()) > 0
-        if ok and _final(day):
+        final = _final(day)
+        if df is not None:     # 휴일·오늘 장중 자료는 5분만 (KRX 가 잠깐 빈 자료를 줘도 오래 남지 않게)
+            _remember(path, df, final and ok)
+        if ok and final:
             CACHE_DIR.mkdir(parents=True, exist_ok=True)
             tmp = path.with_suffix(".tmp")
             with open(tmp, "wb") as f:
@@ -76,6 +92,31 @@ def _cached(fn, kind: str):
         return df
     wrapper.__wrapped__ = fn
     return wrapper
+
+
+def _remember(path, df, final: bool):
+    if len(_MEM) >= MEM_MAX and path not in _MEM:
+        _MEM.pop(min(_MEM, key=lambda k: _MEM[k][0]), None)
+    _MEM[path] = (time.time(), df, final)
+
+
+_KRX_READY: list = []
+_KRX_LOCK = threading.Lock()
+
+
+def ensure_krx(cfg: dict | None) -> bool:
+    """처음 KRX 를 쓸 때 한 번만: 로그인 환경변수 + 캐시 설치 (pykrx 는 import 할 때 로그인해서 느림).
+    서버가 켜질 때 하지 않아서 화면·차트·연결 확인은 KRX 로그인을 기다리지 않는다."""
+    if _KRX_READY:
+        return _KRX_READY[0]
+    with _KRX_LOCK:
+        if not _KRX_READY:
+            try:
+                _KRX_READY.append(install_cache(cfg))
+            except Exception as e:
+                logging.warning("KRX 캐시 준비 실패: %s", e)
+                return False
+    return _KRX_READY[0]
 
 
 def install_cache(cfg: dict | None = None) -> bool:
@@ -100,6 +141,8 @@ def clear_cache() -> int:
             p.unlink(missing_ok=True)
             n += 1
     _RESULTS.clear()
+    _MEM.clear()
+    _CHARTS.clear()
     return n
 
 
@@ -113,6 +156,39 @@ def defaults(cfg: dict | None) -> dict:
     return {k: p[k] for k in PARAM_KEYS}
 
 
+def prefetch(cfg: dict | None, day: str | None, p: dict) -> None:
+    """find_pullback 이 하루씩 차례로 받는 KRX 시세(거래일 × 시장)를 미리 동시에 받아 캐시에 넣는다.
+    처음 조회 시간이 몇 배 줄어든다. 실패해도 괜찮다 (find_pullback 이 다시 받으며 오류를 알려 줌)."""
+    if not ensure_krx(cfg):
+        return
+    from pykrx import stock
+    d = dt.date.fromisoformat(stock_db.norm_day(day))
+    if d.weekday() >= 5:
+        d = stock_db.prev_weekday(d)
+    dates = []
+    for _ in range(p["days"] + p["base_days"] + 2):      # 휴일 몇 개 여유
+        dates.append(d.strftime("%Y%m%d"))
+        d = stock_db.prev_weekday(d)
+    jobs = [(ymd, mk) for ymd in dates for mk in markets(cfg)]
+    fetch = lambda j: stock.get_market_ohlcv(j[0], market=j[1])  # noqa: E731
+    try:
+        fetch(jobs[0])         # 첫 요청은 혼자 (로그인 세션을 만들거나 새로 고침)
+    except Exception as e:
+        logging.warning("시세 미리 받기 실패: %s", e)
+        return
+    fund = []
+    if stock_db.fcfg(cfg).get("deficit"):
+        fund = [(dates[0], mk) for mk in markets(cfg)]       # 적자 확인용 기본 지표 (EPS)
+    with ThreadPoolExecutor(PREFETCH_WORKERS) as ex:
+        futs = [ex.submit(fetch, j) for j in jobs[1:]]
+        futs += [ex.submit(lambda j: stock.get_market_fundamental(j[0], market=j[1]), j) for j in fund]
+        for f in futs:
+            try:
+                f.result()
+            except Exception as e:
+                logging.warning("시세 미리 받기 일부 실패: %s", e)
+
+
 def search(cfg: dict | None, day: str | None, over: dict) -> dict:
     over = {k: v for k, v in over.items() if k in PARAM_KEYS and v is not None}
     if "days" in over:
@@ -123,7 +199,10 @@ def search(cfg: dict | None, day: str | None, over: dict) -> dict:
     if hit and time.time() - hit[0] < RESULT_TTL:
         return {**hit[1], "cached": True}
     t0 = time.time()
+    p = pb_cfg(cfg)
+    p.update(over)
     with _LOCK:
+        prefetch(cfg, day, p)
         items = stock_db.find_pullback(cfg, day, **over)
         notes = list(stock_db.LAST_FILTER)
     for x in items:
@@ -155,13 +234,12 @@ def _naver_daily(code: str, count: int) -> list[dict]:
 
 def _krx_daily(code: str, count: int, cfg: dict | None) -> list[dict]:
     """네이버가 안 될 때: KRX(pykrx) 종목별 일봉."""
-    if not stock_db.krx_login_env(cfg):
+    if not stock_db.krx_login_env(cfg) or not ensure_krx(cfg):
         raise SurgeError("KRX 계정이 없습니다")
     from pykrx import stock
     end = dt.date.today()
     start = end - dt.timedelta(days=int(count * 1.6) + 20)
-    with _LOCK:
-        df = stock.get_market_ohlcv(start.strftime("%Y%m%d"), end.strftime("%Y%m%d"), code)
+    df = stock.get_market_ohlcv(start.strftime("%Y%m%d"), end.strftime("%Y%m%d"), code)
     out = []
     for idx, r in df.iterrows():
         if float(r["종가"]) <= 0:
@@ -172,6 +250,18 @@ def _krx_daily(code: str, count: int, cfg: dict | None) -> list[dict]:
 
 
 def daily(code: str, count: int, cfg: dict | None) -> tuple[list[dict], str]:
+    key = (code, count)
+    hit = _CHARTS.get(key)
+    if hit and time.time() - hit[0] < CHART_TTL:
+        return hit[1], hit[2]
+    bars, src = _daily(code, count, cfg)
+    if len(_CHARTS) >= 200:
+        _CHARTS.clear()
+    _CHARTS[key] = (time.time(), bars, src)
+    return bars, src
+
+
+def _daily(code: str, count: int, cfg: dict | None) -> tuple[list[dict], str]:
     errs = []
     for src, fn in (("naver", lambda: _naver_daily(code, count)), ("krx", lambda: _krx_daily(code, count, cfg))):
         try:
@@ -234,19 +324,26 @@ def stock_name(code: str, cfg: dict | None) -> str:
     if code in _NAMES:
         return _NAMES[code]
     name = ""
-    try:
-        stock_db.krx_login_env(cfg)
-        from pykrx import stock
-        with _LOCK:
-            name = str(stock.get_market_ticker_name(code) or "")
+    try:      # 네이버 (빠름, 계정 필요 없음) → KRX
+        import json
+        name = str(json.loads(stock_db._get(f"https://m.stock.naver.com/api/stock/{code}/basic", timeout=5)
+                              ).get("stockName") or "")
     except Exception:
         pass
-    _NAMES[code] = name
+    if not name:
+        try:
+            if ensure_krx(cfg):
+                from pykrx import stock
+                name = str(stock.get_market_ticker_name(code) or "")
+        except Exception:
+            pass
+    if name:
+        _NAMES[code] = name
     return name
 
 
 def chart(code: str, cfg: dict | None, count: int = 120, surge_day: str | None = None,
-          over: dict | None = None) -> dict:
+          over: dict | None = None, name: str | None = None) -> dict:
     code = norm_code(code)
     if not re.fullmatch(r"[0-9A-Z]{6}", code):
         raise ValueError(f"종목코드가 이상합니다: {code}")
@@ -255,7 +352,7 @@ def chart(code: str, cfg: dict | None, count: int = 120, surge_day: str | None =
     p.update({k: v for k, v in (over or {}).items() if k in PARAM_KEYS and v is not None})
     bars, src = daily(code, count, cfg)
     ob = obv(bars)
-    return {"code": code, "name": stock_name(code, cfg), "source": src,
+    return {"code": code, "name": name or stock_name(code, cfg), "source": src,
             "candles": [{k: b[k] for k in ("time", "open", "high", "low", "close")} for b in bars],
             "volume": [{"time": b["time"], "value": b["volume"],
                         "up": k > 0 and b["close"] >= bars[k - 1]["close"]} for k, b in enumerate(bars)],
