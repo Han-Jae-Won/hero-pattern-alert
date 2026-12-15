@@ -586,19 +586,60 @@ LAST_FILTER: list[str] = []      # 마지막 quality_filter 가 뺀 내용 (제�
 _MANAGED: dict = {}
 
 
-def managed_codes() -> set[str]:
-    """관리종목 코드 (네이버 증권 관리종목 목록, KOSPI·KOSDAQ). 하루 한 번만 받음."""
-    today = dt.date.today().isoformat()
-    if _MANAGED.get("day") == today:
-        return _MANAGED["codes"]
+def _managed_krx(cfg: dict | None) -> set[str]:
+    """KRX 정보데이터시스템 [20012] 관리종목 현황 (KOSPI·KOSDAQ). KRX 계정 필요."""
+    if not krx_login_env(cfg):
+        raise SurgeError("KRX 계정 없음")
+    from pykrx.website.krx.krxio import KrxWebIo
+
+    class _Managed(KrxWebIo):
+        @property
+        def bld(self):
+            return "dbms/MDC/STAT/issue/MDCSTAT21401"
+
+        def fetch(self, mktId: str = "ALL"):
+            return self.read(mktId=mktId, share="1", money="1", csvxls_isNo="false")
+
+    res = _Managed().fetch("ALL")
+    rows = res.get("output") or res.get("OutBlock_1") or []
+    codes = set()
+    for r in rows:
+        c = str(r.get("ISU_SRT_CD") or r.get("ISU_CD") or "").strip()
+        if len(c) == 12 and c.startswith("KR"):      # 표준코드 KR7xxxxxx00x → 단축코드
+            c = c[3:9]
+        c = norm_code(c)
+        if re.fullmatch(r"[0-9A-Z]{6}", c):
+            codes.add(c)
+    if not codes:
+        raise SurgeError("KRX 관리종목 목록이 비었습니다")
+    return codes
+
+
+def _managed_naver() -> set[str]:
+    """네이버 증권 관리종목 목록 (KOSPI·KOSDAQ). 해외·클라우드 서버에서는 막힐 수 있음."""
     codes: set[str] = set()
     for sosok in ("0", "1"):
         html = _get(f"https://finance.naver.com/sise/management.naver?sosok={sosok}").decode("cp949", "replace")
         codes |= set(re.findall(r"code=([0-9A-Z]{6})", html))
     if not codes:
-        raise SurgeError("관리종목 목록이 비었습니다")
-    _MANAGED.update(day=today, codes=codes)
+        raise SurgeError("네이버 관리종목 목록이 비었습니다")
     return codes
+
+
+def managed_codes(cfg: dict | None = None) -> set[str]:
+    """관리종목 코드. KRX 관리종목 현황(계정 있을 때) → 안 되면 네이버 증권. 하루 한 번만 받음."""
+    today = dt.date.today().isoformat()
+    if _MANAGED.get("day") == today:
+        return _MANAGED["codes"]
+    errs = []
+    for fn in (lambda: _managed_krx(cfg), _managed_naver):
+        try:
+            codes = fn()
+            _MANAGED.update(day=today, codes=codes)
+            return codes
+        except Exception as e:
+            errs.append(str(e))
+    raise SurgeError("관리종목 목록을 못 받았습니다 (" + "; ".join(errs) + ")")
 
 
 def deficit_codes(cfg: dict | None, day: str) -> set[str]:
@@ -635,7 +676,7 @@ def quality_filter(lst: list[dict], cfg: dict | None, day: str) -> list[dict]:
         out = keep
     if f["managed"] and out:
         try:
-            bad = managed_codes()
+            bad = managed_codes(cfg)
             keep = [x for x in out if x["code"] not in bad]
             if len(keep) < len(out):
                 notes.append(f"관리종목 {len(out) - len(keep)}")
