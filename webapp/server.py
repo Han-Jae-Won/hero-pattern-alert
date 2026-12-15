@@ -35,7 +35,7 @@ if str(ROOT) not in sys.path:
 
 from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query, Request  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
-from fastapi.responses import JSONResponse  # noqa: E402
+from fastapi.responses import JSONResponse, Response  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 
 from stock_db import SurgeError  # noqa: E402
@@ -64,10 +64,7 @@ ON_VERCEL = bool(os.environ.get("VERCEL"))
 TOKEN = os.environ.get("WEBAPP_TOKEN", "")
 if ON_VERCEL:
     core.CACHE_DIR = Path("/tmp/webapp_cache")     # Vercel 은 /tmp 만 쓸 수 있음 (인스턴스가 살아 있는 동안만)
-    try:
-        core.install_cache(core.load_cfg())
-    except Exception as e:                          # KRX 접속 실패여도 차트 등 나머지는 돌게
-        logging.warning("KRX 캐시 준비 실패: %s", e)
+# KRX 로그인·캐시 설치는 처음 눌림목을 조회할 때 (core.ensure_krx). 서버 시작이 빨라진다.
 
 
 def need_token(x_token: str = Header(default="")):
@@ -115,12 +112,14 @@ def pullback(day: str | None = None, days: int | None = None, surge_pct: float |
 
 
 @app.get("/api/chart/{code}", dependencies=[Depends(need_token)])
-def chart(code: str, count: int = Query(120, ge=30, le=500), surge_day: str | None = None,
+def chart(response: Response, code: str, count: int = Query(120, ge=30, le=500), surge_day: str | None = None,
           surge_pct: float | None = None, days: int | None = None,
-          drop_min: float | None = None, drop_max: float | None = None):
+          drop_min: float | None = None, drop_max: float | None = None, name: str | None = None):
     over = dict(surge_pct=surge_pct, days=days, drop_min=drop_min, drop_max=drop_max)
     try:
-        return core.chart(code, core.load_cfg(), count, surge_day or None, over)
+        d = core.chart(code, core.load_cfg(), count, surge_day or None, over, name=name)
+        response.headers["Cache-Control"] = "private, max-age=300"   # 같은 종목 다시 열면 휴대폰에 남은 것
+        return d
     except ValueError as e:
         raise HTTPException(400, str(e))
 
