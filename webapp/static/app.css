@@ -71,7 +71,7 @@ dialog label { margin-bottom: 10px; }
 .ranges { display: flex; gap: 4px; }
 .ranges button { background: transparent; border: 1px solid #334155; border-radius: 6px; padding: 3px 8px; font-size: 12px; cursor: pointer; }
 .ranges button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
-.chart-page .info { padding: 8px 12px; border-bottom: 1px solid var(--line); min-height: 38px; align-items: center; }
+.chart-page .info { padding: 8px 12px; align-items: center; }
 .chart-wrap { flex: 1; min-height: 0; position: relative; }
 .chart { position: absolute; inset: 0; }
 .ohlc { position: absolute; left: 8px; top: 6px; right: 70px; z-index: 3; pointer-events: none; font-size: 11px; color: #cbd5e1;
@@ -120,3 +120,17 @@ dialog label { margin-bottom: 10px; }
   .chart-page .info { padding: 6px 12px; min-height: 0; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .chart-page .info .tag { white-space: nowrap; }
 }
+
+/* 차트 위 요약: 접으면 한 줄 (누르면 추천 매수가 자세히·급등 정보) */
+.sum { border-bottom: 1px solid var(--line); }
+.sum > summary { list-style: none; cursor: pointer; padding: 7px 12px; font-size: 13px; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; display: flex; align-items: center; gap: 4px; }
+.sum > summary::-webkit-details-marker { display: none; }
+.sum > summary::after { content: "▾"; margin-left: auto; padding-left: 8px; color: var(--muted); }
+.sum[open] > summary::after { content: "▴"; }
+.sum > summary .k { color: var(--muted); font-size: 12px; margin-left: 4px; }
+.sum > summary .g { color: #4ade80; } .sum > summary .r { color: #fda4af; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
+.dot.zone { background: #4ade80; } .dot.wait { background: #fcd34d; } .dot.deep { background: #fb923c; } .dot.broken { background: #f87171; }
+.sum .buy { border-top: 1px solid var(--line); border-bottom: 0; }
+.sum .info { border-top: 1px solid var(--line); }
