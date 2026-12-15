@@ -1,10 +1,13 @@
-pywin32>=306
+pywin32>=306; sys_platform == "win32"
 mss>=9.0
 pyautogui>=0.9.54
 Pillow>=10.0
 numpy>=1.26
 PyYAML>=6.0
 keyring>=24.0
-pywinauto>=0.6.8
+pywinauto>=0.6.8; sys_platform == "win32"
 pykrx>=1.2
 truststore>=0.9
+# 눌림목 검색기 웹 서버 (webapp_server.bat, Vercel)
+fastapi>=0.115
+uvicorn>=0.30
