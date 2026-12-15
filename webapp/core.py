@@ -283,6 +283,53 @@ def obv(bars: list[dict]) -> list[float]:
     return out
 
 
+def tick(price: float) -> int:
+    """한국 주식 호가 단위 (2023년 1월부터, 코스피·코스닥 같음)."""
+    for lim, t in ((2000, 1), (5000, 5), (20000, 10), (50000, 50), (200000, 100), (500000, 500)):
+        if price < lim:
+            return t
+    return 1000
+
+
+def _down(price: float) -> int:
+    t = tick(price)
+    return int(price // t * t)
+
+
+BUY1, BUY2 = 0.382, 0.5      # 급등분(급등 전 종가 → 고점)에서 되돌림 비율
+
+
+def buy_plan(base: float, high: float, close: float) -> dict | None:
+    """추천 매수가: 급등으로 오른 폭(급등 전 종가 → 급등 뒤 고점)의 38.2% 되돌림을 1차, 50% 되돌림을 2차 매수가로.
+    손절가는 급등 전 종가 (여기를 깨면 급등분을 다 반납 = 눌림목 조건 keep_base 깨짐), 목표가는 급등 뒤 고점."""
+    rng = high - base
+    if base <= 0 or rng <= 0:
+        return None
+    b1, b2 = _down(high - rng * BUY1), _down(high - rng * BUY2)
+    stop, target = _down(base), int(round(high))
+    if close > b1:
+        state, text = "wait", f"1차 매수가까지 {round((close - b1) / close * 100, 1)}% 더 내려오면"
+    elif close >= b2:
+        state, text = "zone", "지금 매수 구간 (1차~2차 사이)"
+    elif close > stop:
+        state, text = "deep", "2차 매수가 아래 · 손절가 가까움"
+    else:
+        state, text = "broken", "손절가(급등 전 종가) 아래 · 눌림목 깨짐"
+    return {"buy1": b1, "buy2": b2, "stop": stop, "target": target, "state": state, "text": text,
+            "rule": f"급등분 {round(BUY1 * 100, 1)}%·{round(BUY2 * 100)}% 되돌림, 손절 = 급등 전 종가, 목표 = 고점"}
+
+
+def ma(bars: list[dict], n: int) -> list[dict]:
+    out, s = [], 0.0
+    for k, b in enumerate(bars):
+        s += b["close"]
+        if k >= n:
+            s -= bars[k - n]["close"]
+        if k >= n - 1:
+            out.append({"time": b["time"], "value": round(s / n, 2)})
+    return out
+
+
 def pullback_zone(bars: list[dict], p: dict, surge_day: str | None = None) -> dict | None:
     """차트에 그릴 눌림 정보. surge_day 가 없으면 최근 days 거래일 안의 마지막 급등일을 찾는다."""
     if len(bars) < 2:
@@ -314,7 +361,8 @@ def pullback_zone(bars: list[dict], p: dict, surge_day: str | None = None) -> di
             "zone_bottom": round(high * (1 - p["drop_max"] / 100)),
             "vol_mult": round(sv / (sum(prev) / len(prev)), 1) if prev and sv else None,
             "vol_dry": round(sum(aft) / len(aft) / sv * 100) if aft and sv else None,
-            "pullback_days": [b["time"] for b in bars[i + 1:]]}
+            "pullback_days": [b["time"] for b in bars[i + 1:]],
+            "buy": buy_plan(base, high, close)}
 
 
 _NAMES: dict[str, str] = {}
@@ -357,6 +405,7 @@ def chart(code: str, cfg: dict | None, count: int = 120, surge_day: str | None =
             "volume": [{"time": b["time"], "value": b["volume"],
                         "up": k > 0 and b["close"] >= bars[k - 1]["close"]} for k, b in enumerate(bars)],
             "obv": [{"time": b["time"], "value": ob[k]} for k, b in enumerate(bars)],
+            "ma5": ma(bars, 5), "ma20": ma(bars, 20),
             "pullback": pullback_zone(bars, p, surge_day)}
 
 

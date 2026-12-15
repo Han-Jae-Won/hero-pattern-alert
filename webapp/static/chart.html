@@ -23,12 +23,16 @@
       <button data-count="250">1Y</button>
     </div>
   </header>
+  <div id="buy" class="buy" hidden></div>
   <div id="info" class="info"></div>
-  <div id="chart" class="chart"></div>
+  <div class="chart-wrap">
+    <div id="chart" class="chart"></div>
+    <div id="ohlc" class="ohlc"></div>
+  </div>
   <div class="legend">
-    <span><i class="sw up"></i>상승</span><span><i class="sw down"></i>하락</span>
-    <span><i class="sw surge"></i>급등일</span><span><i class="sw zone"></i>눌림 구간(고가 대비 하락 범위)</span>
-    <span><i class="sw obv"></i>OBV</span>
+    <label class="toggle"><input type="checkbox" id="optMa"> 이동평균 <i class="sw ma5"></i>5 <i class="sw ma20"></i>20</label>
+    <label class="toggle"><input type="checkbox" id="optZone"> 눌림 범위 <i class="sw zone"></i></label>
+    <span class="keys"><i class="sw kbuy"></i>매수 <i class="sw kstop"></i>손절 <i class="sw surge"></i>급등일 <i class="sw obv"></i>OBV</span>
   </div>
   <script src="lib/lightweight-charts.standalone.production.js"></script>
   <script src="common.js"></script>
