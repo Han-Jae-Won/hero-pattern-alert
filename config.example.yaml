@@ -256,3 +256,9 @@ autostart:
 remote:
   port: 8765              # 받을 포트 (바꾸면 remote_agent_setup.bat 다시 실행)
   token: ""               # 비밀 열쇠. 비우면 처음 켤 때 만들어 여기에 저장 → 원격 제어판에 같은 값 입력
+
+# ---- 눌림목 검색기 웹앱 (선택, webapp_server.bat) : 휴대폰 앱·브라우저에서 눌림목 조회와 차트 ----
+# 조건 기본값은 위 stock_db.pullback 을 같이 씀. 안내: README_웹앱.md
+webapp:
+  port: 8770              # 받을 포트 (바꾸면 webapp_setup.bat 다시 실행)
+  host: 0.0.0.0           # 127.0.0.1 = 이 PC 에서만

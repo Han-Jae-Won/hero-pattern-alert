@@ -1,0 +1,7 @@
+# 눌림목 검색기 웹 서버 (기존 requirements.txt 에 더해서)
+fastapi>=0.115
+uvicorn>=0.30
+PyYAML>=6.0
+pykrx>=1.2
+keyring>=24.0
+truststore>=0.9

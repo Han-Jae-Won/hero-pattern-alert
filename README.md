@@ -119,3 +119,8 @@ captures\
 ## 4단계 Slack 알림
 
 `README_4단계_슬랙.md` 참고. 장중에는 `run.bat` 대신 `alert.bat` 을 실행하면 캡처·판정·Slack 알림을 한 번에 합니다.
+
+## 눌림목 검색기 웹앱 (휴대폰 앱)
+
+집 PC 에서 `webapp_server.bat` 을 켜 두고 휴대폰 앱(APK)·브라우저로 눌림목 조회와 차트(거래량·OBV·눌림 표시)를 봅니다.
+[README_웹앱.md](README_웹앱.md) 참고.

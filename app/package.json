@@ -1,0 +1,17 @@
+{
+  "name": "pullback-finder-app",
+  "private": true,
+  "version": "1.0.0",
+  "description": "눌림목 검색기 안드로이드 앱 (webapp/static 화면을 Capacitor 로 감쌈)",
+  "scripts": {
+    "copy-web": "node -e \"const fs=require('fs');fs.rmSync('www',{recursive:true,force:true});fs.cpSync('../webapp/static','www',{recursive:true})\""
+  },
+  "dependencies": {
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/core": "^9.2.0"
+  },
+  "devDependencies": {
+    "@capacitor/assets": "^4.0.0",
+    "@capacitor/cli": "^9.2.0"
+  }
+}
