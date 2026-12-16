@@ -64,14 +64,91 @@ function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
-// 조회 결과 목록 (차트 화면의 이전·다음 종목 이동용)
+// 조회 결과 목록 (차트 화면의 이전·다음 종목 이동 및 순위 표시용)
 const ResultList = {
   get() { try { return JSON.parse(localStorage.getItem('pb.list') || '[]'); } catch (_) { return []; } },
-  set(items, params) { localStorage.setItem('pb.list', JSON.stringify(items.map((x) => ({ code: x.code, name: x.name, surge_day: x.surge_day })))); localStorage.setItem('pb.params', JSON.stringify(params || {})); },
+  set(items, params) {
+    localStorage.setItem('pb.list', JSON.stringify(items.map((x) => ({
+      code: x.code, name: x.name, surge_day: x.surge_day,
+      rank: x.rank ?? null, score: x.score ?? null, reasons: x.reasons || [],
+    }))));
+    localStorage.setItem('pb.params', JSON.stringify(params || {}));
+  },
   params() { try { return JSON.parse(localStorage.getItem('pb.params') || '{}'); } catch (_) { return {}; } },
 };
 // 차트를 본 종목 (목록에서 흐리게 표시). 최근 300개
 const Seen = {
   all() { try { return new Set(JSON.parse(localStorage.getItem('pb.seen') || '[]')); } catch (_) { return new Set(); } },
   add(code) { const s = [...this.all()].filter((c) => c !== code); s.push(code); localStorage.setItem('pb.seen', JSON.stringify(s.slice(-300))); },
+  clear() { localStorage.removeItem('pb.seen'); },
 };
+// ★ 찜(즐겨찾기) 종목 — Vercel/로컬 모두 동작, 목록·차트 양방향 동기화
+const Stars = {
+  all() { try { return new Set(JSON.parse(localStorage.getItem('pb.stars') || '[]')); } catch (_) { return new Set(); } },
+  has(code) { return this.all().has(code); },
+  toggle(code) {
+    const s = this.all();
+    const on = !s.has(code);
+    if (on) s.add(code); else s.delete(code);
+    localStorage.setItem('pb.stars', JSON.stringify([...s].slice(-500)));
+    return on;
+  },
+};
+// 종목별 한 줄 메모 (차트 화면 입력 → 목록 카드 표시)
+const Memos = {
+  all() { try { return JSON.parse(localStorage.getItem('pb.memos') || '{}') || {}; } catch (_) { return {}; } },
+  get(code) { return this.all()[code] || ''; },
+  set(code, text) {
+    const m = this.all();
+    const t = (text || '').trim();
+    if (t) m[code] = t; else delete m[code];
+    localStorage.setItem('pb.memos', JSON.stringify(m));
+  },
+};
+
+function todayKST() {
+  return new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+}
+function prevWeekdayKST(fromIso) {
+  const base = fromIso ? new Date(fromIso + 'T12:00:00Z') : new Date(Date.now() + 9 * 3600e3);
+  base.setUTCDate(base.getUTCDate() - 1);
+  while (base.getUTCDay() === 0 || base.getUTCDay() === 6) base.setUTCDate(base.getUTCDate() - 1);
+  return base.toISOString().slice(0, 10);
+}
+function naverUrl(code) {
+  return `https://finance.naver.com/item/main.naver?code=${encodeURIComponent(code)}`;
+}
+
+async function copyText(text) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch (_) { /* fallback */ }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.cssText = 'position:fixed;left:-9999px;top:0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  } catch (_) { return false; }
+}
+
+let _toastTimer = null;
+function toast(msg, ms = 2000) {
+  let el = document.getElementById('pbToast');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'pbToast';
+    el.className = 'toast';
+    document.body.appendChild(el);
+  }
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(_toastTimer);
+  _toastTimer = setTimeout(() => el.classList.remove('show'), ms);
+}

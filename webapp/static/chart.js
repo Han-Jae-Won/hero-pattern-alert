@@ -1,4 +1,4 @@
-// 차트 화면: 캔들(+급등일·고점·눌림 표시) / 거래량 / OBV 세 칸.
+// 차트 화면: 캔들(+급등일·고점·눌림·매수가·이평선) / 거래량 / OBV 세 칸.
 // 1년치를 한 번 받아 두고 3M·6M·1Y 는 보이는 범위만 바꿈. ‹ › 로 조회 결과의 이전·다음 종목.
 const LC = window.LightweightCharts;
 const qs = new URLSearchParams(location.search);
@@ -6,29 +6,82 @@ let code = qs.get('code');
 let name = qs.get('name') || '';
 let surgeDay = qs.get('surge_day') || '';
 const UP = '#e53935', DOWN = '#1e88e5', SURGE = '#f59e0b', ZONE = '#10b981', OBVC = '#a855f7';
-const BUY = '#22c55e', STOP = '#f43f5e', MA5C = '#facc15', MA20C = '#38bdf8';
+const BUY = '#22c55e', STOP = '#f43f5e', MA5C = '#facc15', MA20C = '#38bdf8', MA60C = '#f472b6';
 const opt = {
-  ma: localStorage.getItem('pb.optMa') !== '0',          // 기본 켬
-  zone: localStorage.getItem('pb.optZone') === '1',      // 기본 끔 (매수가 선과 겹쳐 복잡)
+  ma: localStorage.getItem('pb.optMa') !== '0',
+  zone: localStorage.getItem('pb.optZone') === '1',
 };
+const features = JSON.parse(localStorage.getItem('pb.features') || '{"fixed":false}');
 let lastData = null;
-const FETCH = 250;               // 한 번에 받는 거래일 (1Y)
-const RIGHT = window.innerWidth < 600 ? 9 : 6;   // 오른쪽 빈칸 (가격선 이름표가 최근 캔들을 가리지 않게)
+const FETCH = 250;
+const RIGHT = window.innerWidth < 600 ? 9 : 6;
 let count = +(localStorage.getItem('pb.count') || (window.innerWidth < 600 ? 60 : 120));
 const kfmt = (v) => { const a = Math.abs(v); return a >= 1e8 ? (v / 1e8).toFixed(1) + '억' : a >= 1e4 ? Math.round(v / 1e4).toLocaleString('ko-KR') + '만' : Math.round(v).toLocaleString('ko-KR'); };
 const KFMT = { type: 'custom', formatter: kfmt, minMove: 1 };
 let chart = null;
 let bars = 0;
-let seq = 0;                     // 빠르게 넘길 때 늦게 온 응답 무시
+let seq = 0;
 
 const list = ResultList.get();
 const listParams = ResultList.params();
+const btnStar = document.getElementById('btnStar');
+const btnRefresh = document.getElementById('btnRefresh');
+const btnNaver = document.getElementById('btnNaver');
+const memoInput = document.getElementById('memoInput');
+const btnFixOne = document.getElementById('btnFixOne');
 
 document.getElementById('btnBack').onclick = () => {
   if (window.opener && !IN_APP) window.close();
   else if (history.length > 1) history.back();
   else location.href = 'index.html';
 };
+
+function updateStarBtn() {
+  const on = code ? Stars.has(code) : false;
+  btnStar.textContent = on ? '★' : '☆';
+  btnStar.classList.toggle('on', on);
+}
+function toggleStar() {
+  if (!code) return;
+  const on = Stars.toggle(code);
+  updateStarBtn();
+  toast(on ? '★ 찜에 추가했습니다' : '찜에서 뺐습니다', 1400);
+}
+btnStar.onclick = toggleStar;
+
+function syncMetaControls() {
+  updateStarBtn();
+  if (code) {
+    btnNaver.href = naverUrl(code);
+    memoInput.value = Memos.get(code);
+  }
+  btnFixOne.hidden = !features.fixed || !code;
+}
+
+let _memoTimer = null;
+memoInput.addEventListener('input', () => {
+  clearTimeout(_memoTimer);
+  _memoTimer = setTimeout(() => { if (code) Memos.set(code, memoInput.value); }, 250);
+});
+memoInput.addEventListener('blur', () => {
+  clearTimeout(_memoTimer);
+  if (code) Memos.set(code, memoInput.value);
+});
+
+btnFixOne.onclick = async () => {
+  if (!code) return;
+  try {
+    const r = await api('/api/fixed', { method: 'POST', body: JSON.stringify({ items: [{ code, name }] }) });
+    toast(r.added ? `${name || code} 관심종목 등록 완료` : `${name || code} 이미 관심종목에 있습니다`);
+  } catch (e) { toast(e.message, 3000); }
+};
+
+function setRange(n) {
+  count = n;
+  localStorage.setItem('pb.count', count);
+  document.querySelectorAll('.ranges button').forEach((x) => x.classList.toggle('on', +x.dataset.count === count));
+  applyRange();
+}
 
 function applyRange() {
   if (!chart || !bars) return;
@@ -38,20 +91,22 @@ function applyRange() {
 }
 document.querySelectorAll('.ranges button').forEach((b) => {
   b.classList.toggle('on', +b.dataset.count === count);
-  b.onclick = () => {
-    count = +b.dataset.count;
-    localStorage.setItem('pb.count', count);
-    document.querySelectorAll('.ranges button').forEach((x) => x.classList.toggle('on', x === b));
-    applyRange();
-  };
+  b.onclick = () => setRange(+b.dataset.count);
 });
 
-function setTitle(n) {
-  document.getElementById('title').innerHTML = `${esc(n || code)} <small class="muted">${esc(code)}</small>`;
-  document.title = `${n || code} 차트`;
+function currentRankItem() {
+  const i = index();
+  return i >= 0 ? list[i] : null;
 }
 
-// 추천 매수가 칸: 1차·2차 매수가, 손절가, 목표가와 지금 위치
+function setTitle(n) {
+  const cur = currentRankItem();
+  const rk = cur && cur.rank ? `<span class="rk ${cur.rank === 1 ? 'r1' : cur.rank === 2 ? 'r2' : cur.rank === 3 ? 'r3' : 'rn'}">${cur.rank <= 3 ? `${cur.rank}순위` : `${cur.rank}위`}${cur.score != null ? ` <small>${cur.score}점</small>` : ''}</span> ` : '';
+  document.getElementById('title').innerHTML = `${rk}${esc(n || code)} <small class="muted">${esc(code)}</small>`;
+  document.title = `${cur && cur.rank ? `[${cur.rank}순위] ` : ''}${n || code} 차트`;
+}
+
+// 추천 매수가 칸: 1차·2차 매수가, 손절가, 목표가(탭하면 가격 복사) + 손익비
 function buyPanel(d) {
   const el = document.getElementById('buy');
   const b = d.pullback && d.pullback.buy;
@@ -59,20 +114,32 @@ function buyPanel(d) {
   if (!b) return;
   const close = d.pullback.close;
   const gap = (v) => { const r = (v - close) / close * 100; return `<small>${r > 0 ? '+' : ''}${r.toFixed(1)}%</small>`; };
+  const rrLine = b.rr ? `<span class="rr-info">1차 기준 목표 +${b.reward_pct}% · 손절 -${b.risk_pct}% · <b>손익비 1 : ${b.rr}</b></span>` : '';
   el.className = 'buy ' + b.state;
   el.innerHTML = `
-    <div class="state">지금 위치 · <b>${esc(b.text)}</b></div>
-    <div class="levels">
-      <span class="lv b1"><em>1차 매수</em>${fmt.won(b.buy1)} ${gap(b.buy1)}</span>
-      <span class="lv b2"><em>2차 매수</em>${fmt.won(b.buy2)} ${gap(b.buy2)}</span>
-      <span class="lv st"><em>손절</em>${fmt.won(b.stop)} ${gap(b.stop)}</span>
-      <span class="lv tg"><em>목표</em>${fmt.won(b.target)} ${gap(b.target)}</span>
+    <div class="state">
+      <span>지금 위치 · <b>${esc(b.text)}</b></span>
+      ${rrLine}
     </div>
-    <details class="rule"><summary>어떻게 정했나요?</summary>
+    <div class="levels">
+      <button type="button" class="lv b1" data-price="${b.buy1}" data-label="1차 매수가"><em>1차 매수</em>${fmt.won(b.buy1)} ${gap(b.buy1)}</button>
+      <button type="button" class="lv b2" data-price="${b.buy2}" data-label="2차 매수가"><em>2차 매수</em>${fmt.won(b.buy2)} ${gap(b.buy2)}</button>
+      <button type="button" class="lv st" data-price="${b.stop}" data-label="손절가"><em>손절</em>${fmt.won(b.stop)} ${gap(b.stop)}</button>
+      <button type="button" class="lv tg" data-price="${b.target}" data-label="목표가"><em>목표</em>${fmt.won(b.target)} ${gap(b.target)}</button>
+    </div>
+    <details class="rule"><summary>어떻게 정했나요? (가격을 누르면 복사됩니다)</summary>
       급등 전날 종가에서 급등 뒤 고점까지 오른 폭을 기준으로, 그 폭의 38.2%만큼 내려온 값을 1차, 절반(50%) 내려온 값을 2차 매수가로 잡았습니다 (호가 단위로 내림).
       급등 전 종가를 깨면 급등분을 다 반납한 것이라 손절가, 급등 뒤 고점을 목표가로 둡니다. 투자 판단은 직접 하세요.
     </details>`;
 }
+
+document.getElementById('buy').addEventListener('click', async (e) => {
+  const btn = e.target.closest('button[data-price]');
+  if (!btn) return;
+  const p = btn.dataset.price;
+  const ok = await copyText(p);
+  toast(ok ? `${btn.dataset.label} ${fmt.won(p)}원 복사됨` : '복사 실패', 1600);
+});
 
 // 접힌 한 줄: 추천 매수가 요약 (누르면 자세히)
 function summary(d) {
@@ -80,7 +147,8 @@ function summary(d) {
   const el = document.getElementById('sumLine');
   if (b) {
     el.innerHTML = `<i class="dot ${b.state}"></i><span class="k">매수</span> <b class="g">${fmt.won(b.buy1)}</b>·<b class="g">${fmt.won(b.buy2)}</b>` +
-      ` <span class="k">손절</span> <b class="r">${fmt.won(b.stop)}</b> <span class="k">목표</span> <b>${fmt.won(b.target)}</b>`;
+      ` <span class="k">손절</span> <b class="r">${fmt.won(b.stop)}</b> <span class="k">목표</span> <b>${fmt.won(b.target)}</b>` +
+      (b.rr ? ` <span class="k">R:R</span> <b>1:${b.rr}</b>` : '');
   } else if (p) {
     el.innerHTML = `급등 ${fmt.md(p.surge_day)} ${fmt.pct(p.surge_pct)} · 고가 대비 -${p.drop}%`;
   } else {
@@ -151,7 +219,7 @@ function draw(d) {
     }
   }
   if (opt.ma) {
-    for (const [key, color] of [['ma5', MA5C], ['ma20', MA20C]]) {
+    for (const [key, color] of [['ma5', MA5C], ['ma20', MA20C], ['ma60', MA60C]]) {
       if (!d[key] || !d[key].length) continue;
       const s = chart.addSeries(LC.LineSeries, { color, lineWidth: 1, priceLineVisible: false, lastValueVisible: false,
         crosshairMarkerVisible: false }, 0);
@@ -159,7 +227,7 @@ function draw(d) {
     }
   }
 
-  // 2) 거래량 (급등일 주황, 조정 기간은 흐리게 = 거래량 마름 확인)
+  // 2) 거래량
   const vol = chart.addSeries(LC.HistogramSeries, {
     priceFormat: KFMT, priceLineVisible: false, lastValueVisible: false,
   }, 1);
@@ -177,7 +245,6 @@ function draw(d) {
     LC.createSeriesMarkers(obv, [{ time: p.surge_day, position: 'inBar', shape: 'circle', color: SURGE, size: 0.6 }]);
   }
 
-  // 손가락·마우스가 가리키는 날의 시세 (없으면 마지막 날)
   const byTime = new Map(d.candles.map((c, k) => [c.time, k]));
   const showOhlc = (k) => {
     const c = d.candles[k];
@@ -203,10 +270,11 @@ function draw(d) {
   applyRange();
 }
 
-function chartUrl(c, n, sd) {
+function chartUrl(c, n, sd, fresh = false) {
   const q = new URLSearchParams({ count: FETCH });
   if (n) q.set('name', n);
   if (sd) q.set('surge_day', sd);
+  if (fresh) q.set('fresh', '1');
   for (const k of ['surge_pct', 'days', 'drop_min', 'drop_max']) {
     const v = qs.get(k) || listParams[k];
     if (v != null && v !== '') q.set(k, v);
@@ -214,29 +282,33 @@ function chartUrl(c, n, sd) {
   return `/api/chart/${encodeURIComponent(c)}?${q}`;
 }
 
-async function load() {
+async function load(fresh = false) {
   const my = ++seq;
   const el = document.getElementById('sumLine');
   setTitle(name);
+  syncMetaControls();
   updateNav();
-  el.innerHTML = '<span class="spin"></span> 불러오는 중…';
+  el.innerHTML = `<span class="spin"></span> ${fresh ? '최신 시세 불러오는 중…' : '불러오는 중…'}`;
   try {
-    const d = await api(chartUrl(code, name, surgeDay), { timeout: 30000 });
+    const d = await api(chartUrl(code, name, surgeDay, fresh), { timeout: 30000 });
     if (my !== seq) return;
     if (d.name) { name = d.name; setTitle(name); }
     lastData = d;
     info(d);
     draw(d);
     Seen.add(code);
-    prefetchNext();
+    if (fresh) toast('시세를 새로고침했습니다', 1500);
+    else prefetchNext();
   } catch (e) {
     if (my !== seq) return;
     el.innerHTML = `<span class="err">${esc(e.message)}</span> <button type="button" class="ghost small" id="btnRetry">다시</button>`;
-    document.getElementById('btnRetry').onclick = load;
+    document.getElementById('btnRetry').onclick = () => load(fresh);
   }
 }
 
-// ‹ › 이전·다음 종목 (조회 결과 순서). 페이지를 다시 읽지 않고 차트만 바꿈
+btnRefresh.onclick = () => { if (code) load(true); };
+
+// ‹ › 이전·다음 종목 (조회 결과 순서)
 function index() { return list.findIndex((x) => x.code === code); }
 function updateNav() {
   const i = index();
@@ -259,7 +331,6 @@ function go(step) {
   history.replaceState(null, '', '?' + q);
   load();
 }
-// 다음 종목 차트를 미리 받아 둠 (서버가 5분 동안 캐시하라고 알려 줘서 넘기면 바로 뜸)
 function prefetchNext() {
   const x = list[index() + 1];
   if (!x) return;
@@ -274,7 +345,7 @@ for (const [id, key, ls] of [['optMa', 'ma', 'pb.optMa'], ['optZone', 'zone', 'p
   box.onchange = () => {
     opt[key] = box.checked;
     localStorage.setItem(ls, box.checked ? '1' : '0');
-    if (lastData) {          // 보던 범위 그대로 다시 그림
+    if (lastData) {
       const range = chart && chart.timeScale().getVisibleLogicalRange();
       draw(lastData);
       if (range) chart.timeScale().setVisibleLogicalRange(range);
@@ -285,9 +356,24 @@ document.getElementById('btnPrev').onclick = () => go(-1);
 document.getElementById('btnNext').onclick = () => go(1);
 document.addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const tag = (e.target && e.target.tagName) || '';
+  if (tag === 'INPUT' || tag === 'TEXTAREA') {
+    if (e.key === 'Escape') e.target.blur();
+    return;
+  }
   if (e.key === 'ArrowLeft') go(-1);
   else if (e.key === 'ArrowRight') go(1);
   else if (e.key === 'Escape') document.getElementById('btnBack').click();
+  else if (e.key === 's' || e.key === 'S') toggleStar();
+  else if (e.key === 'r' || e.key === 'R') { if (code) load(true); }
+  else if (e.key === '1') setRange(60);
+  else if (e.key === '2') setRange(120);
+  else if (e.key === '3') setRange(250);
+});
+
+window.addEventListener('storage', (e) => {
+  if (e.key === 'pb.stars') updateStarBtn();
+  else if (e.key === 'pb.memos' && code && document.activeElement !== memoInput) memoInput.value = Memos.get(code);
 });
 
 if (!code) document.getElementById('sumLine').textContent = '종목코드가 없습니다';

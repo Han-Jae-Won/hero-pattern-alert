@@ -489,7 +489,8 @@ def find_pullback(cfg: dict | None = None, end_day: str | None = None, **over) -
             if p["obv_slope"] and slope is not None and slope < 0:
                 continue
             out.append(dict(code=norm_code(code), name="", pct=round(rows[i][4], 2), surge_day=rows[i][0],
-                            high=int(high), close=int(close), drop=round(drop, 1), after=after, market=mk,
+                            base=int(round(base)), high=int(high), close=int(close), drop=round(drop, 1),
+                            after=after, market=mk,
                             vol_mult=None if mult is None else round(mult, 1),
                             vol_dry=None if dry is None else round(dry * 100),
                             obv_keep=None if keep is None else round(keep * 100),

@@ -189,12 +189,157 @@ def prefetch(cfg: dict | None, day: str | None, p: dict) -> None:
                 logging.warning("시세 미리 받기 일부 실패: %s", e)
 
 
+def _today_kst() -> dt.date:
+    return dt.datetime.now(KST).date()
+
+
+def pullback_score(x: dict) -> dict:
+    """눌림목 추천 점수(0~100)와 근거 요약.
+    매수 위치·타이밍(30) + 거래량 수급·건조(25) + OBV 유지·기울기(25) + 탄력·경과일·손익비(20)."""
+    reasons: list[str] = []
+    # 1) 매수 위치·타이밍 (30)
+    b = x.get("buy") or {}
+    st = b.get("state")
+    gap = b.get("gap_b1")
+    if st == "zone":
+        s_buy = 30
+        reasons.append("매수 구간 진입")
+    elif st == "wait":
+        if gap is not None and gap <= 2.0:
+            s_buy = 25
+            reasons.append("1차 매수가 임박")
+        elif gap is not None and gap <= 5.0:
+            s_buy = 20
+        elif gap is not None and gap <= 10.0:
+            s_buy = 14
+        else:
+            s_buy = 8
+    elif st == "deep":
+        s_buy = 12
+    elif st == "broken":
+        s_buy = 0
+    else:
+        s_buy = 10
+
+    # 2) 거래량 수급·건조 (25 = 급등배수 12 + 조정건조 13)
+    vm = x.get("vol_mult")
+    if vm is None:
+        s_vm = 6
+    elif vm >= 8:
+        s_vm = 12
+        reasons.append(f"강한 거래량({vm}배)")
+    elif vm >= 5:
+        s_vm = 10
+        reasons.append(f"거래량 {vm}배")
+    elif vm >= 3:
+        s_vm = 8
+    elif vm >= 2:
+        s_vm = 5
+    else:
+        s_vm = 2
+
+    vd = x.get("vol_dry")
+    if vd is None:
+        s_vd = 6
+    elif vd <= 20:
+        s_vd = 13
+        reasons.append(f"거래량 건조({vd}%)")
+    elif vd <= 30:
+        s_vd = 11
+    elif vd <= 40:
+        s_vd = 9
+    elif vd <= 55:
+        s_vd = 6
+    else:
+        s_vd = 2
+
+    # 3) OBV 유지·기울기 (25 = 유지율 15 + 기울기 10)
+    ok = x.get("obv_keep")
+    if ok is None:
+        s_ok = 7
+    elif ok >= 100:
+        s_ok = 15
+        reasons.append("OBV 100%↑ 유지")
+    elif ok >= 95:
+        s_ok = 13
+        reasons.append(f"OBV {ok}% 유지")
+    elif ok >= 90:
+        s_ok = 11
+    elif ok >= 80:
+        s_ok = 8
+    elif ok >= 70:
+        s_ok = 5
+    else:
+        s_ok = 2
+
+    os_ = x.get("obv_slope")
+    if os_ is None:
+        s_os = 5
+    elif os_ >= 5:
+        s_os = 10
+        reasons.append("OBV 상승 전환")
+    elif os_ > 0:
+        s_os = 8
+    elif os_ == 0:
+        s_os = 5
+    elif os_ >= -3:
+        s_os = 3
+    else:
+        s_os = 0
+
+    # 4) 탄력·경과일·손익비 (20 = 급등률 8 + 경과일 7 + 손익비 5)
+    pct = x.get("pct") or 0
+    s_pct = 8 if pct >= 28 else 6 if pct >= 22 else 5 if pct >= 18 else 4 if pct >= 15 else 2
+
+    aft = x.get("after")
+    if aft is not None and 2 <= aft <= 4:
+        s_aft = 7
+    elif aft in (1, 5):
+        s_aft = 5
+    elif aft is not None and aft <= 7:
+        s_aft = 3
+    else:
+        s_aft = 1
+
+    rr = b.get("rr")
+    if rr is None:
+        s_rr = 2
+    elif rr >= 1.5:
+        s_rr = 5
+        reasons.append(f"손익비 1:{rr}")
+    elif rr >= 1.0:
+        s_rr = 4
+    elif rr >= 0.7:
+        s_rr = 2
+    else:
+        s_rr = 1
+
+    total = s_buy + s_vm + s_vd + s_ok + s_os + s_pct + s_aft + s_rr
+    return {
+        "score": int(total),
+        "reasons": reasons[:3],
+        "parts": {"buy": s_buy, "vol": s_vm + s_vd, "obv": s_ok + s_os, "etc": s_pct + s_aft + s_rr},
+    }
+
+
+def _rank_key(x: dict) -> tuple:
+    st_pri = {"zone": 0, "wait": 1, "deep": 2, "broken": 3}.get((x.get("buy") or {}).get("state"), 2)
+    return (
+        -int(x.get("score") or 0),
+        st_pri,
+        -(x.get("obv_keep") if x.get("obv_keep") is not None else -1),
+        x.get("vol_dry") if x.get("vol_dry") is not None else 999,
+        -(x.get("pct") or 0),
+    )
+
+
 def search(cfg: dict | None, day: str | None, over: dict) -> dict:
     over = {k: v for k, v in over.items() if k in PARAM_KEYS and v is not None}
     if "days" in over:
         over["days"] = max(1, min(int(over["days"]), 20))
     day = stock_db.norm_day(day) if day else None
-    key = (day or dt.date.today().isoformat(), tuple(sorted(over.items())))
+    today_iso = _today_kst().isoformat()
+    key = (day or today_iso, tuple(sorted(over.items())))
     hit = _RESULTS.get(key)
     if hit and time.time() - hit[0] < RESULT_TTL:
         return {**hit[1], "cached": True}
@@ -207,9 +352,18 @@ def search(cfg: dict | None, day: str | None, over: dict) -> dict:
         notes = list(stock_db.LAST_FILTER)
     for x in items:
         x["summary"] = stock_db.vol_text(x)
+        if x.get("base"):
+            x["buy"] = buy_plan(x["base"], x["high"], x["close"])
+        sc = pullback_score(x)
+        x["score"] = sc["score"]
+        x["reasons"] = sc["reasons"]
+        x["score_parts"] = sc["parts"]
+    items.sort(key=_rank_key)
+    for idx, x in enumerate(items, 1):
+        x["rank"] = idx
     params = defaults(cfg)
     params.update(over)
-    res = {"day": day or dt.date.today().isoformat(), "params": params, "items": items, "filter_notes": notes,
+    res = {"day": day or today_iso, "params": params, "items": items, "filter_notes": notes,
            "seconds": round(time.time() - t0, 1), "cached": False}
     _RESULTS[key] = (time.time(), res)
     return res
@@ -237,7 +391,7 @@ def _krx_daily(code: str, count: int, cfg: dict | None) -> list[dict]:
     if not stock_db.krx_login_env(cfg) or not ensure_krx(cfg):
         raise SurgeError("KRX 계정이 없습니다")
     from pykrx import stock
-    end = dt.date.today()
+    end = _today_kst()
     start = end - dt.timedelta(days=int(count * 1.6) + 20)
     df = stock.get_market_ohlcv(start.strftime("%Y%m%d"), end.strftime("%Y%m%d"), code)
     out = []
@@ -249,9 +403,9 @@ def _krx_daily(code: str, count: int, cfg: dict | None) -> list[dict]:
     return out[-count:]
 
 
-def daily(code: str, count: int, cfg: dict | None) -> tuple[list[dict], str]:
+def daily(code: str, count: int, cfg: dict | None, fresh: bool = False) -> tuple[list[dict], str]:
     key = (code, count)
-    hit = _CHARTS.get(key)
+    hit = None if fresh else _CHARTS.get(key)
     if hit and time.time() - hit[0] < CHART_TTL:
         return hit[1], hit[2]
     bars, src = _daily(code, count, cfg)
@@ -308,14 +462,23 @@ def buy_plan(base: float, high: float, close: float) -> dict | None:
     b1, b2 = _down(high - rng * BUY1), _down(high - rng * BUY2)
     stop, target = _down(base), int(round(high))
     if close > b1:
-        state, text = "wait", f"1차 매수가까지 {round((close - b1) / close * 100, 1)}% 더 내려오면"
+        gap = round((close - b1) / close * 100, 1)
+        state, text = "wait", f"1차 매수가까지 {gap}% 더 내려오면"
     elif close >= b2:
+        gap = 0.0
         state, text = "zone", "지금 매수 구간 (1차~2차 사이)"
     elif close > stop:
+        gap = round((close - b1) / close * 100, 1)
         state, text = "deep", "2차 매수가 아래 · 손절가 가까움"
     else:
+        gap = round((close - b1) / close * 100, 1)
         state, text = "broken", "손절가(급등 전 종가) 아래 · 눌림목 깨짐"
+    # 1차 매수가 진입 기준 예상 수익률 / 손절 폭 / 손익비(R:R)
+    reward_pct = round((target - b1) / b1 * 100, 1) if b1 > 0 else None
+    risk_pct = round((b1 - stop) / b1 * 100, 1) if b1 > 0 else None
+    rr = round(reward_pct / risk_pct, 2) if (reward_pct and risk_pct and risk_pct > 0) else None
     return {"buy1": b1, "buy2": b2, "stop": stop, "target": target, "state": state, "text": text,
+            "gap_b1": gap, "reward_pct": reward_pct, "risk_pct": risk_pct, "rr": rr,
             "rule": f"급등분 {round(BUY1 * 100, 1)}%·{round(BUY2 * 100)}% 되돌림, 손절 = 급등 전 종가, 목표 = 고점"}
 
 
@@ -391,21 +554,21 @@ def stock_name(code: str, cfg: dict | None) -> str:
 
 
 def chart(code: str, cfg: dict | None, count: int = 120, surge_day: str | None = None,
-          over: dict | None = None, name: str | None = None) -> dict:
+          over: dict | None = None, name: str | None = None, fresh: bool = False) -> dict:
     code = norm_code(code)
     if not re.fullmatch(r"[0-9A-Z]{6}", code):
         raise ValueError(f"종목코드가 이상합니다: {code}")
     count = max(30, min(int(count or 120), 500))
     p = pb_cfg(cfg)
     p.update({k: v for k, v in (over or {}).items() if k in PARAM_KEYS and v is not None})
-    bars, src = daily(code, count, cfg)
+    bars, src = daily(code, count, cfg, fresh=fresh)
     ob = obv(bars)
     return {"code": code, "name": name or stock_name(code, cfg), "source": src,
             "candles": [{k: b[k] for k in ("time", "open", "high", "low", "close")} for b in bars],
             "volume": [{"time": b["time"], "value": b["volume"],
                         "up": k > 0 and b["close"] >= bars[k - 1]["close"]} for k, b in enumerate(bars)],
             "obv": [{"time": b["time"], "value": ob[k]} for k, b in enumerate(bars)],
-            "ma5": ma(bars, 5), "ma20": ma(bars, 20),
+            "ma5": ma(bars, 5), "ma20": ma(bars, 20), "ma60": ma(bars, 60),
             "pullback": pullback_zone(bars, p, surge_day)}
 
 

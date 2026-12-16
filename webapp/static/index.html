@@ -11,41 +11,66 @@
 <body>
   <header class="bar">
     <h1>눌림목 검색기</h1>
+    <button id="btnJump" class="ghost small" title="종목코드로 차트 바로 열기">종목 차트</button>
     <button id="btnSettings" class="icon" title="설정" aria-label="설정">⚙</button>
   </header>
 
   <main class="wrap">
-    <form id="form" class="panel">
-      <div class="grid">
-        <label>기준일<input type="date" name="day"></label>
-        <label>급등 기준 %<input type="number" name="surge_pct" step="0.5" min="1"></label>
-        <label>탐색 거래일<input type="number" name="days" min="1" max="20"></label>
-        <label>고가 대비 하락 최소 %<input type="number" name="drop_min" step="0.5" min="0"></label>
-        <label>고가 대비 하락 최대 %<input type="number" name="drop_max" step="0.5" min="0"></label>
-        <label>급등 뒤 최소 경과일<input type="number" name="min_days_after" min="0"></label>
-        <label>급등 뒤 최대 경과일<input type="number" name="max_days_after" min="0" title="0 = 제한 없음"></label>
-      </div>
-      <details>
-        <summary>거래량 · OBV 조건</summary>
-        <div class="grid">
-          <label>급등일 거래량 배수 ≥<input type="number" name="vol_mult" step="0.1" min="0" title="0 = 안 봄"></label>
-          <label>조정 거래량 비율 ≤<input type="number" name="vol_dry" step="0.05" min="0" title="급등일 대비, 0 = 안 봄"></label>
-          <label>OBV 유지율 ≥<input type="number" name="obv_keep" step="0.05" min="0" max="1" title="0 = 안 봄"></label>
-          <label class="check"><input type="checkbox" name="obv_slope"> OBV 기울기 0 이상</label>
-          <label class="check"><input type="checkbox" name="keep_base"> 급등 전날 종가 위 유지</label>
+    <details id="condBox" class="panel cond-box" open>
+      <summary class="cond-head">
+        <span>조회 조건</span>
+        <span id="condSummary" class="muted cond-sum"></span>
+      </summary>
+      <form id="form" class="cond-form">
+        <div class="presets" aria-label="조건 프리셋">
+          <button type="button" class="chip" data-preset="default">단타 기본</button>
+          <button type="button" class="chip" data-preset="swing">스윙 여유</button>
+          <button type="button" class="chip" data-preset="wide">넓게 보기</button>
         </div>
-      </details>
-      <div class="actions">
-        <button type="button" id="btnReset" class="ghost">기본값</button>
-        <button type="button" id="btnCancel" class="ghost" hidden>취소</button>
-        <button type="submit" id="btnSearch" class="primary">눌림목 조회</button>
-      </div>
-    </form>
+        <div class="grid">
+          <label>
+            <span class="label-row">기준일
+              <span class="mini-btns">
+                <button type="button" id="btnDayToday" class="mini">오늘</button>
+                <button type="button" id="btnDayPrev" class="mini">직전 평일</button>
+              </span>
+            </span>
+            <input type="date" name="day">
+          </label>
+          <label>급등 기준 %<input type="number" name="surge_pct" step="0.5" min="1"></label>
+          <label>탐색 거래일<input type="number" name="days" min="1" max="20"></label>
+          <label>고가 대비 하락 최소 %<input type="number" name="drop_min" step="0.5" min="0"></label>
+          <label>고가 대비 하락 최대 %<input type="number" name="drop_max" step="0.5" min="0"></label>
+          <label>급등 뒤 최소 경과일<input type="number" name="min_days_after" min="0"></label>
+          <label>급등 뒤 최대 경과일<input type="number" name="max_days_after" min="0" title="0 = 제한 없음"></label>
+        </div>
+        <details class="sub-cond">
+          <summary>거래량 · OBV 조건</summary>
+          <div class="grid">
+            <label>급등일 거래량 배수 ≥<input type="number" name="vol_mult" step="0.1" min="0" title="0 = 안 봄"></label>
+            <label>조정 거래량 비율 ≤<input type="number" name="vol_dry" step="0.05" min="0" title="급등일 대비, 0 = 안 봄"></label>
+            <label>OBV 유지율 ≥<input type="number" name="obv_keep" step="0.05" min="0" max="1" title="0 = 안 봄"></label>
+            <label class="check"><input type="checkbox" name="obv_slope"> OBV 기울기 0 이상</label>
+            <label class="check"><input type="checkbox" name="keep_base"> 급등 전날 종가 위 유지</label>
+          </div>
+        </details>
+        <div class="actions">
+          <button type="button" id="btnReset" class="ghost">기본값</button>
+          <button type="button" id="btnCancel" class="ghost" hidden>취소</button>
+          <button type="submit" id="btnSearch" class="primary">눌림목 조회</button>
+        </div>
+      </form>
+    </details>
 
     <div id="status" class="status" hidden></div>
+
+    <div id="chips" class="chips" hidden></div>
+
     <div id="tools" class="tools" hidden>
-      <input id="filter" type="search" placeholder="종목명·코드 찾기" autocomplete="off">
+      <input id="filter" type="search" placeholder="종목명·코드·메모 찾기" autocomplete="off">
       <select id="sort" aria-label="정렬">
+        <option value="rank">추천 순위순</option>
+        <option value="buy_near">매수가 가까운순</option>
         <option value="recent">최근 급등순</option>
         <option value="pct">급등률 높은순</option>
         <option value="drop">많이 눌린순</option>
@@ -53,20 +78,38 @@
         <option value="vol">거래량 배수순</option>
         <option value="obv">OBV 유지율순</option>
       </select>
-      <button id="btnFixAll" class="ghost" hidden>전부 관심종목 등록</button>
+      <button type="button" id="btnCopy" class="ghost" title="지금 보이는 종목 목록 복사">복사</button>
+      <button type="button" id="btnClearSeen" class="ghost" hidden title="본 종목 표시 지우기">봄 초기화</button>
+      <button type="button" id="btnFixAll" class="ghost" hidden>관심종목 등록</button>
     </div>
 
     <section id="results"></section>
   </main>
 
+  <dialog id="dlgJump">
+    <form method="dialog" class="panel" id="jumpForm">
+      <h2>종목 차트 바로 열기</h2>
+      <label>종목코드 (6자리)
+        <input name="code" placeholder="예: 005930" maxlength="6" autocomplete="off" inputmode="numeric">
+      </label>
+      <p class="hint">조회 결과에 없는 종목도 6자리 코드를 넣으면 캔들·거래량·OBV·추천 매수가를 바로 볼 수 있습니다.</p>
+      <div class="actions">
+        <button value="cancel" class="ghost">닫기</button>
+        <button type="submit" value="go" class="primary">차트 열기</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="dlgSettings">
     <form method="dialog" class="panel">
-      <h2>서버 연결</h2>
+      <h2>서버 연결 · 관리</h2>
       <label>서버 주소<input name="server" placeholder="https://pullback-finder.vercel.app" autocomplete="off" inputmode="url"></label>
       <label>토큰<input name="token" placeholder="서버 창에 나온 토큰" autocomplete="off"></label>
       <p class="hint">기본 서버는 Vercel(<b>https://pullback-finder.vercel.app</b>)입니다. 집 PC 서버를 쓰려면 <b>webapp_server.bat</b> 창에 나온 주소와 토큰을 넣으세요.</p>
       <p id="testMsg" class="hint"></p>
       <div class="actions">
+        <button id="btnClearCache" type="button" class="ghost" title="서버에 저장된 KRX 시세·조회 캐시 지우기">캐시 비우기</button>
+        <span style="flex:1"></span>
         <button value="cancel" class="ghost">닫기</button>
         <button id="btnTest" type="button" class="ghost">연결 확인</button>
         <button id="btnSave" value="save" class="primary">저장</button>

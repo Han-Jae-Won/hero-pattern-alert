@@ -1,19 +1,35 @@
-// 목록 화면: 조건 입력 → 눌림목 조회 → 종목 카드. 카드를 누르면 차트를 별도 창(휴대폰·앱은 전체 화면)으로.
+// 목록 화면: 조건 입력·프리셋 → 눌림목 조회 → 빠른 필터·정렬 → 종목 카드(매수구간·★찜·메모).
 const form = document.getElementById('form');
+const condBox = document.getElementById('condBox');
+const condSummary = document.getElementById('condSummary');
 const statusEl = document.getElementById('status');
+const chipsEl = document.getElementById('chips');
 const results = document.getElementById('results');
 const tools = document.getElementById('tools');
 const filterEl = document.getElementById('filter');
 const sortEl = document.getElementById('sort');
 const dlg = document.getElementById('dlgSettings');
-let defaults = JSON.parse(localStorage.getItem('pb.defaults') || 'null');   // 지난번 서버 기본값 (바로 화면 채우기)
+const dlgJump = document.getElementById('dlgJump');
+let defaults = JSON.parse(localStorage.getItem('pb.defaults') || 'null');
 let features = JSON.parse(localStorage.getItem('pb.features') || '{"fixed":true}');
 let last = null;
-let shown = [];          // 지금 화면에 보이는 (찾기·정렬 적용한) 종목
-let busy = null;         // 조회 중이면 AbortController
+let shown = [];
+let busy = null;
+let activeChip = localStorage.getItem('pb.chip') || 'all';
 
 const NUM = ['surge_pct', 'days', 'drop_min', 'drop_max', 'min_days_after', 'max_days_after', 'vol_mult', 'vol_dry', 'obv_keep'];
 const BOOL = ['obv_slope', 'keep_base'];
+
+const PRESETS = {
+  swing: {
+    days: 15, surge_pct: 15, drop_min: 5, drop_max: 25, min_days_after: 2, max_days_after: 10,
+    vol_mult: 2.0, vol_dry: 0.5, obv_keep: 0.7, obv_slope: false, keep_base: true,
+  },
+  wide: {
+    days: 15, surge_pct: 12, drop_min: 3, drop_max: 30, min_days_after: 1, max_days_after: 10,
+    vol_mult: 0, vol_dry: 0, obv_keep: 0, obv_slope: false, keep_base: true,
+  },
+};
 
 function showStatus(msg, kind = '') {
   statusEl.hidden = !msg;
@@ -21,9 +37,22 @@ function showStatus(msg, kind = '') {
   statusEl.innerHTML = msg || '';
 }
 
+function updateCondSummary() {
+  const q = readForm();
+  const parts = [];
+  if (q.day) parts.push(q.day.slice(5));
+  if (q.surge_pct) parts.push(`급등≥${q.surge_pct}%`);
+  if (q.drop_min !== undefined || q.drop_max !== undefined) parts.push(`하락 ${q.drop_min ?? 0}~${q.drop_max ?? ''}%`);
+  if (q.min_days_after !== undefined) parts.push(`${q.min_days_after}~${+q.max_days_after ? q.max_days_after : '∞'}일`);
+  if (+q.vol_mult > 0) parts.push(`거래량${q.vol_mult}배`);
+  if (+q.obv_keep > 0) parts.push(`OBV${Math.round(+q.obv_keep * 100)}%`);
+  condSummary.textContent = parts.join(' · ');
+}
+
 function fillForm(p) {
   for (const k of NUM) if (p[k] != null) form.elements[k].value = p[k];
   for (const k of BOOL) if (p[k] != null) form.elements[k].checked = !!p[k];
+  updateCondSummary();
 }
 
 function readForm() {
@@ -40,17 +69,32 @@ function restoreForm() {
   if (defaults) fillForm(defaults);
   const saved = JSON.parse(localStorage.getItem('pb.form') || 'null');
   if (saved) { fillForm(saved); if (saved.day) form.elements.day.value = saved.day; }
+  updateCondSummary();
 }
 
-function today() {
-  const d = new Date(Date.now() + 9 * 3600e3);      // 한국 날짜
-  return d.toISOString().slice(0, 10);
-}
-form.elements.day.max = today();
+form.elements.day.max = todayKST();
+form.addEventListener('input', updateCondSummary);
+form.addEventListener('change', updateCondSummary);
+
+document.getElementById('btnDayToday').onclick = () => { form.elements.day.value = todayKST(); updateCondSummary(); };
+document.getElementById('btnDayPrev').onclick = () => {
+  form.elements.day.value = prevWeekdayKST(form.elements.day.value || todayKST());
+  updateCondSummary();
+};
+
+document.querySelectorAll('.presets button').forEach((b) => {
+  b.onclick = () => {
+    const k = b.dataset.preset;
+    const p = k === 'default' ? defaults : PRESETS[k];
+    if (p) fillForm(p);
+    saveForm();
+    toast(`'${b.textContent}' 조건 적용`);
+  };
+});
 
 async function connect() {
   if (!Settings.ready) { openSettings(); showStatus('먼저 ⚙ 에서 토큰을 넣으세요.', 'warn'); return false; }
-  restoreForm();                    // 서버를 기다리지 않고 지난번 값으로 바로
+  restoreForm();
   try {
     const r = await api('/api/ping', { timeout: 20000 });
     defaults = r.defaults;
@@ -92,6 +136,9 @@ async function search(ev) {
     last = await api('/api/pullback?' + q, { timeout: 180000, signal: busy.signal });
     ResultList.set(last.items, last.params);
     filterEl.value = '';
+    activeChip = 'all';
+    localStorage.setItem('pb.chip', 'all');
+    if (last.items.length && window.innerWidth < 700) condBox.open = false;
     render();
     if (window.innerWidth < 700) statusEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
   } catch (e) {
@@ -105,15 +152,61 @@ async function search(ev) {
   }
 }
 
+function buyRank(x) {
+  const b = x.buy;
+  if (!b) return 9999;
+  if (b.state === 'zone') return -100;
+  if (b.state === 'wait') return b.gap_b1 ?? 50;
+  if (b.state === 'deep') return 500 + Math.abs(b.gap_b1 ?? 0);
+  return 900;
+}
+
 const SORTS = {
+  rank: (a, b) => (a.rank ?? 9999) - (b.rank ?? 9999) || (b.score ?? -1) - (a.score ?? -1),
   recent: (a, b) => (b.surge_day > a.surge_day ? 1 : b.surge_day < a.surge_day ? -1 : b.pct - a.pct),
+  buy_near: (a, b) => buyRank(a) - buyRank(b) || (a.rank ?? 9999) - (b.rank ?? 9999),
   pct: (a, b) => b.pct - a.pct,
   drop: (a, b) => b.drop - a.drop,
   drop_asc: (a, b) => a.drop - b.drop,
   vol: (a, b) => (b.vol_mult ?? -1) - (a.vol_mult ?? -1),
   obv: (a, b) => (b.obv_keep ?? -1) - (a.obv_keep ?? -1),
 };
-sortEl.value = localStorage.getItem('pb.sort') || 'recent';
+sortEl.value = localStorage.getItem('pb.sort2') || 'rank';
+if (!SORTS[sortEl.value]) sortEl.value = 'rank';
+
+function rankBadge(x) {
+  if (!x.rank) return '';
+  const cls = x.rank === 1 ? 'r1' : x.rank === 2 ? 'r2' : x.rank === 3 ? 'r3' : 'rn';
+  const label = x.rank <= 3 ? `${x.rank}순위` : `${x.rank}위`;
+  const parts = x.score_parts ? `매수 ${x.score_parts.buy}/30 · 거래량 ${x.score_parts.vol}/25 · OBV ${x.score_parts.obv}/25 · 기타 ${x.score_parts.etc}/20` : '';
+  const sc = x.score != null ? ` <small>${x.score}점</small>` : '';
+  return `<span class="rk ${cls}" title="${esc(parts)}">${x.rank === 1 ? '★ ' : ''}${label}${sc}</span>`;
+}
+
+function buyBadge(b) {
+  if (!b) return '';
+  if (b.state === 'zone') return `<span class="bstat zone">매수 구간 · 1차 ${fmt.won(b.buy1)}</span>`;
+  if (b.state === 'wait') return `<span class="bstat wait">1차 ${fmt.won(b.buy1)} (${b.gap_b1 != null ? `-${b.gap_b1}%` : '대기'})</span>`;
+  if (b.state === 'deep') return `<span class="bstat deep">2차 아래 · 손절 ${fmt.won(b.stop)}</span>`;
+  return `<span class="bstat broken">손절선 이탈</span>`;
+}
+
+function renderChips(items, seen, stars) {
+  const defs = [
+    ['all', '전체', () => true],
+    ['buy', '매수구간', (x) => x.buy && (x.buy.state === 'zone' || (x.buy.state === 'wait' && x.buy.gap_b1 <= 3))],
+    ['star', '★ 찜', (x) => stars.has(x.code)],
+    ['unseen', '안 봄', (x) => !seen.has(x.code)],
+    ['KOSPI', 'KOSPI', (x) => x.market === 'KOSPI'],
+    ['KOSDAQ', 'KOSDAQ', (x) => x.market === 'KOSDAQ'],
+  ];
+  chipsEl.hidden = !items.length;
+  chipsEl.innerHTML = defs.map(([k, label, fn]) => {
+    const n = items.filter(fn).length;
+    return `<button type="button" class="chip${activeChip === k ? ' on' : ''}" data-chip="${k}">${label} <b>${n}</b></button>`;
+  }).join('');
+  return Object.fromEntries(defs.map(([k, , fn]) => [k, fn]));
+}
 
 function render() {
   const r = last;
@@ -122,26 +215,73 @@ function render() {
   showStatus(`<b>${esc(r.day)}</b> 기준 <b>${r.items.length}</b>종목${notes}` +
     ` <span class="muted">(${r.cached ? '방금 조회 결과' : r.seconds + '초'})</span>`);
   tools.hidden = !r.items.length;
-  const fixBtn = document.getElementById('btnFixAll');
-  fixBtn.hidden = !features.fixed;
-  fixBtn.onclick = () => addFixed(r.items);
-  if (!r.items.length) { shown = []; results.innerHTML = '<p class="empty">조건에 맞는 종목이 없습니다. 조건을 넓혀 보세요.</p>'; return; }
-  const f = filterEl.value.trim().toLowerCase();
-  shown = r.items.filter((x) => !f || (x.name || '').toLowerCase().includes(f) || x.code.includes(f));
-  shown.sort(SORTS[sortEl.value] || SORTS.recent);
-  ResultList.set(shown, r.params);
+  if (!r.items.length) {
+    chipsEl.hidden = true;
+    shown = [];
+    results.innerHTML = '<p class="empty">조건에 맞는 종목이 없습니다. 프리셋(스윙 여유·넓게 보기)으로 조건을 넓혀 보세요.</p>';
+    return;
+  }
   const seen = Seen.all();
-  if (!shown.length) { results.innerHTML = '<p class="empty">찾는 종목이 없습니다.</p>'; return; }
-  results.innerHTML = '<div class="cards">' + shown.map((x, i) => `
-    <article class="card${seen.has(x.code) ? ' seen' : ''}" data-i="${i}" tabindex="0" role="button">
+  const stars = Stars.all();
+  const memos = Memos.all();
+  const chipFns = renderChips(r.items, seen, stars);
+  const chipFn = chipFns[activeChip] || chipFns.all;
+
+  const rawF = filterEl.value.trim();
+  const f = rawF.toLowerCase();
+  shown = r.items.filter((x) => chipFn(x) && (!f || (x.name || '').toLowerCase().includes(f) ||
+    x.code.includes(f) || (memos[x.code] || '').toLowerCase().includes(f)));
+  shown.sort(SORTS[sortEl.value] || SORTS.rank);
+  ResultList.set(shown, r.params);
+
+  const anySeen = r.items.some((x) => seen.has(x.code));
+  document.getElementById('btnClearSeen').hidden = !anySeen;
+
+  const fixBtn = document.getElementById('btnFixAll');
+  fixBtn.hidden = !features.fixed || !shown.length;
+  const starredShown = shown.filter((x) => stars.has(x.code));
+  if (starredShown.length && activeChip !== 'star') {
+    fixBtn.textContent = `★ 찜 ${starredShown.length}개 등록`;
+    fixBtn.onclick = () => addFixed(starredShown);
+  } else {
+    fixBtn.textContent = `표시 ${shown.length}개 관심종목`;
+    fixBtn.onclick = () => addFixed(shown);
+  }
+
+  if (!shown.length) {
+    const isCode = /^[0-9A-Za-z]{6}$/.test(rawF);
+    results.innerHTML = `<p class="empty">찾는 종목이 없습니다.` +
+      (isCode ? ` <button type="button" class="primary small" id="btnDirectCode">${esc(rawF.toUpperCase())} 차트 바로 열기</button>` : '') +
+      `</p>`;
+    const dc = document.getElementById('btnDirectCode');
+    if (dc) dc.onclick = () => openChart({ code: rawF.toUpperCase(), name: '', surge_day: '' });
+    return;
+  }
+
+  const heroTop = sortEl.value === 'rank' && shown[0] && shown[0].rank === 1;
+  results.innerHTML = '<div class="cards">' + shown.map((x, i) => {
+    const isStar = stars.has(x.code);
+    const memo = memos[x.code] || '';
+    const isFirst = heroTop && i === 0;
+    const reasons = x.reasons && x.reasons.length ? `<div class="reasons">${x.reasons.map((t) => `<span>✓ ${esc(t)}</span>`).join('')}</div>` : '';
+    return `
+    <article class="card${seen.has(x.code) ? ' seen' : ''}${isStar ? ' starred' : ''}${isFirst ? ' top1' : ''}" data-i="${i}" tabindex="0" role="button">
       <div class="top">
-        <span class="name">${esc(x.name || x.code)}</span>
-        <span class="code">${esc(x.code)} · ${esc(x.market)}</span>
+        <span class="top-l">
+          ${rankBadge(x)}
+          <span class="name">${esc(x.name || x.code)}</span>
+        </span>
+        <span class="top-r">
+          <span class="code">${esc(x.code)} · ${esc(x.market)}</span>
+          <button type="button" class="star${isStar ? ' on' : ''}" data-star="${esc(x.code)}" aria-label="찜" title="찜">${isStar ? '★' : '☆'}</button>
+        </span>
       </div>
       <div class="price">
         <span class="close">${fmt.won(x.close)}</span>
         <span class="drop">고가 ${fmt.won(x.high)} 대비 <b>-${x.drop}%</b></span>
       </div>
+      ${x.buy ? `<div class="buy-row">${buyBadge(x.buy)}${x.buy.rr ? `<span class="rr">손익비 1:${x.buy.rr}</span>` : ''}</div>` : ''}
+      ${reasons}
       <div class="meta">
         <span class="tag surge">급등 ${fmt.md(x.surge_day)} ${fmt.pct(x.pct)}</span>
         <span class="tag">${x.after}일 경과</span>
@@ -150,17 +290,41 @@ function render() {
         ${x.obv_keep != null ? `<span class="tag obv">OBV ${x.obv_keep}%</span>` : ''}
         ${x.obv_slope != null ? `<span class="tag obv">기울기 ${x.obv_slope > 0 ? '+' : ''}${x.obv_slope}</span>` : ''}
       </div>
-    </article>`).join('') + '</div>';
+      ${memo ? `<div class="card-memo">📝 ${esc(memo)}</div>` : ''}
+    </article>`;
+  }).join('') + '</div>';
 }
 
+chipsEl.addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-chip]');
+  if (!b) return;
+  activeChip = b.dataset.chip;
+  localStorage.setItem('pb.chip', activeChip);
+  render();
+});
+
 filterEl.addEventListener('input', render);
-sortEl.addEventListener('change', () => { localStorage.setItem('pb.sort', sortEl.value); render(); });
+sortEl.addEventListener('change', () => { localStorage.setItem('pb.sort2', sortEl.value); render(); });
+
+document.getElementById('btnCopy').onclick = async () => {
+  if (!shown.length) return;
+  const text = shown.map((x) => `${x.code}:${x.name || ''}`).join(' ');
+  const ok = await copyText(text);
+  toast(ok ? `${shown.length}종목 복사 완료 (코드:종목명)` : '복사에 실패했습니다');
+};
+
+document.getElementById('btnClearSeen').onclick = () => {
+  Seen.clear();
+  render();
+  toast('본 종목 표시를 초기화했습니다');
+};
 
 async function addFixed(items) {
+  if (!items.length) return;
   if (!confirm(`${items.length}종목을 관심종목(매일 알림 판정)에 등록할까요?`)) return;
   try {
     const r = await api('/api/fixed', { method: 'POST', body: JSON.stringify({ items: items.map((x) => ({ code: x.code, name: x.name })) }) });
-    showStatus(`관심종목 새로 ${r.added}개 등록 (이미 있던 ${r.existing}개)`);
+    toast(`관심종목 새로 ${r.added}개 등록 (기존 ${r.existing}개)`);
   } catch (e) { showStatus(esc(e.message), 'err'); }
 }
 
@@ -172,23 +336,54 @@ function openChart(x) {
   const url = 'chart.html?' + q;
   const wide = window.matchMedia('(min-width: 900px) and (pointer: fine)').matches;
   if (!IN_APP && wide) {
-    // PC 브라우저: 차트 창 하나를 다시 씀 (창 안에서 ‹ › 로 다음 종목)
     const w = window.open(url, 'pb_chart', 'width=1100,height=780,menubar=no,toolbar=no');
     if (w) { w.focus(); render(); return; }
   }
-  location.href = url;   // 휴대폰·앱: 전체 화면 차트 (← 로 돌아옴)
+  location.href = url;
 }
 
 results.addEventListener('click', (e) => {
+  const sb = e.target.closest('button[data-star]');
+  if (sb) {
+    e.stopPropagation();
+    const on = Stars.toggle(sb.dataset.star);
+    render();
+    toast(on ? '★ 찜에 추가했습니다' : '찜에서 뺐습니다', 1400);
+    return;
+  }
   const card = e.target.closest('.card');
   if (card && shown[+card.dataset.i]) openChart(shown[+card.dataset.i]);
 });
 results.addEventListener('keydown', (e) => {
+  if (e.target.closest('button')) return;
   const card = e.target.closest('.card');
   if (card && e.key === 'Enter' && shown[+card.dataset.i]) openChart(shown[+card.dataset.i]);
 });
-// 차트 창에서 본 종목 표시 (PC 별도 창)
-window.addEventListener('storage', (e) => { if (e.key === 'pb.seen' && last) render(); });
+
+// 차트 창에서 본 종목·찜·메모 바뀐 것 바로 반영 (PC 별도 창)
+window.addEventListener('storage', (e) => {
+  if ((e.key === 'pb.seen' || e.key === 'pb.stars' || e.key === 'pb.memos') && last) render();
+});
+
+// 종목 차트 바로 열기 다이얼로그
+document.getElementById('btnJump').onclick = () => {
+  if (!Settings.ready) { openSettings(); return; }
+  const inp = dlgJump.querySelector('[name=code]');
+  inp.value = '';
+  dlgJump.showModal();
+  setTimeout(() => inp.focus(), 50);
+};
+document.getElementById('jumpForm').addEventListener('submit', (e) => {
+  if (e.submitter && e.submitter.value === 'cancel') return;
+  const raw = dlgJump.querySelector('[name=code]').value.trim().toUpperCase();
+  if (!/^[0-9A-Z]{6}$/.test(raw)) {
+    e.preventDefault();
+    toast('종목코드 6자리를 입력하세요 (예: 005930)');
+    return;
+  }
+  dlgJump.close();
+  openChart({ code: raw, name: '', surge_day: '' });
+});
 
 function openSettings() {
   dlg.querySelector('[name=server]').value = Settings.server;
@@ -208,6 +403,16 @@ document.getElementById('btnTest').onclick = async () => {
   catch (e) { msg.textContent = '✗ ' + e.message; }
   finally { [Settings.server, Settings.token] = old; }
 };
+document.getElementById('btnClearCache').onclick = async () => {
+  const msg = document.getElementById('testMsg');
+  if (!Settings.ready) { msg.textContent = '먼저 토큰을 저장하세요'; return; }
+  msg.textContent = '캐시 비우는 중…';
+  try {
+    const r = await api('/api/cache/clear', { method: 'POST', timeout: 15000 });
+    msg.textContent = `✓ 캐시를 비웠습니다 (파일 ${r.removed}개 삭제)`;
+    toast('서버 캐시를 비웠습니다');
+  } catch (e) { msg.textContent = '✗ ' + e.message; }
+};
 dlg.addEventListener('close', () => {
   if (dlg.returnValue !== 'save') return;
   Settings.server = dlg.querySelector('[name=server]').value;
@@ -218,16 +423,21 @@ document.getElementById('btnReset').onclick = () => {
   if (defaults) fillForm(defaults);
   form.elements.day.value = '';
   localStorage.removeItem('pb.form');
+  updateCondSummary();
+  toast('기본값으로 되돌렸습니다');
 };
 document.getElementById('btnCancel').onclick = () => busy && busy.abort();
 form.addEventListener('submit', search);
 
-// 차트에서 돌아왔을 때 마지막 결과 다시 보여 주기 (서버 연결 확인을 기다리지 않음)
 const cachedResult = sessionStorage.getItem('pb.last');
 window.addEventListener('pagehide', () => { if (last) sessionStorage.setItem('pb.last', JSON.stringify(last)); });
 if (cachedResult) {
-  try { last = JSON.parse(cachedResult); restoreForm(); render(); } catch (_) { last = null; }
+  try {
+    last = JSON.parse(cachedResult);
+    restoreForm();
+    if (last && last.items && last.items.length && window.innerWidth < 700) condBox.open = false;
+    render();
+  } catch (_) { last = null; }
 }
-// 뒤로 가기로 돌아오면(bfcache) 본 종목 표시만 새로
 window.addEventListener('pageshow', (e) => { if (e.persisted && last) render(); });
 connect();

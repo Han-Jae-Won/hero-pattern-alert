@@ -114,11 +114,12 @@ def pullback(day: str | None = None, days: int | None = None, surge_pct: float |
 @app.get("/api/chart/{code}", dependencies=[Depends(need_token)])
 def chart(response: Response, code: str, count: int = Query(120, ge=30, le=500), surge_day: str | None = None,
           surge_pct: float | None = None, days: int | None = None,
-          drop_min: float | None = None, drop_max: float | None = None, name: str | None = None):
+          drop_min: float | None = None, drop_max: float | None = None, name: str | None = None,
+          fresh: bool = False):
     over = dict(surge_pct=surge_pct, days=days, drop_min=drop_min, drop_max=drop_max)
     try:
-        d = core.chart(code, core.load_cfg(), count, surge_day or None, over, name=name)
-        response.headers["Cache-Control"] = "private, max-age=300"   # 같은 종목 다시 열면 휴대폰에 남은 것
+        d = core.chart(code, core.load_cfg(), count, surge_day or None, over, name=name, fresh=fresh)
+        response.headers["Cache-Control"] = "no-store" if fresh else "private, max-age=300"
         return d
     except ValueError as e:
         raise HTTPException(400, str(e))
