@@ -74,8 +74,9 @@
 저장소 Settings → Secrets and variables → Actions 에 `WEBAPP_TOKEN` (Vercel 과 같은 값) 이 있으면 APK 에 토큰이 들어가서 **바로 쓸 수 있습니다**.
 없으면 ⚙ 설정에 **토큰**을 넣고 (집 PC 서버를 쓸 때는 **서버 주소** `http://100.x.x.x:8770` 도) [연결 확인] → [저장].
 
-웹(폰 브라우저·PC)에서는 처음 한 번 `https://pullback-finder.vercel.app/#token=토큰` 으로 열면 토큰이 저장되고 주소에서 지워집니다.
-이 주소는 토큰이 그대로 보이니 남에게 보내지 마세요.
+웹(폰 브라우저·PC)은 서버가 화면에 토큰을 넣어 주므로 그냥 열면 됩니다 (`webapp/server.py` 의 `/build-config.js`).
+혼자 쓰는 서버라서 이렇게 했고, 주소를 아는 사람은 누구나 검색할 수 있습니다. 막고 싶으면 그 함수를 지우고
+처음 한 번 `https://pullback-finder.vercel.app/#token=토큰` 으로 여세요 (토큰이 저장되고 주소에서 지워짐).
 
 PC 에서는 브라우저로 `http://127.0.0.1:8770` 을 열면 같은 화면이 나옵니다 (⚙ 에 토큰만 넣으면 됨).
 

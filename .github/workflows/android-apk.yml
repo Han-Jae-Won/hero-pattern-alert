@@ -49,12 +49,9 @@ jobs:
         env:
           WEBAPP_TOKEN: ${{ secrets.WEBAPP_TOKEN }}
         run: |
-          if [ -n "$WEBAPP_TOKEN" ]; then
-            node -e "require('fs').writeFileSync('www/build-config.js', 'window.PB_BUILD_TOKEN = ' + JSON.stringify(process.env.WEBAPP_TOKEN) + ';\\n')"
-            echo "토큰을 앱에 넣었습니다"
-          else
-            echo "::warning::WEBAPP_TOKEN secret 이 없어 토큰 없이 빌드합니다"
-          fi
+          node -e "require('fs').writeFileSync('www/build-config.js', 'window.PB_BUILD_TOKEN = ' + JSON.stringify(process.env.WEBAPP_TOKEN || '') + ';\\n')"
+          if [ -n "$WEBAPP_TOKEN" ]; then echo "토큰을 앱에 넣었습니다"
+          else echo "::warning::WEBAPP_TOKEN secret 이 없어 토큰 없이 빌드합니다"; fi
 
       - name: Create Android project
         run: |

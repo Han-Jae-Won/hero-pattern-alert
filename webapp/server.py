@@ -141,6 +141,15 @@ def cache_clear():
     return {"removed": core.clear_cache()}
 
 
+@app.get("/build-config.js", include_in_schema=False)
+def build_config():
+    """웹 화면 첫 접속 때 토큰 자동 입력 (혼자 쓰는 서버라서 화면에 토큰을 넣어 줌).
+    주소를 아는 사람은 누구나 쓸 수 있게 되니, 막으려면 이 함수를 지우고 #token= 링크를 쓴다.
+    APK 는 빌드 때 같은 이름의 파일을 만들어 넣는다 (android-apk.yml)."""
+    body = f"window.PB_BUILD_TOKEN = {json.dumps(TOKEN)};\n"
+    return Response(body, media_type="application/javascript", headers={"Cache-Control": "no-store"})
+
+
 app.mount("/", StaticFiles(directory=STATIC, html=True), name="static")
 
 
