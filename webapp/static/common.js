@@ -119,6 +119,63 @@ function naverUrl(code) {
   return `https://finance.naver.com/item/main.naver?code=${encodeURIComponent(code)}`;
 }
 
+// 한국 주식 호가 단위 (core.tick 과 같음)
+function krxTick(price) {
+  for (const [lim, t] of [[2000, 1], [5000, 5], [20000, 10], [50000, 50], [200000, 100], [500000, 500]]) {
+    if (price < lim) return t;
+  }
+  return 1000;
+}
+
+// 1차~2차 매수가 사이를 3분할: [1차, 가운데(호가 단위로 내림), 2차]
+function buySplit3(b) {
+  if (!b || !b.buy1 || !b.buy2) return null;
+  const mid = (b.buy1 + b.buy2) / 2;
+  const t = krxTick(mid);
+  return [b.buy1, Math.floor(mid / t) * t, b.buy2];
+}
+
+// 클립보드용 글: 종목명·코드·현재가·3분할 매수가
+function buySplitText(name, code, close, b) {
+  const s = buySplit3(b);
+  if (!s) return '';
+  return [
+    `${name || code} (${code})`,
+    `현재가 ${fmt.won(close)}원`,
+    `분할매수 ① ${fmt.won(s[0])}원 (1차)`,
+    `분할매수 ② ${fmt.won(s[1])}원`,
+    `분할매수 ③ ${fmt.won(s[2])}원 (2차)`,
+  ].join('\n');
+}
+
+// 공유 창 열기: 앱(APK)은 Capacitor Share 플러그인, 휴대폰 브라우저는 Web Share API.
+// 열었으면 true, 사용자가 닫았거나 못 열면 false.
+async function shareText(text, title) {
+  try {
+    const cap = window.Capacitor;
+    const plug = IN_APP && cap && ((cap.Plugins && cap.Plugins.Share) || (cap.registerPlugin && cap.registerPlugin('Share')));
+    if (plug) {
+      await plug.share({ title, text, dialogTitle: title });
+      return true;
+    }
+    const touch = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+    if (touch && navigator.share) {
+      await navigator.share({ title, text });
+      return true;
+    }
+  } catch (_) { /* 취소 등 */ }
+  return false;
+}
+
+// 3분할 매수가: 클립보드에 복사하고 곧바로 공유 창을 연다 (공유 못 하는 PC 는 복사만)
+async function copySplit(name, code, close, b) {
+  const text = buySplitText(name, code, close, b);
+  if (!text) { toast('매수가가 없는 종목입니다', 1600); return; }
+  const ok = await copyText(text);
+  toast(ok ? `${name || code} 3분할 매수가 복사됨` : '복사 실패', 1600);
+  await shareText(text, `${name || code} 3분할 매수가`);
+}
+
 async function copyText(text) {
   try {
     if (navigator.clipboard && navigator.clipboard.writeText) {

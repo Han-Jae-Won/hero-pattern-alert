@@ -280,7 +280,7 @@ function render() {
         <span class="close">${fmt.won(x.close)}</span>
         <span class="drop">고가 ${fmt.won(x.high)} 대비 <b>-${x.drop}%</b></span>
       </div>
-      ${x.buy ? `<div class="buy-row">${buyBadge(x.buy)}${x.buy.rr ? `<span class="rr">손익비 1:${x.buy.rr}</span>` : ''}</div>` : ''}
+      ${x.buy ? `<div class="buy-row">${buyBadge(x.buy)}<span class="buy-r">${x.buy.rr ? `<span class="rr">손익비 1:${x.buy.rr}</span>` : ''}<button type="button" class="split-copy" data-split="${i}" title="종목명·코드·현재가·3분할 매수가 복사 후 공유">📤 3분할</button></span></div>` : ''}
       ${reasons}
       <div class="meta">
         <span class="tag surge">급등 ${fmt.md(x.surge_day)} ${fmt.pct(x.pct)}</span>
@@ -343,6 +343,13 @@ function openChart(x) {
 }
 
 results.addEventListener('click', (e) => {
+  const cb = e.target.closest('button[data-split]');
+  if (cb) {
+    e.stopPropagation();
+    const x = shown[+cb.dataset.split];
+    if (x) copySplit(x.name, x.code, x.close, x.buy);
+    return;
+  }
   const sb = e.target.closest('button[data-star]');
   if (sb) {
     e.stopPropagation();

@@ -127,6 +127,7 @@ function buyPanel(d) {
       <button type="button" class="lv st" data-price="${b.stop}" data-label="손절가"><em>손절</em>${fmt.won(b.stop)} ${gap(b.stop)}</button>
       <button type="button" class="lv tg" data-price="${b.target}" data-label="목표가"><em>목표</em>${fmt.won(b.target)} ${gap(b.target)}</button>
     </div>
+    <button type="button" class="split-copy wide" data-split="1">📤 3분할 복사·공유 · ${buySplit3(b).map(fmt.won).join(' / ')}</button>
     <details class="rule"><summary>어떻게 정했나요? (가격을 누르면 복사됩니다)</summary>
       급등 전날 종가에서 급등 뒤 고점까지 오른 폭을 기준으로, 그 폭의 38.2%만큼 내려온 값을 1차, 절반(50%) 내려온 값을 2차 매수가로 잡았습니다 (호가 단위로 내림).
       급등 전 종가를 깨면 급등분을 다 반납한 것이라 손절가, 급등 뒤 고점을 목표가로 둡니다. 투자 판단은 직접 하세요.
@@ -134,6 +135,10 @@ function buyPanel(d) {
 }
 
 document.getElementById('buy').addEventListener('click', async (e) => {
+  if (e.target.closest('button[data-split]')) {
+    if (lastData && lastData.pullback) copySplit(name, code, lastData.pullback.close, lastData.pullback.buy);
+    return;
+  }
   const btn = e.target.closest('button[data-price]');
   if (!btn) return;
   const p = btn.dataset.price;
