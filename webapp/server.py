@@ -35,7 +35,7 @@ if str(ROOT) not in sys.path:
 
 from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query, Request  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
-from fastapi.responses import JSONResponse, Response  # noqa: E402
+from fastapi.responses import JSONResponse  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 
 from stock_db import SurgeError  # noqa: E402
@@ -139,6 +139,13 @@ def fixed(items: list[dict] = Body(..., embed=True)):
 @app.post("/api/cache/clear", dependencies=[Depends(need_token)])
 def cache_clear():
     return {"removed": core.clear_cache()}
+
+
+@app.get("/api/quick-token", include_in_schema=False)
+def quick_token():
+    """설정 창 제목을 누르면 토큰을 자동으로 넣어 주는 기능 (혼자 쓰는 서버라서).
+    이 주소를 아는 사람은 토큰을 얻을 수 있으니, 막으려면 이 함수를 지운다."""
+    return JSONResponse({"token": TOKEN}, headers={"Cache-Control": "no-store"})
 
 
 app.mount("/", StaticFiles(directory=STATIC, html=True), name="static")
