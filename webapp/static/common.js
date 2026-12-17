@@ -16,6 +16,19 @@ const Settings = {
   get ready() { return !!(this.server && this.token); },
 };
 
+// 처음 접속 때 토큰 자동 입력
+// 1) 주소 뒤 #token=... 로 열면 저장하고 주소에서 지움 (# 뒤는 서버로 가지 않아 로그에 안 남음)
+// 2) APK 는 빌드 때 넣은 토큰(build-config.js)을 저장된 토큰이 없을 때 씀
+(function initToken() {
+  const m = location.hash.match(/(?:^#|&)token=([^&]+)/);
+  if (m) {
+    Settings.token = decodeURIComponent(m[1]);
+    const rest = location.hash.replace(/(^#|&)token=[^&]+/, '$1').replace(/^#&/, '#').replace(/&$/, '').replace(/^#$/, '');
+    history.replaceState(null, '', location.pathname + location.search + rest);
+  }
+  if (!Settings.token && window.PB_BUILD_TOKEN) Settings.token = window.PB_BUILD_TOKEN;
+})();
+
 // opts.timeout(ms, 기본 30초) 이 지나거나 opts.signal 이 취소되면 멈춤
 async function api(path, opts = {}) {
   if (!Settings.server) throw new Error('서버 주소를 설정하세요');

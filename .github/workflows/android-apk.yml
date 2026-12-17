@@ -5,6 +5,7 @@
 # 서명(선택): 저장소 Settings → Secrets and variables → Actions 에 아래 4개를 넣으면 같은 키로 서명해서
 # 새 버전을 지우지 않고 덮어 설치할 수 있다. 없으면 디버그 키(빌드마다 달라질 수 있음)로 서명.
 #   ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
+# 접속 토큰(선택): 같은 곳에 WEBAPP_TOKEN (Vercel 환경변수와 같은 값) 을 넣으면 앱 첫 실행 때 토큰 입력이 필요 없다.
 name: Android APK
 
 on:
@@ -41,6 +42,19 @@ jobs:
 
       - name: Copy web screens
         run: npm run copy-web
+
+      # 접속 토큰을 앱에 넣어 첫 실행 때 입력하지 않게 함. 저장소 Secrets 의 WEBAPP_TOKEN (Vercel 과 같은 값).
+      # 없으면 예전처럼 앱에서 직접 입력.
+      - name: Embed access token
+        env:
+          WEBAPP_TOKEN: ${{ secrets.WEBAPP_TOKEN }}
+        run: |
+          if [ -n "$WEBAPP_TOKEN" ]; then
+            node -e "require('fs').writeFileSync('www/build-config.js', 'window.PB_BUILD_TOKEN = ' + JSON.stringify(process.env.WEBAPP_TOKEN) + ';\\n')"
+            echo "토큰을 앱에 넣었습니다"
+          else
+            echo "::warning::WEBAPP_TOKEN secret 이 없어 토큰 없이 빌드합니다"
+          fi
 
       - name: Create Android project
         run: |
