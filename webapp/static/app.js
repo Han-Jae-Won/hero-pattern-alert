@@ -400,6 +400,21 @@ function openSettings() {
 }
 
 document.getElementById('btnSettings').onclick = openSettings;
+// 설정 창 제목을 누르면 서버에서 토큰을 받아 바로 저장·연결 (혼자 쓰는 서버용 숨은 기능)
+document.getElementById('settingsTitle').onclick = async () => {
+  const msg = document.getElementById('testMsg');
+  const server = (dlg.querySelector('[name=server]').value || Settings.server).trim().replace(/\/+$/, '');
+  try {
+    const res = await fetch(server + '/api/quick-token', { cache: 'no-store' });
+    const t = res.ok ? (await res.json()).token : '';
+    if (!t) throw new Error();
+    Settings.server = server;
+    Settings.token = t;
+    dlg.close();
+    toast('토큰을 넣었습니다');
+    connect();
+  } catch { msg.textContent = '✗ 토큰을 받지 못했습니다'; }
+};
 document.getElementById('btnTest').onclick = async () => {
   const msg = document.getElementById('testMsg');
   const old = [Settings.server, Settings.token];
