@@ -1,0 +1,11 @@
+
+■ KakaoTalk_20261207_094642050_09.jpg  그림 (1080, 833), 1번 패널 Box(left=8, top=78, right=1012, bottom=374)
+  도구 줄 위치: (35, 49)
+  결과: {'code': '100692', 'name': '하모혠즈', 'month_day': (2, 27), 'name_box': '까모원즈'}  입력칸: {'code': '100692', 'name': '까모원즈', 'date': '02/27'}
+  못 쓰는 언어: 없음
+  코드로 이름 찾기: ''
+  이름으로 종목 찾기: ('', '')
+Traceback (most recent call last):
+  File "D:\prj\hero-pattern-alert\title_test.py", line 25, in <module>
+    print("\n".join(P.TRACE))
+UnicodeEncodeError: 'cp949' codec can't encode character '\xc5' in position 48: illegal multibyte sequence
