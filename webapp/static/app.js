@@ -37,6 +37,16 @@ function showStatus(msg, kind = '') {
   statusEl.innerHTML = msg || '';
 }
 
+function updatePresetState() {
+  const q = readForm();
+  const match = (p) => p && NUM.every((k) => Number(q[k]) === Number(p[k])) && BOOL.every((k) => !!q[k] === !!p[k]);
+  document.querySelectorAll('.presets button[data-preset]').forEach((b) => {
+    const k = b.dataset.preset;
+    const p = k === 'default' ? defaults : PRESETS[k];
+    b.classList.toggle('on', !!match(p));
+  });
+}
+
 function updateCondSummary() {
   const q = readForm();
   const parts = [];
@@ -47,6 +57,7 @@ function updateCondSummary() {
   if (+q.vol_mult > 0) parts.push(`거래량${q.vol_mult}배`);
   if (+q.obv_keep > 0) parts.push(`OBV${Math.round(+q.obv_keep * 100)}%`);
   condSummary.textContent = parts.join(' · ');
+  updatePresetState();
 }
 
 function fillForm(p) {
@@ -228,6 +239,8 @@ function render() {
   const chipFn = chipFns[activeChip] || chipFns.all;
 
   const rawF = filterEl.value.trim();
+  const btnClear = document.getElementById('btnFilterClear');
+  if (btnClear) btnClear.hidden = !filterEl.value;
   const f = rawF.toLowerCase();
   shown = r.items.filter((x) => chipFn(x) && (!f || (x.name || '').toLowerCase().includes(f) ||
     x.code.includes(f) || (memos[x.code] || '').toLowerCase().includes(f)));
@@ -304,6 +317,30 @@ chipsEl.addEventListener('click', (e) => {
 });
 
 filterEl.addEventListener('input', render);
+document.getElementById('btnFilterClear').onclick = () => {
+  filterEl.value = '';
+  render();
+  filterEl.focus();
+};
+filterEl.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    if (filterEl.value) { filterEl.value = ''; render(); }
+    else filterEl.blur();
+  }
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (document.querySelector('dialog[open]')) return;
+  const tag = (e.target && e.target.tagName) || '';
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+  if (tools.hidden) return;
+  e.preventDefault();
+  filterEl.focus();
+  filterEl.select();
+});
+const btnTop = document.getElementById('btnTop');
+window.addEventListener('scroll', () => { btnTop.hidden = window.scrollY < 320; }, { passive: true });
+btnTop.onclick = () => window.scrollTo({ top: 0, behavior: 'smooth' });
 sortEl.addEventListener('change', () => { localStorage.setItem('pb.sort2', sortEl.value); render(); });
 
 document.getElementById('btnCopy').onclick = async () => {

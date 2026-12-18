@@ -67,7 +67,10 @@
     <div id="chips" class="chips" hidden></div>
 
     <div id="tools" class="tools" hidden>
-      <input id="filter" type="search" placeholder="종목명·코드·메모 찾기" autocomplete="off">
+      <div class="search-wrap">
+        <input id="filter" type="text" placeholder="종목명·코드·메모 찾기 (/)" autocomplete="off">
+        <button type="button" id="btnFilterClear" class="search-clear" aria-label="검색어 지우기" title="지우기 (Esc)" hidden>×</button>
+      </div>
       <select id="sort" aria-label="정렬">
         <option value="rank">추천 순위순</option>
         <option value="buy_near">매수가 가까운순</option>
@@ -85,6 +88,8 @@
 
     <section id="results"></section>
   </main>
+
+  <button type="button" id="btnTop" class="to-top" aria-label="맨 위로" title="맨 위로" hidden>↑</button>
 
   <dialog id="dlgJump">
     <form method="dialog" class="panel" id="jumpForm">
