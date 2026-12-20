@@ -197,10 +197,12 @@ function rankBadge(x) {
 function buyBadge(b) {
   if (!b) return '';
   if (b.state === 'zone') return `<span class="bstat zone">매수 구간 · 1차 ${fmt.won(b.buy1)}</span>`;
-  if (b.state === 'wait') return `<span class="bstat wait">1차 ${fmt.won(b.buy1)} (${b.gap_b1 != null ? `-${b.gap_b1}%` : '대기'})</span>`;
+  if (b.state === 'wait') return `<span class="bstat wait">1차 ${fmt.won(b.buy1)}${b.gap_b1 != null ? ` · ${b.gap_b1}% 더 내려오면` : ''}</span>`;
   if (b.state === 'deep') return `<span class="bstat deep">2차 아래 · 손절 ${fmt.won(b.stop)}</span>`;
   return `<span class="bstat broken">손절선 이탈</span>`;
 }
+
+function hasReason(x, re) { return (x.reasons || []).some((t) => re.test(t)); }
 
 function renderChips(items, seen, stars) {
   const defs = [
@@ -224,7 +226,9 @@ function render() {
   if (!r) return;
   const notes = r.filter_notes && r.filter_notes.length ? ` · 제외: ${esc(r.filter_notes.join(', '))}` : '';
   showStatus(`<b>${esc(r.day)}</b> 기준 <b>${r.items.length}</b>종목${notes}` +
-    ` <span class="muted">(${r.cached ? '방금 조회 결과' : r.seconds + '초'})</span>`);
+    ` <span class="muted">(${r.cached ? '방금 조회 결과' : r.seconds + '초'})</span>` +
+    ` <span class="status-acts"><button type="button" class="ghost small" data-act="cond">조건 바꾸기</button>` +
+    `<button type="button" class="ghost small" data-act="again">↻ 다시 조회</button></span>`);
   tools.hidden = !r.items.length;
   if (!r.items.length) {
     chipsEl.hidden = true;
@@ -298,15 +302,24 @@ function render() {
       <div class="meta">
         <span class="tag surge">급등 ${fmt.md(x.surge_day)} ${fmt.pct(x.pct)}</span>
         <span class="tag">${x.after}일 경과</span>
-        ${x.vol_mult != null ? `<span class="tag">거래량 ${x.vol_mult}배</span>` : ''}
-        ${x.vol_dry != null ? `<span class="tag">조정 ${x.vol_dry}%</span>` : ''}
-        ${x.obv_keep != null ? `<span class="tag obv">OBV ${x.obv_keep}%</span>` : ''}
-        ${x.obv_slope != null ? `<span class="tag obv">기울기 ${x.obv_slope > 0 ? '+' : ''}${x.obv_slope}</span>` : ''}
+        ${x.vol_mult != null && !hasReason(x, /거래량.*배/) ? `<span class="tag">거래량 ${x.vol_mult}배</span>` : ''}
+        ${x.vol_dry != null && !hasReason(x, /건조/) ? `<span class="tag">조정 ${x.vol_dry}%</span>` : ''}
+        ${x.obv_keep != null && !hasReason(x, /OBV.*유지/) ? `<span class="tag obv">OBV ${x.obv_keep}%</span>` : ''}
       </div>
       ${memo ? `<div class="card-memo">📝 ${esc(memo)}</div>` : ''}
     </article>`;
   }).join('') + '</div>';
 }
+
+statusEl.addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-act]');
+  if (!b) return;
+  if (b.dataset.act === 'again') search();
+  else if (b.dataset.act === 'cond') {
+    condBox.open = true;
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+});
 
 chipsEl.addEventListener('click', (e) => {
   const b = e.target.closest('button[data-chip]');
@@ -497,6 +510,17 @@ if (cachedResult) {
     if (last && last.items && last.items.length && window.innerWidth < 700) condBox.open = false;
     render();
   } catch (_) { last = null; }
+}
+if (!last) {
+  results.innerHTML = `<div class="guide">
+    <b>이렇게 쓰세요</b>
+    <ol>
+      <li>위에서 <b>단타 기본 · 스윙 여유 · 넓게 보기</b> 중 하나를 고르고 <b>눌림목 조회</b>를 누릅니다.</li>
+      <li>추천 순위가 높은 종목부터 카드로 나옵니다. <span class="bstat zone">매수 구간</span>이면 지금 1차~2차 매수가 사이입니다.</li>
+      <li>카드를 누르면 캔들·거래량·OBV 차트가 열립니다. 차트 위쪽을 좌우로 밀면 이전·다음 종목으로 넘어갑니다.</li>
+      <li>☆ 를 눌러 찜하고, <b>📤 3분할</b>로 매수가를 복사·공유합니다.</li>
+    </ol>
+  </div>`;
 }
 window.addEventListener('pageshow', (e) => { if (e.persisted && last) render(); });
 connect();

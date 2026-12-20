@@ -102,7 +102,7 @@ function currentRankItem() {
 function setTitle(n) {
   const cur = currentRankItem();
   const rk = cur && cur.rank ? `<span class="rk ${cur.rank === 1 ? 'r1' : cur.rank === 2 ? 'r2' : cur.rank === 3 ? 'r3' : 'rn'}">${cur.rank <= 3 ? `${cur.rank}순위` : `${cur.rank}위`}${cur.score != null ? ` <small>${cur.score}점</small>` : ''}</span> ` : '';
-  document.getElementById('title').innerHTML = `${rk}${esc(n || code)} <small class="muted">${esc(code)}</small>`;
+  document.getElementById('title').innerHTML = `${rk}<span class="t-name">${esc(n || code)}</span> <small class="muted">${esc(code)}</small>`;
   document.title = `${cur && cur.rank ? `[${cur.rank}순위] ` : ''}${n || code} 차트`;
 }
 
@@ -357,6 +357,26 @@ for (const [id, key, ls] of [['optMa', 'ma', 'pb.optMa'], ['optZone', 'zone', 'p
     }
   };
 }
+// 휴대폰: 차트 위쪽(제목·요약 줄)을 좌우로 밀면 이전·다음 종목 (차트 안은 확대·이동용이라 제외)
+(function swipeNav() {
+  let x0 = null, y0 = 0;
+  for (const el of [document.querySelector('.bar'), document.getElementById('sum')]) {
+    el.addEventListener('touchstart', (e) => {
+      if (e.touches.length !== 1) { x0 = null; return; }
+      x0 = e.touches[0].clientX; y0 = e.touches[0].clientY;
+    }, { passive: true });
+    el.addEventListener('touchend', (e) => {
+      if (x0 == null) return;
+      const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0;
+      x0 = null;
+      if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+      const i = index();
+      const step = dx < 0 ? 1 : -1;
+      if (i < 0 || !list[i + step]) { toast(i < 0 ? '조회 결과 목록에서 연 종목이 아닙니다' : (step > 0 ? '마지막 종목입니다' : '첫 종목입니다'), 1200); return; }
+      go(step);
+    }, { passive: true });
+  }
+})();
 document.getElementById('btnPrev').onclick = () => go(-1);
 document.getElementById('btnNext').onclick = () => go(1);
 document.addEventListener('keydown', (e) => {
