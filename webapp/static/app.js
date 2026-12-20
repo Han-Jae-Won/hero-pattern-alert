@@ -114,6 +114,7 @@ async function connect() {
     localStorage.setItem('pb.features', JSON.stringify(features));
     restoreForm();
     if (!last) showStatus('');
+    checkAlerts();
     return true;
   } catch (e) {
     showStatus(esc(e.message), 'err');
@@ -121,6 +122,99 @@ async function connect() {
     return false;
   }
 }
+
+// ★ 찜 종목 매수가 알림: 앱을 열 때·10분마다 찜 종목 시세를 받아 매수 구간 진입·1차 임박·손절선 이탈을 위에 보여 줌.
+// 상태가 새로 바뀐 종목은 강조하고, 브라우저 알림을 켜 두면 알림도 띄움.
+const alertsEl = document.getElementById('alerts');
+const ALERT_TXT = { zone: ['zone', '매수 구간'], near: ['wait', '1차 임박'], deep: ['deep', '2차 아래'], broken: ['broken', '손절선 이탈'] };
+let alertBusy = false;
+let alertRows = [];
+function alertKind(b) {
+  if (!b) return null;
+  if (b.state === 'zone' || b.state === 'deep' || b.state === 'broken') return b.state;
+  if (b.state === 'wait' && b.gap_b1 != null && b.gap_b1 <= 2) return 'near';
+  return null;
+}
+async function checkAlerts() {
+  if (alertBusy || !Settings.ready) return;
+  const codes = [...Stars.all()].slice(-30);
+  if (!codes.length) { alertsEl.hidden = true; return; }
+  alertBusy = true;
+  const meta = Stars.meta();
+  const p = last ? last.params : (defaults || {});
+  const prev = JSON.parse(localStorage.getItem('pb.alertState') || '{}');
+  const rows = [];
+  let i = 0;
+  async function worker() {
+    while (i < codes.length) {
+      const code = codes[i++];
+      const m = meta[code] || {};
+      const q = new URLSearchParams({ count: 60 });
+      if (m.name) q.set('name', m.name);
+      if (m.surge_day) q.set('surge_day', m.surge_day);
+      for (const k of ['surge_pct', 'days', 'drop_min', 'drop_max']) if (p[k] != null) q.set(k, p[k]);
+      try {
+        const d = await api(`/api/chart/${encodeURIComponent(code)}?${q}`, { timeout: 30000 });
+        const b = d.pullback && d.pullback.buy;
+        rows.push({ code, name: d.name || m.name || code, surge_day: d.pullback ? d.pullback.surge_day : '', close: d.pullback ? d.pullback.close : null, b, kind: alertKind(b) });
+      } catch (_) { /* 이 종목은 건너뜀 */ }
+    }
+  }
+  try {
+    await Promise.all([worker(), worker(), worker(), worker()]);
+  } finally { alertBusy = false; }
+  const order = { zone: 0, near: 1, deep: 2, broken: 3 };
+  alertRows = rows.filter((r) => r.kind).sort((a, b) => order[a.kind] - order[b.kind]);
+  const now = {};
+  const fresh = [];
+  for (const r of rows) {
+    now[r.code] = r.kind || '';
+    if (r.kind && prev[r.code] !== r.kind && (r.kind === 'zone' || r.kind === 'near' || r.kind === 'broken')) { r.fresh = true; fresh.push(r); }
+  }
+  localStorage.setItem('pb.alertState', JSON.stringify(now));
+  renderAlerts(rows.length);
+  if (fresh.length) notifyAlerts(fresh);
+}
+function renderAlerts(total) {
+  const canAsk = !IN_APP && 'Notification' in window && Notification.permission === 'default';
+  alertsEl.hidden = false;
+  alertsEl.innerHTML = `<div class="alerts-head">★ 찜 알림 <span class="muted" style="font-weight:400">${total}종목 확인 · ${new Date().toTimeString().slice(0, 5)}</span>
+      <span class="sp"></span>
+      ${canAsk ? '<button type="button" class="ghost small" data-al="perm">🔔 알림 켜기</button>' : ''}
+      <button type="button" class="ghost small" data-al="again" title="다시 확인">↻</button></div>` +
+    (alertRows.length ? '<ul>' + alertRows.map((r, k) => {
+      const [cls, label] = ALERT_TXT[r.kind];
+      return `<li class="${r.fresh ? 'fresh' : ''}" data-al-i="${k}"><span class="bstat ${cls}">${label}</span>` +
+        `<span class="nm">${esc(r.name)}</span>${r.fresh ? '<span class="new-badge">새 알림</span>' : ''}` +
+        `<span class="px">현재 ${fmt.won(r.close)} · 1차 ${fmt.won(r.b.buy1)}</span></li>`;
+    }).join('') + '</ul>' : '<div class="none">지금은 매수 구간·1차 임박·손절선 이탈인 찜 종목이 없습니다.</div>');
+}
+function notifyAlerts(list) {
+  const body = list.map((r) => `${r.name}: ${ALERT_TXT[r.kind][1]} (현재 ${fmt.won(r.close)})`).join('\n');
+  toast(`★ ${list[0].name} ${ALERT_TXT[list[0].kind][1]}${list.length > 1 ? ` 외 ${list.length - 1}` : ''}`, 3000);
+  try {
+    if (!IN_APP && 'Notification' in window && Notification.permission === 'granted' && document.visibilityState !== 'visible') {
+      new Notification('눌림목 검색기 · 찜 알림', { body, icon: 'icon.svg', tag: 'pb-alert' });
+    }
+  } catch (_) { /* 알림 못 띄움 */ }
+}
+alertsEl.addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-al]');
+  if (b) {
+    if (b.dataset.al === 'again') checkAlerts();
+    else if (b.dataset.al === 'perm') { await Notification.requestPermission(); renderAlerts(Stars.all().size); }
+    return;
+  }
+  const li = e.target.closest('li[data-al-i]');
+  const r = li && alertRows[+li.dataset.alI];
+  if (r) openChart({ code: r.code, name: r.name, surge_day: r.surge_day });
+});
+// 화면을 켜 둔 동안 10분마다 다시 확인 (평일 장중 09:00~15:40 KST)
+setInterval(() => {
+  const k = new Date(Date.now() + 9 * 3600e3);
+  const hm = k.getUTCHours() * 100 + k.getUTCMinutes();
+  if (document.visibilityState === 'visible' && k.getUTCDay() % 6 !== 0 && hm >= 900 && hm <= 1540) checkAlerts();
+}, 10 * 60 * 1000);
 
 function setBusy(on) {
   document.getElementById('btnSearch').disabled = on;
@@ -145,6 +239,7 @@ async function search(ev) {
   const timer = setInterval(tick, 1000);
   try {
     last = await api('/api/pullback?' + q, { timeout: 180000, signal: busy.signal });
+    Hist.save(last);
     ResultList.set(last.items, last.params);
     filterEl.value = '';
     activeChip = 'all';
@@ -197,15 +292,38 @@ function rankBadge(x) {
 function buyBadge(b) {
   if (!b) return '';
   if (b.state === 'zone') return `<span class="bstat zone">매수 구간 · 1차 ${fmt.won(b.buy1)}</span>`;
-  if (b.state === 'wait') return `<span class="bstat wait">1차 ${fmt.won(b.buy1)} (${b.gap_b1 != null ? `-${b.gap_b1}%` : '대기'})</span>`;
+  if (b.state === 'wait') return `<span class="bstat wait">1차 ${fmt.won(b.buy1)}${b.gap_b1 != null ? ` · ${b.gap_b1}% 더 내려오면` : ''}</span>`;
   if (b.state === 'deep') return `<span class="bstat deep">2차 아래 · 손절 ${fmt.won(b.stop)}</span>`;
   return `<span class="bstat broken">손절선 이탈</span>`;
 }
 
-function renderChips(items, seen, stars) {
+// 날짜별 조회 결과 종목 (최근 10일). 바로 전 조회일 목록에 없던 종목 = 새로 나온 종목
+const Hist = {
+  all() { try { return JSON.parse(localStorage.getItem('pb.hist') || '{}') || {}; } catch (_) { return {}; } },
+  save(r) {
+    if (!r || !r.day) return;
+    const h = this.all();
+    h[r.day] = r.items.map((x) => x.code);
+    const keep = Object.keys(h).sort().slice(-10);
+    localStorage.setItem('pb.hist', JSON.stringify(Object.fromEntries(keep.map((d) => [d, h[d]]))));
+  },
+  // { prevDay, codes:Set } 또는 null (비교할 이전 날짜가 없으면)
+  newOf(r) {
+    const h = this.all();
+    const prev = Object.keys(h).filter((d) => d < r.day).sort().pop();
+    if (!prev) return null;
+    const old = new Set(h[prev]);
+    return { prevDay: prev, codes: new Set(r.items.map((x) => x.code).filter((c) => !old.has(c))) };
+  },
+};
+
+function hasReason(x, re) { return (x.reasons || []).some((t) => re.test(t)); }
+
+function renderChips(items, seen, stars, fresh) {
   const defs = [
     ['all', '전체', () => true],
     ['buy', '매수구간', (x) => x.buy && (x.buy.state === 'zone' || (x.buy.state === 'wait' && x.buy.gap_b1 <= 3))],
+    ...(fresh ? [['new', '🆕 새로', (x) => fresh.codes.has(x.code)]] : []),
     ['star', '★ 찜', (x) => stars.has(x.code)],
     ['unseen', '안 봄', (x) => !seen.has(x.code)],
     ['KOSPI', 'KOSPI', (x) => x.market === 'KOSPI'],
@@ -223,8 +341,12 @@ function render() {
   const r = last;
   if (!r) return;
   const notes = r.filter_notes && r.filter_notes.length ? ` · 제외: ${esc(r.filter_notes.join(', '))}` : '';
-  showStatus(`<b>${esc(r.day)}</b> 기준 <b>${r.items.length}</b>종목${notes}` +
-    ` <span class="muted">(${r.cached ? '방금 조회 결과' : r.seconds + '초'})</span>`);
+  const fr = Hist.newOf(r);
+  const newTxt = fr ? ` · <span title="${esc(fr.prevDay)} 조회와 비교">새로 <b>${fr.codes.size}</b></span>` : '';
+  showStatus(`<b>${esc(r.day)}</b> 기준 <b>${r.items.length}</b>종목${newTxt}${notes}` +
+    ` <span class="muted">(${r.cached ? '방금 조회 결과' : r.seconds + '초'})</span>` +
+    ` <span class="status-acts"><button type="button" class="ghost small" data-act="cond">조건 바꾸기</button>` +
+    `<button type="button" class="ghost small" data-act="again">↻ 다시 조회</button></span>`);
   tools.hidden = !r.items.length;
   if (!r.items.length) {
     chipsEl.hidden = true;
@@ -235,7 +357,8 @@ function render() {
   const seen = Seen.all();
   const stars = Stars.all();
   const memos = Memos.all();
-  const chipFns = renderChips(r.items, seen, stars);
+  const fresh = Hist.newOf(r);
+  const chipFns = renderChips(r.items, seen, stars, fresh);
   const chipFn = chipFns[activeChip] || chipFns.all;
 
   const rawF = filterEl.value.trim();
@@ -283,6 +406,7 @@ function render() {
         <span class="top-l">
           ${rankBadge(x)}
           <span class="name">${esc(x.name || x.code)}</span>
+          ${fresh && fresh.codes.has(x.code) ? `<span class="new-badge" title="${esc(fresh.prevDay)} 조회 결과에 없던 종목">NEW</span>` : ''}
         </span>
         <span class="top-r">
           <span class="code">${esc(x.code)} · ${esc(x.market)}</span>
@@ -298,15 +422,24 @@ function render() {
       <div class="meta">
         <span class="tag surge">급등 ${fmt.md(x.surge_day)} ${fmt.pct(x.pct)}</span>
         <span class="tag">${x.after}일 경과</span>
-        ${x.vol_mult != null ? `<span class="tag">거래량 ${x.vol_mult}배</span>` : ''}
-        ${x.vol_dry != null ? `<span class="tag">조정 ${x.vol_dry}%</span>` : ''}
-        ${x.obv_keep != null ? `<span class="tag obv">OBV ${x.obv_keep}%</span>` : ''}
-        ${x.obv_slope != null ? `<span class="tag obv">기울기 ${x.obv_slope > 0 ? '+' : ''}${x.obv_slope}</span>` : ''}
+        ${x.vol_mult != null && !hasReason(x, /거래량.*배/) ? `<span class="tag">거래량 ${x.vol_mult}배</span>` : ''}
+        ${x.vol_dry != null && !hasReason(x, /건조/) ? `<span class="tag">조정 ${x.vol_dry}%</span>` : ''}
+        ${x.obv_keep != null && !hasReason(x, /OBV.*유지/) ? `<span class="tag obv">OBV ${x.obv_keep}%</span>` : ''}
       </div>
       ${memo ? `<div class="card-memo">📝 ${esc(memo)}</div>` : ''}
     </article>`;
   }).join('') + '</div>';
 }
+
+statusEl.addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-act]');
+  if (!b) return;
+  if (b.dataset.act === 'again') search();
+  else if (b.dataset.act === 'cond') {
+    condBox.open = true;
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+});
 
 chipsEl.addEventListener('click', (e) => {
   const b = e.target.closest('button[data-chip]');
@@ -390,7 +523,9 @@ results.addEventListener('click', (e) => {
   const sb = e.target.closest('button[data-star]');
   if (sb) {
     e.stopPropagation();
-    const on = Stars.toggle(sb.dataset.star);
+    const it = shown.find((x) => x.code === sb.dataset.star);
+    const on = Stars.toggle(sb.dataset.star, it ? { name: it.name, surge_day: it.surge_day } : null);
+    if (on) checkAlerts();
     render();
     toast(on ? '★ 찜에 추가했습니다' : '찜에서 뺐습니다', 1400);
     return;
@@ -437,6 +572,10 @@ function openSettings() {
 }
 
 document.getElementById('btnSettings').onclick = openSettings;
+const btnTheme = document.getElementById('btnTheme');
+const themeIcon = () => { btnTheme.textContent = Theme.get() === 'light' ? '🌙' : '☀'; };
+themeIcon();
+btnTheme.onclick = () => { const t = Theme.toggle(); themeIcon(); toast(t === 'light' ? '밝은 화면' : '어두운 화면', 1000); };
 // 설정 창 제목을 누르면 서버에서 토큰을 받아 바로 저장·연결 (혼자 쓰는 서버용 숨은 기능)
 document.getElementById('settingsTitle').onclick = async () => {
   const msg = document.getElementById('testMsg');
@@ -497,6 +636,18 @@ if (cachedResult) {
     if (last && last.items && last.items.length && window.innerWidth < 700) condBox.open = false;
     render();
   } catch (_) { last = null; }
+}
+if (!last) {
+  results.innerHTML = `<div class="guide">
+    <b>이렇게 쓰세요</b>
+    <ol>
+      <li>위에서 <b>단타 기본 · 스윙 여유 · 넓게 보기</b> 중 하나를 고르고 <b>눌림목 조회</b>를 누릅니다.</li>
+      <li>추천 순위가 높은 종목부터 카드로 나옵니다. <span class="bstat zone">매수 구간</span>이면 지금 1차~2차 매수가 사이입니다.</li>
+      <li>카드를 누르면 캔들·거래량·OBV 차트가 열립니다. 차트 위쪽을 좌우로 밀면 이전·다음 종목으로 넘어갑니다.</li>
+      <li>☆ 를 눌러 찜하면, 앱을 열 때마다 찜 종목이 <b>매수 구간·1차 임박·손절선 이탈</b>인지 위에 알려 줍니다. <b>📤 3분할</b>로 매수가를 복사·공유합니다.</li>
+      <li>전날 조회에 없던 종목은 <span class="new-badge">NEW</span> 로 표시됩니다. 오른쪽 위 ☀ 로 밝은 화면으로 바꿀 수 있습니다.</li>
+    </ol>
+  </div>`;
 }
 window.addEventListener('pageshow', (e) => { if (e.persisted && last) render(); });
 connect();
