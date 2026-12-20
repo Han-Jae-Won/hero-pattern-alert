@@ -7,11 +7,13 @@
   <title>눌림목 검색기</title>
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="app.css">
+  <script>document.documentElement.dataset.theme = localStorage.getItem('pb.theme') === 'light' ? 'light' : 'dark';</script>
 </head>
 <body>
   <header class="bar">
     <h1>눌림목 검색기</h1>
     <button id="btnJump" class="ghost small" title="종목코드로 차트 바로 열기">종목 차트</button>
+    <button id="btnTheme" class="icon" title="밝은/어두운 화면" aria-label="테마 바꾸기">☀</button>
     <button id="btnSettings" class="icon" title="설정" aria-label="설정">⚙</button>
   </header>
 
@@ -61,6 +63,8 @@
         </div>
       </form>
     </details>
+
+    <section id="alerts" class="panel alerts" hidden></section>
 
     <div id="status" class="status" hidden></div>
 

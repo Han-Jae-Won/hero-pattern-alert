@@ -97,12 +97,16 @@ const Seen = {
 };
 // ★ 찜(즐겨찾기) 종목 — Vercel/로컬 모두 동작, 목록·차트 양방향 동기화
 const Stars = {
+  // 찜할 때 종목명·급등일도 같이 저장 (찜 알림에서 같은 기준으로 매수가 계산)
+  meta() { try { return JSON.parse(localStorage.getItem('pb.starMeta') || '{}') || {}; } catch (_) { return {}; } },
+  setMeta(code, m) { const a = this.meta(); a[code] = { ...(a[code] || {}), ...m }; localStorage.setItem('pb.starMeta', JSON.stringify(a)); },
   all() { try { return new Set(JSON.parse(localStorage.getItem('pb.stars') || '[]')); } catch (_) { return new Set(); } },
   has(code) { return this.all().has(code); },
-  toggle(code) {
+  toggle(code, meta) {
     const s = this.all();
     const on = !s.has(code);
     if (on) s.add(code); else s.delete(code);
+    if (on && meta) this.setMeta(code, meta);
     localStorage.setItem('pb.stars', JSON.stringify([...s].slice(-500)));
     return on;
   },
@@ -222,3 +226,17 @@ function toast(msg, ms = 2000) {
   clearTimeout(_toastTimer);
   _toastTimer = setTimeout(() => el.classList.remove('show'), ms);
 }
+
+// 화면 테마 (dark / light). <head> 의 한 줄 스크립트가 먼저 적용해 깜빡임 없음
+const Theme = {
+  get() { return localStorage.getItem('pb.theme') === 'light' ? 'light' : 'dark'; },
+  apply() {
+    const t = this.get();
+    document.documentElement.dataset.theme = t;
+    const m = document.querySelector('meta[name=theme-color]');
+    if (m) m.content = t === 'light' ? '#ffffff' : '#111827';
+    return t;
+  },
+  toggle() { localStorage.setItem('pb.theme', this.get() === 'light' ? 'dark' : 'light'); return this.apply(); },
+};
+Theme.apply();

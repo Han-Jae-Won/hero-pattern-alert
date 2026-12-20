@@ -43,7 +43,7 @@ function updateStarBtn() {
 }
 function toggleStar() {
   if (!code) return;
-  const on = Stars.toggle(code);
+  const on = Stars.toggle(code, { name, surge_day: surgeDay });
   updateStarBtn();
   toast(on ? '★ 찜에 추가했습니다' : '찜에서 뺐습니다', 1400);
 }
@@ -180,13 +180,16 @@ function info(d) {
 function draw(d) {
   const box = document.getElementById('chart');
   if (chart) { chart.remove(); chart = null; }
+  const L = Theme.get() === 'light';
+  const C = L ? { bg: '#ffffff', text: '#334155', line: '#cbd5e1', grid: '#eef2f7' }
+    : { bg: '#0b1220', text: '#cbd5e1', line: '#334155', grid: '#1e293b' };
   chart = LC.createChart(box, {
     autoSize: true,
-    layout: { background: { color: '#0b1220' }, textColor: '#cbd5e1', fontSize: 11, attributionLogo: false,
-      panes: { separatorColor: '#334155', enableResize: true } },
-    grid: { vertLines: { color: '#1e293b' }, horzLines: { color: '#1e293b' } },
-    rightPriceScale: { borderColor: '#334155' },
-    timeScale: { borderColor: '#334155', rightOffset: RIGHT },
+    layout: { background: { color: C.bg }, textColor: C.text, fontSize: 11, attributionLogo: false,
+      panes: { separatorColor: C.line, enableResize: true } },
+    grid: { vertLines: { color: C.grid }, horzLines: { color: C.grid } },
+    rightPriceScale: { borderColor: C.line },
+    timeScale: { borderColor: C.line, rightOffset: RIGHT },
     crosshair: { mode: LC.CrosshairMode.Normal },
     localization: { locale: 'ko-KR' },
   });
@@ -207,7 +210,7 @@ function draw(d) {
       { time: d.candles[d.candles.length - 1].time, position: 'belowBar', shape: 'circle', color: ZONE, text: `눌림 -${p.drop}%` },
     ];
     if (p.high_day !== d.candles[d.candles.length - 1].time) {
-      markers.push({ time: p.high_day, position: 'aboveBar', shape: 'arrowDown', color: '#f8fafc', text: p.buy ? '' : '고점' });
+      markers.push({ time: p.high_day, position: 'aboveBar', shape: 'arrowDown', color: L ? '#0f172a' : '#f8fafc', text: p.buy ? '' : '고점' });
     }
     markers.sort((a, b) => (a.time < b.time ? -1 : 1));
     LC.createSeriesMarkers(candle, markers);
