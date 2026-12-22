@@ -86,6 +86,20 @@ def message(day: str, found: dict, stars: list[dict]) -> str:
 
 
 def run(cfg: dict | None, headers=None) -> dict:
+    """자동 조회 한 번. 언제 돌았고 어떻게 끝났는지도 저장해 설정 화면에서 볼 수 있게 한다."""
+    at = dt.datetime.now(core.KST).strftime("%Y-%m-%d %H:%M")
+    try:
+        res = _run(cfg, headers)
+    except Exception as e:
+        if store.available():
+            store.save("cron", {"at": at, "error": str(e)}, headers)
+        raise
+    if store.available():
+        store.save("cron", {"at": at, **res}, headers)
+    return res
+
+
+def _run(cfg: dict | None, headers=None) -> dict:
     day = core._today_kst().isoformat()
     if not core._final(day):
         return {"skipped": "장이 아직 끝나지 않았습니다"}

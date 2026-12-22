@@ -180,6 +180,28 @@ def test_server_and_daily(market, monkeypatch):
     assert "★ 찜" in sent[0] and "매수 구간" in sent[0]
     assert "skipped" in c.get("/api/cron/daily", headers=cron).json() and len(sent) == 1
     assert c.get("/api/daily", headers=h).json()["day"] == "2026-12-22"
+    assert "skipped" in c.get("/api/daily", headers=h).json()["run"]          # 마지막 실행 기록
+
+
+def test_blob_store_reads_newest_and_prunes(monkeypatch):
+    files = {}
+    fake = types.SimpleNamespace(
+        put_blob=lambda p, body, **k: files.__setitem__(p, body),
+        query_blobs=lambda prefix: [types.SimpleNamespace(pathname=p) for p in files if p.startswith(prefix)],
+        get_blob=lambda p, access: types.SimpleNamespace(body=files[p]),
+        delete_blob=lambda ps: [files.pop(p) for p in ps])
+    monkeypatch.setenv("BLOB_READ_WRITE_TOKEN", "x")
+    monkeypatch.setattr(store, "_blob", lambda headers: fake)
+    assert store.load("state") is None
+    for n in range(5):
+        store.save("state", {"n": n})
+    assert store.load("state") == {"n": 4} and len(files) == store.KEEP
+
+
+def test_backtest_api(market):
+    from fastapi.testclient import TestClient
+    fill(market, PB_CLOSE, [100] * 13 + [1000, 300, 20])
+    c, h = TestClient(server.app), {"X-Token": "t"}
     r = c.get("/api/backtest", params={"day": "2026-12-11", "mode": "ma5", "hold": "3", "obv_sig": "false"}, headers=h)
     assert r.status_code == 200, r.text
 

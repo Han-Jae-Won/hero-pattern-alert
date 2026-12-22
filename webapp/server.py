@@ -183,7 +183,7 @@ def state(req: Request, doc: dict = Body(...)):
 
 @app.get("/api/daily", dependencies=[Depends(need_token), Depends(need_store)])
 def daily_last(req: Request):
-    return store.load("daily", req.headers) or {}
+    return {**(store.load("daily", req.headers) or {}), "run": store.load("cron", req.headers)}
 
 
 @app.post("/api/notify/test", dependencies=[Depends(need_token)])

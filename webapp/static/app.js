@@ -699,6 +699,9 @@ function openSettings() {
   document.getElementById('notifyInfo').textContent = ch.length
     ? `평일 장 마감 뒤 자동 조회 결과를 ${ch.join('·')}(으)로 보냅니다.`
     : '장 마감 알림을 받을 곳이 아직 없습니다. 서버 환경변수에 DISCORD_WEBHOOK_URL 을 넣으면 디스코드로 받습니다.';
+  const run = daily && daily.run;
+  document.getElementById('runInfo').textContent = !run ? '' : `마지막 자동 조회: ${run.at} · ` +
+    (run.error ? `실패 (${run.error})` : run.skipped ? run.skipped : `눌림목 ${run.pb}종목, 5일선 지지 ${run.ma5}종목`);
   document.getElementById('btnNotify').hidden = !ch.length;
   if (!dlg.open) dlg.showModal();
 }
