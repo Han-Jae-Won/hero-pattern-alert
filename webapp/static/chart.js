@@ -117,9 +117,9 @@ function buyPanel(d) {
   if (!b) return;
   const close = z.close;
   const gap = (v) => { const r = (v - close) / close * 100; return `<small>${r > 0 ? '+' : ''}${r.toFixed(1)}%</small>`; };
-  const rrLine = b.rr ? `<span class="rr-info">1차 기준 목표 +${b.reward_pct}% · 손절 -${b.risk_pct}% · <b>손익비 1 : ${b.rr}</b></span>` : '';
+  const rrLine = b.rr ? `<span class="rr-info">지금 사면 목표 +${b.reward_pct}% · 손절 -${b.risk_pct}% · <b>손익비 1 : ${b.rr}</b></span>` : '';
   el.className = 'buy ' + b.state;
-  el.innerHTML = `
+  el.innerHTML = `${d.provisional ? '<div class="provisional"><b>장중 잠정</b> 오늘 시세와 거래량은 장이 끝날 때까지 바뀌어요.</div>' : ''}
     <div class="state">
       <span>지금 위치 · <b>${esc(b.text)}</b></span>
       ${rrLine}

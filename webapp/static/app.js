@@ -169,6 +169,7 @@ document.querySelector('.modes').addEventListener('click', (e) => {
   filterEl.value = '';
   activeChip = 'all';
   applyMode();
+  btReset();
   if (last) render(); else { condBox.open = true; showEmpty(); }
 });
 
@@ -185,7 +186,8 @@ async function connect() {
     localStorage.setItem('pb.features', JSON.stringify(features));
     restoreForm();
     if (!last) showStatus('');
-    checkAlerts();
+    Sync.run().catch(() => {}).then(checkAlerts);      // 서버에 보관한 찜·메모를 먼저 받음
+    checkDaily();
     return true;
   } catch (e) {
     showStatus(esc(e.message), 'err');
@@ -193,6 +195,35 @@ async function connect() {
     return false;
   }
 }
+
+Sync.onChange = () => { if (last) render(); };
+
+// 장 마감 뒤 서버가 자동으로 조회해 둔 결과: 화면의 결과보다 새것이면 바로 볼 수 있게 안내
+const dailyEl = document.getElementById('daily');
+let daily = null;
+async function checkDaily() {
+  if (!features.sync) return;
+  try { daily = await api('/api/daily', { timeout: 20000 }); } catch (_) { return; }
+  renderDaily();
+}
+function renderDaily() {
+  const r = daily && daily[mode];
+  const newer = r && !r.error && (!last || last.day < r.day || (last.day === r.day && last.provisional));
+  dailyEl.hidden = !newer;
+  if (newer) {
+    dailyEl.innerHTML = `<span><b>${fmt.md(r.day)} 장 마감 결과</b>가 있어요 · ${r.items.length}종목 <span class="muted">(기본 조건)</span></span>` +
+      '<button type="button" class="primary small">보기</button>';
+  }
+}
+dailyEl.addEventListener('click', (e) => {
+  if (!e.target.closest('button') || busy) return;
+  last = lastBy[mode] = { ...daily[mode], auto: true };
+  Hist.save(last);
+  filterEl.value = '';
+  activeChip = 'all';
+  if (last.items.length && window.innerWidth < 700) condBox.open = false;
+  render();
+});
 
 // ★ 찜 종목 매수가 알림: 앱을 열 때·10분마다 찜 종목 시세를 받아 매수 구간 진입·1차 임박·손절선 이탈을 위에 보여 줌.
 // 상태가 새로 바뀐 종목은 강조하고, 브라우저 알림을 켜 두면 알림도 띄움.
@@ -433,9 +464,12 @@ function render() {
   const fr = Hist.newOf(r);
   const newTxt = fr ? ` · <span title="${esc(fr.prevDay)} 조회와 비교">새로 <b>${fr.codes.size}</b></span>` : '';
   showStatus(`<b>${esc(r.day)}</b> 기준 <b>${r.items.length}</b>종목${newTxt}${notes}` +
-    ` <span class="muted">(${r.cached ? '방금 조회 결과' : r.seconds + '초'})</span>` +
+    ` <span class="muted">(${r.auto ? '장 마감 자동 조회 · 기본 조건' : r.cached ? '방금 조회 결과' : r.seconds + '초'})</span>` +
     ` <span class="status-acts"><button type="button" class="ghost small" data-act="cond">조건 바꾸기</button>` +
-    `<button type="button" class="ghost small" data-act="again">↻ 다시 조회</button></span>`);
+    `<button type="button" class="ghost small" data-act="again">↻ 다시 조회</button></span>` +
+    (r.provisional ? `<div class="provisional"><b>장중 잠정</b> 오늘 거래량이 아직 다 쌓이지 않아, 장이 끝나면 빠지는 종목이 있을 수 있어요.` +
+      ` <button type="button" class="ghost small" data-act="prev">직전 거래일 마감으로 보기</button></div>` : ''));
+  renderDaily();
   tools.hidden = !r.items.length;
   if (!r.items.length) {
     chipsEl.hidden = true;
@@ -508,7 +542,7 @@ function render() {
         ${isMa5 ? `<span class="drop">오늘 ${fmt.pct(x.pct)} · 5일선 ${fmt.won(x.ma5)} 대비 <b class="ma5">${fmt.pct(x.gap)}</b></span>`
     : `<span class="drop">고가 ${fmt.won(x.high)} 대비 <b>-${x.drop}%</b></span>`}
       </div>
-      ${x.buy ? `<div class="buy-row">${buyBadge(x.buy)}<span class="buy-r">${x.buy.rr ? `<span class="rr">손익비 1:${x.buy.rr}</span>` : ''}<button type="button" class="split-copy" data-split="${i}" title="종목명·코드·현재가·3분할 매수가 복사 후 공유">📤 3분할</button></span></div>` : ''}
+      ${x.buy ? `<div class="buy-row">${buyBadge(x.buy)}<span class="buy-r">${x.buy.rr ? `<span class="rr" title="지금 값에 사면 목표가까지 +${x.buy.reward_pct}%, 손절가까지 -${x.buy.risk_pct}%">지금 사면 손익비 1:${x.buy.rr}</span>` : ''}<button type="button" class="split-copy" data-split="${i}" title="종목명·코드·현재가·3분할 매수가 복사 후 공유">📤 3분할</button></span></div>` : ''}
       ${reasons}
       <div class="meta">${isMa5 ? ma5Tags(x) : `
         <span class="tag surge">급등 ${fmt.md(x.surge_day)} ${fmt.pct(x.pct)}</span>
@@ -526,6 +560,7 @@ statusEl.addEventListener('click', (e) => {
   const b = e.target.closest('button[data-act]');
   if (!b) return;
   if (b.dataset.act === 'again') search();
+  else if (b.dataset.act === 'prev') { form.elements.day.value = prevWeekdayKST(todayKST()); updateCondSummary(); search(); }
   else if (b.dataset.act === 'cond') {
     condBox.open = true;
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -660,6 +695,14 @@ function openSettings() {
   dlg.querySelector('[name=server]').value = Settings.server;
   dlg.querySelector('[name=token]').value = Settings.token;
   document.getElementById('testMsg').textContent = '';
+  const ch = features.notify || [];
+  document.getElementById('notifyInfo').textContent = ch.length
+    ? `평일 장 마감 뒤 자동 조회 결과를 ${ch.join('·')}(으)로 보냅니다.`
+    : '장 마감 알림을 받을 곳이 아직 없습니다. 서버 환경변수에 DISCORD_WEBHOOK_URL 을 넣으면 디스코드로 받습니다.';
+  const run = daily && daily.run;
+  document.getElementById('runInfo').textContent = !run ? '' : `마지막 자동 조회: ${run.at} · ` +
+    (run.error ? `실패 (${run.error})` : run.skipped ? run.skipped : `눌림목 ${run.pb}종목, 5일선 지지 ${run.ma5}종목`);
+  document.getElementById('btnNotify').hidden = !ch.length;
   if (!dlg.open) dlg.showModal();
 }
 
@@ -692,6 +735,14 @@ document.getElementById('btnTest').onclick = async () => {
   try { await api('/api/ping', { timeout: 20000 }); msg.textContent = '✓ 연결됐습니다'; }
   catch (e) { msg.textContent = '✗ ' + e.message; }
   finally { [Settings.server, Settings.token] = old; }
+};
+document.getElementById('btnNotify').onclick = async () => {
+  const msg = document.getElementById('testMsg');
+  msg.textContent = '알림 보내는 중…';
+  try {
+    const r = await api('/api/notify/test', { method: 'POST', timeout: 40000 });
+    msg.textContent = r.failed.length ? `✗ ${r.failed.join(', ')}` : `✓ ${r.sent.join('·')}(으)로 보냈습니다`;
+  } catch (e) { msg.textContent = '✗ ' + e.message; }
 };
 document.getElementById('btnClearCache').onclick = async () => {
   const msg = document.getElementById('testMsg');
@@ -732,9 +783,79 @@ if (last) {
     render();
   } catch (_) { last = lastBy[mode] = null; }
 }
+// 과거 성적 확인: 지금 조건으로 지난 날짜마다 조회했다면 나왔을 종목이 그 뒤 어떻게 됐는지 하루씩 받아 합침
+const btEl = { box: document.getElementById('btBox'), out: document.getElementById('btOut'), go: document.getElementById('btGo'), stop: document.getElementById('btStop') };
+let btCtl = null;
+let btItems = [];
+function btReset() { if (btCtl) btCtl.abort(); btEl.out.innerHTML = ''; }
+// 끝난 거래일이 horizon 개 뒤에 있는 평일 n 개 (오래된 날부터. 휴일은 서버가 걸러 줌)
+function btDays(n, horizon) {
+  const out = [];
+  let d = todayKST();
+  for (let i = 0; i < n + horizon; i++) { d = prevWeekdayKST(d); if (i >= horizon) out.push(d); }
+  return out.reverse();
+}
+function btStat(items) {
+  const n = (...k) => items.filter((x) => k.includes(x.result)).length;
+  const done = items.filter((x) => x.ret != null);
+  return { all: items.length, bought: done.length, target: n('target'), stop: n('stop'), end: n('end'),
+    avg: done.length ? done.reduce((s, x) => s + x.ret, 0) / done.length : null };
+}
+const BT_TXT = { target: '목표 도달', stop: '손절', end: '기간 끝', missed: '사기 전 목표 도달', nofill: '매수가에 안 옴', broken: '손절선 아래라 안 삼', skip: '확인 불가' };
+function btRender(note) {
+  // 같은 급등(지지)으로 여러 날 나온 종목은 처음 나온 날만 셈
+  const seen = new Set();
+  const items = btItems.filter((x) => { const k = x.code + x.since; if (seen.has(k)) return false; seen.add(k); return true; });
+  const byScore = [...items].sort((a, b) => b.score - a.score);
+  const half = Math.ceil(byScore.length / 2);
+  const rows = [['전체', items], ['1~3순위', items.filter((x) => x.rank <= 3)], ['점수 높은 절반', byScore.slice(0, half)], ['점수 낮은 절반', byScore.slice(half)]];
+  const pct = (v) => (v == null ? '-' : `<b class="${v > 0 ? 'up' : v < 0 ? 'down' : ''}">${fmt.pct(v)}</b>`);
+  btEl.out.innerHTML = `<p class="hint">${note}</p>` + (items.length ? `<div class="bt-scroll"><table class="bt">
+    <tr><th></th><th>추천</th><th>매수</th><th>목표</th><th>손절</th><th>기간 끝</th><th>평균 수익률</th></tr>
+    ${rows.map(([t, l]) => { const s = btStat(l); return `<tr><th>${t}</th><td>${s.all}</td><td>${s.bought}</td><td>${s.target}</td><td>${s.stop}</td><td>${s.end}</td><td>${pct(s.avg)}</td></tr>`; }).join('')}
+  </table></div>
+  <p class="hint">3분할 매수가에 닿은 만큼만 산 것으로 계산했어요. 같은 날 목표와 손절에 모두 닿으면 손절로 봐요. 수수료·세금은 빼지 않았고, 종목 수가 적으면 우연일 수 있어요.</p>
+  <details><summary>종목별 결과 ${items.length}개</summary><ul class="bt-list">${[...items].reverse().map((x) =>
+    `<li data-code="${esc(x.code)}" data-name="${esc(x.name)}" data-surge="${esc(x.surge_day)}"><span>${fmt.md(x.day)} <b>${esc(x.name || x.code)}</b> <span class="muted">${x.rank}위</span></span><span>${BT_TXT[x.result]}${x.ret != null ? ' ' + pct(x.ret) : ''}</span></li>`).join('')}</ul></details>` : '');
+}
+btEl.go.onclick = async () => {
+  if (btCtl) return;
+  if (busy) { toast('조회가 끝난 뒤 눌러 주세요'); return; }
+  if (!Settings.ready) { openSettings(); return; }
+  const horizon = +document.getElementById('btHold').value;
+  const days = btDays(+document.getElementById('btSpan').value, horizon);
+  const cond = readForm();
+  delete cond.day;
+  const m = mode;
+  const ctl = btCtl = new AbortController();
+  btItems = [];
+  btEl.go.disabled = true;
+  btEl.stop.hidden = false;
+  let done = 0, traded = 0, err = '';
+  try {
+    for (const day of days) {
+      btRender(`<span class="spin"></span> ${fmt.md(day)} 확인 중… ${done}/${days.length}일`);
+      const r = await api('/api/backtest?' + new URLSearchParams({ ...cond, mode: m, day, horizon }), { timeout: 280000, signal: ctl.signal });
+      done++;
+      if (!r.holiday && !r.too_recent) { traded++; btItems.push(...r.items.map((x) => ({ ...x, day }))); }
+    }
+  } catch (e) { err = e.cancelled ? '중간에 멈췄어요. ' : esc(e.message) + ' '; }
+  btCtl = null;
+  btEl.go.disabled = false;
+  btEl.stop.hidden = true;
+  if (m !== mode) return;
+  btRender(`${err}${fmt.md(days[0])}~${fmt.md(days[Math.max(done - 1, 0)])} 거래일 ${traded}일 확인${btItems.length ? '' : ' · 조건에 맞은 종목이 없어요'}`);
+};
+btEl.stop.onclick = () => btCtl && btCtl.abort();
+btEl.out.addEventListener('click', (e) => {
+  const li = e.target.closest('li[data-code]');
+  if (li) openChart({ code: li.dataset.code, name: li.dataset.name, surge_day: li.dataset.surge });
+});
+
 // 아직 조회하지 않은 검색기의 안내
 function showEmpty() {
   showStatus('');
+  renderDaily();
   tools.hidden = chipsEl.hidden = true;
   shown = [];
   results.innerHTML = mode === 'ma5' ? `<div class="guide">

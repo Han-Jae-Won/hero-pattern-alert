@@ -17,8 +17,7 @@ const Settings = {
 };
 
 // 처음 접속 때 토큰 자동 입력
-// 1) 주소 뒤 #token=... 로 열면 저장하고 주소에서 지움 (# 뒤는 서버로 가지 않아 로그에 안 남음)
-// 2) APK 는 빌드 때 넣은 토큰(build-config.js)을 저장된 토큰이 없을 때 씀
+// 주소 뒤 #token=... 로 열면 저장하고 주소에서 지움 (# 뒤는 서버로 가지 않아 로그에 안 남음)
 (function initToken() {
   const m = location.hash.match(/(?:^#|&)token=([^&]+)/);
   if (m) {
@@ -26,7 +25,6 @@ const Settings = {
     const rest = location.hash.replace(/(^#|&)token=[^&]+/, '$1').replace(/^#&/, '#').replace(/&$/, '').replace(/^#$/, '');
     history.replaceState(null, '', location.pathname + location.search + rest);
   }
-  if (!Settings.token && window.PB_BUILD_TOKEN) Settings.token = window.PB_BUILD_TOKEN;
 })();
 
 // opts.timeout(ms, 기본 30초) 이 지나거나 opts.signal 이 취소되면 멈춤
@@ -108,6 +106,7 @@ const Stars = {
     if (on) s.add(code); else s.delete(code);
     if (on && meta) this.setMeta(code, meta);
     localStorage.setItem('pb.stars', JSON.stringify([...s].slice(-500)));
+    Sync.touch('stars', code);
     return on;
   },
 };
@@ -118,8 +117,61 @@ const Memos = {
   set(code, text) {
     const m = this.all();
     const t = (text || '').trim();
+    if ((m[code] || '') === t) return;
     if (t) m[code] = t; else delete m[code];
     localStorage.setItem('pb.memos', JSON.stringify(m));
+    Sync.touch('memos', code);
+  },
+};
+// 찜·메모를 서버에 보관: 바꾼 시각을 종목마다 적어 두고, 앱을 열 때와 바꾼 직후에 서버 것과 합침 (나중에 바꾼 쪽이 남음).
+// 앱을 지웠다 다시 설치하거나 다른 기기에서 열어도 그대로 나온다.
+const Sync = {
+  timer: null,
+  onChange: null,          // 서버 것이 들어와 찜·메모가 바뀌었을 때
+  get on() { try { return !!JSON.parse(localStorage.getItem('pb.features') || '{}').sync; } catch (_) { return false; } },
+  times() {
+    let t = null;
+    try { t = JSON.parse(localStorage.getItem('pb.syncT') || 'null'); } catch (_) { /* 깨진 자료 */ }
+    return { stars: (t && t.stars) || {}, memos: (t && t.memos) || {} };
+  },
+  touch(kind, code) {
+    const t = this.times();
+    t[kind][code] = Date.now();
+    localStorage.setItem('pb.syncT', JSON.stringify(t));
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.run().catch(() => {}), 800);
+  },
+  // 이 기기의 찜·메모. 시각이 없는 예전 것은 1 (서버에 더 새로운 것이 있으면 서버를 따름)
+  doc() {
+    const t = this.times(), stars = Stars.all(), meta = Stars.meta(), memos = Memos.all();
+    const d = { stars: {}, memos: {} };
+    for (const c of new Set([...stars, ...Object.keys(t.stars)])) {
+      const m = meta[c] || {};
+      d.stars[c] = { t: t.stars[c] || 1, on: stars.has(c), name: m.name || '', surge_day: m.surge_day || '', mode: m.mode || '' };
+    }
+    for (const c of new Set([...Object.keys(memos), ...Object.keys(t.memos)])) d.memos[c] = { t: t.memos[c] || 1, text: memos[c] || '' };
+    return d;
+  },
+  apply(server) {
+    const mine = this.doc();       // 요청하는 사이 이 기기에서 바꾼 것은 지킴
+    const newer = (k) => {
+      const out = { ...(server[k] || {}) };
+      for (const [c, v] of Object.entries(mine[k])) if (!out[c] || v.t > out[c].t) out[c] = v;
+      return Object.entries(out).sort((a, b) => a[1].t - b[1].t);
+    };
+    const before = localStorage.getItem('pb.stars') + localStorage.getItem('pb.memos');
+    const stars = newer('stars'), memos = newer('memos'), meta = Stars.meta();
+    for (const [c, v] of stars) if (v.on) meta[c] = { name: v.name, surge_day: v.surge_day, mode: v.mode || 'pb' };
+    localStorage.setItem('pb.starMeta', JSON.stringify(meta));
+    localStorage.setItem('pb.stars', JSON.stringify(stars.filter(([, v]) => v.on).map(([c]) => c)));
+    localStorage.setItem('pb.memos', JSON.stringify(Object.fromEntries(memos.filter(([, v]) => v.text).map(([c, v]) => [c, v.text]))));
+    localStorage.setItem('pb.syncT', JSON.stringify({
+      stars: Object.fromEntries(stars.map(([c, v]) => [c, v.t])), memos: Object.fromEntries(memos.map(([c, v]) => [c, v.t])) }));
+    if (this.onChange && before !== localStorage.getItem('pb.stars') + localStorage.getItem('pb.memos')) this.onChange();
+  },
+  async run() {
+    if (!this.on || !Settings.ready) return;
+    this.apply(await api('/api/state', { method: 'POST', body: JSON.stringify(this.doc()), timeout: 20000 }));
   },
 };
 

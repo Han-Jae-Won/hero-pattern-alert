@@ -3,6 +3,8 @@
   "appName": "눌림목 검색기",
   "webDir": "www",
   "server": {
+    "url": "https://pullback-finder.vercel.app",
+    "errorPath": "offline.html",
     "androidScheme": "http",
     "cleartext": true
   },

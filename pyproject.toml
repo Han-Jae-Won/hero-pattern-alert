@@ -9,6 +9,7 @@ dependencies = [
     "pykrx>=1.2",
     "keyring>=24.0",
     "truststore>=0.9",
+    "vercel-blob>=0.6.5",
 ]
 
 [tool.vercel]

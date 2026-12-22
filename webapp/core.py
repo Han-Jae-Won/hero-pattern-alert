@@ -27,7 +27,7 @@ _RESULTS: dict = {}       # 같은 조건 다시 조회 → 10분 동안 바로 
 RESULT_TTL = 600
 _MEM: dict = {}           # KRX 하루치 시세 메모리 캐시: 파일 경로 → (받은 시각, DataFrame, 확정 여부)
 MEM_TTL = 300             # 아직 확정 안 된 오늘 시세는 5분만
-MEM_MAX = 120             # 날짜·시장 120개 (약 2달치 × 2시장)
+MEM_MAX = 240             # 날짜·시장 240개 (과거 성적 확인은 두 달 넘게 씀)
 PREFETCH_WORKERS = 4      # KRX 시세를 동시에 받을 개수
 _CHARTS: dict = {}        # 종목 일봉: (code, count) → (받은 시각, bars, 출처)
 CHART_TTL = 300
@@ -52,6 +52,22 @@ def _final(day: str) -> bool:
     now = dt.datetime.now(KST)
     today = now.date().isoformat()
     return day < today or (day == today and now.hour >= FINAL_HOUR)
+
+
+def is_provisional(last_day: str) -> bool:
+    """마지막 시세가 아직 끝나지 않은 오늘 것인지 (장중 = 거래량·종가가 더 바뀜)."""
+    return last_day == _today_kst().isoformat() and not _final(last_day)
+
+
+def frame(day: str, market: str):
+    """그날 그 시장 전 종목 시세 (캐시 사용). 휴일이거나 아직 시세가 없으면 None."""
+    from pykrx import stock
+    df = stock.get_market_ohlcv(day.replace("-", ""), market=market)
+    return None if df is None or df.empty or float(df["종가"].sum()) <= 0 else df
+
+
+def has_prices(day: str, cfg: dict | None) -> bool:
+    return any(frame(day, mk) is not None for mk in markets(cfg))
 
 
 def _cached(fn, kind: str):
@@ -195,7 +211,8 @@ def _today_kst() -> dt.date:
 
 def pullback_score(x: dict) -> dict:
     """눌림목 추천 점수(0~100)와 근거 요약.
-    매수 위치·타이밍(30) + 거래량 수급·건조(25) + OBV 유지·기울기(25) + 탄력·경과일·손익비(20)."""
+    매수 위치·타이밍(30) + 거래량 수급·건조(25) + OBV 유지·기울기(25) + 탄력·경과일(15) = 95점을 100점으로 환산.
+    손익비는 매수 위치와 같은 값에서 나와서 (고점·급등 전 종가·현재가) 점수에 따로 넣지 않는다."""
     reasons: list[str] = []
     # 1) 매수 위치·타이밍 (30)
     b = x.get("buy") or {}
@@ -287,7 +304,7 @@ def pullback_score(x: dict) -> dict:
     else:
         s_os = 0
 
-    # 4) 탄력·경과일·손익비 (20 = 급등률 8 + 경과일 7 + 손익비 5)
+    # 4) 탄력·경과일 (15 = 급등률 8 + 경과일 7)
     pct = x.get("pct") or 0
     s_pct = 8 if pct >= 28 else 6 if pct >= 22 else 5 if pct >= 18 else 4 if pct >= 15 else 2
 
@@ -301,24 +318,11 @@ def pullback_score(x: dict) -> dict:
     else:
         s_aft = 1
 
-    rr = b.get("rr")
-    if rr is None:
-        s_rr = 2
-    elif rr >= 1.5:
-        s_rr = 5
-        reasons.append(f"손익비 1:{rr}")
-    elif rr >= 1.0:
-        s_rr = 4
-    elif rr >= 0.7:
-        s_rr = 2
-    else:
-        s_rr = 1
-
-    total = s_buy + s_vm + s_vd + s_ok + s_os + s_pct + s_aft + s_rr
+    total = s_buy + s_vm + s_vd + s_ok + s_os + s_pct + s_aft
     return {
-        "score": int(total),
+        "score": round(total * 100 / 95),
         "reasons": reasons[:3],
-        "parts": {"buy": s_buy, "vol": s_vm + s_vd, "obv": s_ok + s_os, "etc": s_pct + s_aft + s_rr},
+        "parts": {"buy": s_buy, "vol": s_vm + s_vd, "obv": s_ok + s_os, "etc": s_pct + s_aft},
     }
 
 
@@ -341,7 +345,7 @@ def search(cfg: dict | None, day: str | None, over: dict) -> dict:
     today_iso = _today_kst().isoformat()
     key = (day or today_iso, tuple(sorted(over.items())))
     hit = _RESULTS.get(key)
-    if hit and time.time() - hit[0] < RESULT_TTL:
+    if hit and time.time() - hit[0] < RESULT_TTL and not stale(hit[1]):
         return {**hit[1], "cached": True}
     t0 = time.time()
     p = pb_cfg(cfg)
@@ -350,13 +354,15 @@ def search(cfg: dict | None, day: str | None, over: dict) -> dict:
         prefetch(cfg, day, p)
         items = stock_db.find_pullback(cfg, day, **over)
         notes = list(stock_db.LAST_FILTER)
+        target = day or today_iso
+        provisional = is_provisional(target) and has_prices(target, cfg)
     for x in items:
         x["summary"] = stock_db.vol_text(x)
         if x.get("base"):
             x["buy"] = buy_plan(x["base"], x["high"], x["close"])
         sc = pullback_score(x)
         x["score"] = sc["score"]
-        x["reasons"] = sc["reasons"]
+        x["reasons"] = [r + " · 장중" if provisional and r.startswith("거래량 건조") else r for r in sc["reasons"]]
         x["score_parts"] = sc["parts"]
     items.sort(key=_rank_key)
     for idx, x in enumerate(items, 1):
@@ -364,9 +370,20 @@ def search(cfg: dict | None, day: str | None, over: dict) -> dict:
     params = defaults(cfg)
     params.update(over)
     res = {"day": day or today_iso, "params": params, "items": items, "filter_notes": notes,
-           "seconds": round(time.time() - t0, 1), "cached": False}
-    _RESULTS[key] = (time.time(), res)
+           "seconds": round(time.time() - t0, 1), "cached": False, "provisional": provisional}
+    remember_result(key, res)
     return res
+
+
+def stale(res: dict) -> bool:
+    """장중에 만든 결과인데 이제 장이 끝났으면 다시 계산해야 함."""
+    return bool(res.get("provisional")) and _final(res["day"])
+
+
+def remember_result(key, res: dict) -> None:
+    if len(_RESULTS) >= 100:
+        _RESULTS.pop(min(_RESULTS, key=lambda k: _RESULTS[k][0]), None)
+    _RESULTS[key] = (time.time(), res)
 
 
 # ------------------------------------------------------------------ 종목 차트
@@ -453,6 +470,15 @@ def _down(price: float) -> int:
 BUY1, BUY2 = 0.382, 0.5      # 급등분(급등 전 종가 → 고점)에서 되돌림 비율
 
 
+def now_rr(close: float, target: float, stop: float) -> dict:
+    """지금 값에 샀을 때: 목표가까지 오를 폭 %, 손절가까지 내릴 폭 %, 손익비 (오를 폭 ÷ 내릴 폭).
+    손절가 아래거나 목표가 위면 셋 다 None."""
+    if not stop < close < target:
+        return {"reward_pct": None, "risk_pct": None, "rr": None}
+    return {"reward_pct": round((target - close) / close * 100, 1), "risk_pct": round((close - stop) / close * 100, 1),
+            "rr": round((target - close) / (close - stop), 2)}
+
+
 def buy_plan(base: float, high: float, close: float) -> dict | None:
     """추천 매수가: 급등으로 오른 폭(급등 전 종가 → 급등 뒤 고점)의 38.2% 되돌림을 buy1(화면의 1차), 50% 되돌림을 buy2(화면의 3차)로.
     화면의 2차는 그 가운데 값 (common.js buySplit3).
@@ -474,12 +500,9 @@ def buy_plan(base: float, high: float, close: float) -> dict | None:
     else:
         gap = round((close - b1) / close * 100, 1)
         state, text = "broken", "손절가(급등 전 종가) 아래 · 눌림목 깨짐"
-    # 1차 매수가 진입 기준 예상 수익률 / 손절 폭 / 손익비(R:R)
-    reward_pct = round((target - b1) / b1 * 100, 1) if b1 > 0 else None
-    risk_pct = round((b1 - stop) / b1 * 100, 1) if b1 > 0 else None
-    rr = round(reward_pct / risk_pct, 2) if (reward_pct and risk_pct and risk_pct > 0) else None
+    # 손익비는 현재가 기준. 매수가·손절가·목표가는 모두 급등 폭의 고정 비율이라, 1차 매수가 기준이면 모든 종목이 1:0.62 로 같음
     return {"buy1": b1, "buy2": b2, "stop": stop, "target": target, "state": state, "text": text,
-            "gap_b1": gap, "reward_pct": reward_pct, "risk_pct": risk_pct, "rr": rr,
+            "gap_b1": gap, **now_rr(close, target, stop),
             "rule": f"급등분 {round(BUY1 * 100, 1)}%·{round(BUY2 * 100)}% 되돌림, 손절 = 급등 전 종가, 목표 = 고점"}
 
 
@@ -494,7 +517,7 @@ def ma(bars: list[dict], n: int) -> list[dict]:
     return out
 
 
-def pullback_zone(bars: list[dict], p: dict, surge_day: str | None = None) -> dict | None:
+def pullback_zone(bars: list[dict], p: dict, surge_day: str | None = None, provisional: bool = False) -> dict | None:
     """차트에 그릴 눌림 정보. surge_day 가 없으면 최근 days 거래일 안의 마지막 급등일을 찾는다."""
     if len(bars) < 2:
         return None
@@ -530,11 +553,11 @@ def pullback_zone(bars: list[dict], p: dict, surge_day: str | None = None) -> di
             "vol_dry": round(sum(aft) / len(aft) / sv * 100) if aft and sv else None,
             "pullback_days": [b["time"] for b in bars[i + 1:]],
             "obv_keep": keep, "buy": buy_plan(base, high, close)}
-    z["why"] = pullback_why(z, p)
+    z["why"] = pullback_why(z, p, provisional)
     return z
 
 
-def pullback_why(z: dict, p: dict) -> list[dict]:
+def pullback_why(z: dict, p: dict, provisional: bool = False) -> list[dict]:
     """차트에 보여 줄 매수 근거: ok(충족 여부, None = 기다리는 중), short(한 줄 이름), text(쉬운 설명). 기준은 기본 조건과 같음."""
     b, md = z["buy"], z["surge_day"][5:].replace("-", "/")
     vm, dry, keep = z["vol_mult"], z["vol_dry"], z["obv_keep"]
@@ -546,8 +569,12 @@ def pullback_why(z: dict, p: dict) -> list[dict]:
                     "text": f"급등한 날 거래량이 평소의 {vm}배예요." + (" 큰 매수세가 들어왔다는 뜻이에요." if ok else " 힘이 약한 편이에요.")})
     if dry is not None:
         ok = dry <= (p["vol_dry"] or 0.4) * 100
-        out.append({"ok": ok, "short": "조정 거래량 감소" if ok else "조정 거래량 많음",
-                    "text": f"내려오는 동안 하루 거래량이 급등일의 {dry}%예요." + (" 파는 사람이 적다는 뜻이에요." if ok else " 파는 물량이 아직 많아요.")})
+        if ok and provisional:
+            out.append({"ok": None, "short": "조정 거래량 장중 확인",
+                        "text": f"내려오는 동안 하루 거래량이 급등일의 {dry}%예요. 오늘 거래량이 아직 다 쌓이지 않아서 장이 끝난 뒤 다시 봐야 해요."})
+        else:
+            out.append({"ok": ok, "short": "조정 거래량 감소" if ok else "조정 거래량 많음",
+                        "text": f"내려오는 동안 하루 거래량이 급등일의 {dry}%예요." + (" 파는 사람이 적다는 뜻이에요." if ok else " 파는 물량이 아직 많아요.")})
     if keep is not None:
         ok = keep >= (p["obv_keep"] or 0.9) * 100
         out.append({"ok": ok, "short": "OBV 유지" if ok else "OBV 감소",
@@ -601,11 +628,13 @@ def chart(code: str, cfg: dict | None, count: int = 120, surge_day: str | None =
     p.update({k: v for k, v in (over or {}).items() if k in PARAM_KEYS and v is not None})
     bars, src = daily(code, count, cfg, fresh=fresh)
     ob = obv(bars)
+    provisional = is_provisional(bars[-1]["time"])
     if mode == "ma5":
         from webapp import ma5
-        extra = {"pullback": None, **ma5.chart_extra(bars)}
+        extra = {"pullback": None, **ma5.chart_extra(bars, provisional)}
     else:
-        extra = {"pullback": pullback_zone(bars, p, surge_day)}
+        extra = {"pullback": pullback_zone(bars, p, surge_day, provisional)}
+    extra["provisional"] = provisional
     return {"code": code, "name": name or stock_name(code, cfg), "source": src,
             "candles": [{k: b[k] for k in ("time", "open", "high", "low", "close")} for b in bars],
             "volume": [{"time": b["time"], "value": b["volume"],
