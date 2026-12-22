@@ -24,13 +24,15 @@
       <button id="btnNext" aria-label="다음 종목" title="다음 종목 (→)" hidden>›</button>
     </div>
     <div class="ranges">
-      <button data-count="60" title="3개월 (1)">3M</button>
-      <button data-count="120" class="on" title="6개월 (2)">6M</button>
-      <button data-count="250" title="1년 (3)">1Y</button>
+      <button data-count="35" title="최근 35거래일 (1)">35일</button>
+      <button data-count="60" title="3개월 (2)">3M</button>
+      <button data-count="120" title="6개월 (3)">6M</button>
+      <button data-count="250" title="1년 (4)">1Y</button>
     </div>
   </header>
   <details id="sum" class="sum">
-    <summary id="sumLine"></summary>
+    <summary><div id="sumLine"></div><div id="whyLine" class="why-line"></div></summary>
+    <ul id="whyList" class="why-list"></ul>
     <div id="buy" class="buy" hidden></div>
     <div id="info" class="info"></div>
     <div class="memo-bar">
@@ -38,15 +40,16 @@
       <button id="btnFixOne" type="button" class="ghost small" hidden>+ 관심종목</button>
     </div>
   </details>
+  <div id="ohlc" class="ohlc"></div>
   <div class="chart-wrap">
     <div id="chart" class="chart"></div>
-    <div id="ohlc" class="ohlc"></div>
   </div>
   <div class="legend">
     <label class="toggle"><input type="checkbox" id="optMa"> 이동평균 <i class="sw ma5"></i>5 <i class="sw ma20"></i>20 <i class="sw ma60"></i>60</label>
     <label class="toggle"><input type="checkbox" id="optZone"> 눌림 범위 <i class="sw zone"></i></label>
-    <span class="keys"><i class="sw kbuy"></i>매수 <i class="sw kstop"></i>손절 <span id="kSurge"><i class="sw surge"></i>급등일</span> <i class="sw obv"></i>OBV <span id="kSig" hidden><i class="sw sig"></i>OBV 신호선(9)</span></span>
-    <span class="kbd-hint">단축키: ←/→ 종목 · 1/2/3 기간 · S 찜 · R 새로고침 · Esc 뒤로</span>
+    <label class="toggle"><input type="checkbox" id="optTarget"> 목표가</label>
+    <span class="keys"><i class="sw kbuy"></i>매수 구간 <i class="sw kstop"></i>손절 <span id="kSurge"><i class="sw surge"></i>급등일</span> <i class="sw obv"></i>OBV <span id="kSig" hidden><i class="sw sig"></i>OBV 신호선(9)</span></span>
+    <span class="kbd-hint">단축키: ←/→ 종목 · 1~4 기간 · S 찜 · R 새로고침 · Esc 뒤로</span>
   </div>
   <script src="lib/lightweight-charts.standalone.production.js"></script>
   <script src="build-config.js"></script>

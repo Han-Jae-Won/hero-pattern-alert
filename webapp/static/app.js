@@ -197,7 +197,7 @@ async function connect() {
 // ★ 찜 종목 매수가 알림: 앱을 열 때·10분마다 찜 종목 시세를 받아 매수 구간 진입·1차 임박·손절선 이탈을 위에 보여 줌.
 // 상태가 새로 바뀐 종목은 강조하고, 브라우저 알림을 켜 두면 알림도 띄움.
 const alertsEl = document.getElementById('alerts');
-const ALERT_TXT = { zone: ['zone', '매수 구간'], near: ['wait', '1차 임박'], deep: ['deep', '2차 아래'], broken: ['broken', '손절선 이탈'] };
+const ALERT_TXT = { zone: ['zone', '매수 구간'], near: ['wait', '1차 임박'], deep: ['deep', '3차 아래'], broken: ['broken', '손절선 이탈'] };
 let alertBusy = false;
 let alertRows = [];
 function alertKind(b) {
@@ -371,7 +371,7 @@ function buyBadge(b) {
   if (!b) return '';
   if (b.state === 'zone') return `<span class="bstat zone">매수 구간 · 1차 ${fmt.won(b.buy1)}</span>`;
   if (b.state === 'wait') return `<span class="bstat wait">1차 ${fmt.won(b.buy1)}${b.gap_b1 != null ? ` · ${b.gap_b1}% 더 내려오면` : ''}</span>`;
-  if (b.state === 'deep') return `<span class="bstat deep">2차 아래 · 손절 ${fmt.won(b.stop)}</span>`;
+  if (b.state === 'deep') return `<span class="bstat deep">3차 아래 · 손절 ${fmt.won(b.stop)}</span>`;
   return `<span class="bstat broken">손절선 이탈</span>`;
 }
 
@@ -742,14 +742,14 @@ function showEmpty() {
     <ol>
       <li>종가가 며칠째 <b>5일선을 깨지 않고</b>, 5일선도 같이 올라가는 종목을 찾습니다. 급등하기 전, 조용히 오르는 단계입니다.</li>
       <li><b>5일선 지지 조회</b>를 누르세요. 30거래일 시세를 받아서 첫 조회는 눌림목보다 오래 걸립니다.</li>
-      <li>1차 매수가는 5일선, 2차는 5일선 -1.5%, 손절은 5일선 -3% 입니다.</li>
+      <li>매수가는 3번에 나눠 잡습니다. 1차는 5일선, 3차는 5일선 -1.5%, 2차는 그 가운데이고, 손절은 5일선 -3% 입니다.</li>
       <li>카드를 누르면 차트에 지지 시작일, 5일선에 닿은 날, OBV 신호선이 표시됩니다.</li>
     </ol>
   </div>` : `<div class="guide">
     <b>이렇게 쓰세요</b>
     <ol>
       <li>위에서 <b>단타 기본 · 스윙 여유 · 넓게 보기</b> 중 하나를 고르고 <b>눌림목 조회</b>를 누릅니다.</li>
-      <li>추천 순위가 높은 종목부터 카드로 나옵니다. <span class="bstat zone">매수 구간</span>이면 지금 1차~2차 매수가 사이입니다.</li>
+      <li>추천 순위가 높은 종목부터 카드로 나옵니다. <span class="bstat zone">매수 구간</span>이면 지금 1차~3차 매수가 사이입니다.</li>
       <li>카드를 누르면 캔들·거래량·OBV 차트가 열립니다. 차트 위쪽을 좌우로 밀면 이전·다음 종목으로 넘어갑니다.</li>
       <li>☆ 를 눌러 찜하면, 앱을 열 때마다 찜 종목이 <b>매수 구간·1차 임박·손절선 이탈</b>인지 위에 알려 줍니다. <b>📤 3분할</b>로 매수가를 복사·공유합니다.</li>
       <li>전날 조회에 없던 종목은 <span class="new-badge">NEW</span> 로 표시됩니다. 오른쪽 위 ☀ 로 밝은 화면으로 바꿀 수 있습니다.</li>
