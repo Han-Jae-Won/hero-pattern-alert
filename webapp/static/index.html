@@ -18,18 +18,18 @@
   </header>
 
   <main class="wrap">
+    <nav class="modes" aria-label="검색기 고르기">
+      <button type="button" data-mode="pb">눌림목<small>급등 뒤 조정</small></button>
+      <button type="button" data-mode="ma5">5일선 지지<small>5일선 타고 오르는 중</small></button>
+    </nav>
     <details id="condBox" class="panel cond-box" open>
       <summary class="cond-head">
         <span>조회 조건</span>
         <span id="condSummary" class="muted cond-sum"></span>
       </summary>
       <form id="form" class="cond-form">
-        <div class="presets" aria-label="조건 프리셋">
-          <button type="button" class="chip" data-preset="default">단타 기본</button>
-          <button type="button" class="chip" data-preset="swing">스윙 여유</button>
-          <button type="button" class="chip" data-preset="wide">넓게 보기</button>
-        </div>
-        <div class="grid">
+        <div id="presets" class="presets" aria-label="조건 프리셋"></div>
+        <div class="grid day-row">
           <label>
             <span class="label-row">기준일
               <span class="mini-btns">
@@ -39,6 +39,9 @@
             </span>
             <input type="date" name="day">
           </label>
+        </div>
+        <fieldset data-mode-box="pb">
+        <div class="grid">
           <label>급등 기준 %<input type="number" name="surge_pct" step="0.5" min="1"></label>
           <label>탐색 거래일<input type="number" name="days" min="1" max="20"></label>
           <label>고가 대비 하락 최소 %<input type="number" name="drop_min" step="0.5" min="0"></label>
@@ -56,6 +59,25 @@
             <label class="check"><input type="checkbox" name="keep_base"> 급등 전날 종가 위 유지</label>
           </div>
         </details>
+        </fieldset>
+        <fieldset data-mode-box="ma5" hidden disabled>
+          <div class="grid">
+            <label>5일선 위 유지 ≥ (거래일)<input type="number" name="hold" min="1" max="15" title="종가가 5일선을 깨지 않은 날이 이어진 수"></label>
+            <label>5일선 상승 ≥ (거래일)<input type="number" name="rise_days" min="0" max="15" title="5일선이 연속으로 올라간 날 수, 0 = 안 봄"></label>
+            <label>5일선과 거리 ≤ %<input type="number" name="gap_max" step="0.5" min="0" title="현재가가 5일선보다 이만큼까지만 위"></label>
+            <label>5일선 터치 ≥ (번)<input type="number" name="touch_min" min="0" max="15" title="지지 기간에 저가가 5일선 근처(1.5% 안)까지 내려온 날 수"></label>
+          </div>
+          <details class="sub-cond">
+            <summary>거래량 · OBV · 급등 제외 조건</summary>
+            <div class="grid">
+              <label>하루 상승률 &lt; %<input type="number" name="max_day" step="0.5" min="0" title="지지 기간에 하루라도 이만큼 오른 종목은 뺌 (이미 급등), 0 = 안 봄"></label>
+              <label>5일 평균 거래대금 ≥ (억원)<input type="number" name="value_min" step="1" min="0" title="0 = 안 봄"></label>
+              <label>최근 거래량 비율 ≤<input type="number" name="vol_max" step="0.1" min="0" title="최근 5일 평균 ÷ 그 앞 20일 평균, 0 = 안 봄"></label>
+              <label class="check"><input type="checkbox" name="above_ma20"> 20일선 위</label>
+              <label class="check"><input type="checkbox" name="obv_sig"> OBV 신호선(9일) 위</label>
+            </div>
+          </details>
+        </fieldset>
         <div class="actions">
           <button type="button" id="btnReset" class="ghost">기본값</button>
           <button type="button" id="btnCancel" class="ghost" hidden>취소</button>
@@ -75,16 +97,7 @@
         <input id="filter" type="text" placeholder="종목명·코드·메모 찾기 (/)" autocomplete="off">
         <button type="button" id="btnFilterClear" class="search-clear" aria-label="검색어 지우기" title="지우기 (Esc)" hidden>×</button>
       </div>
-      <select id="sort" aria-label="정렬">
-        <option value="rank">추천 순위순</option>
-        <option value="buy_near">매수가 가까운순</option>
-        <option value="recent">최근 급등순</option>
-        <option value="pct">급등률 높은순</option>
-        <option value="drop">많이 눌린순</option>
-        <option value="drop_asc">덜 눌린순</option>
-        <option value="vol">거래량 배수순</option>
-        <option value="obv">OBV 유지율순</option>
-      </select>
+      <select id="sort" aria-label="정렬"></select>
       <button type="button" id="btnCopy" class="ghost" title="지금 보이는 종목 목록 복사">복사</button>
       <button type="button" id="btnClearSeen" class="ghost" hidden title="본 종목 표시 지우기">봄 초기화</button>
       <button type="button" id="btnFixAll" class="ghost" hidden>관심종목 등록</button>

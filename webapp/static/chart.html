@@ -45,7 +45,7 @@
   <div class="legend">
     <label class="toggle"><input type="checkbox" id="optMa"> 이동평균 <i class="sw ma5"></i>5 <i class="sw ma20"></i>20 <i class="sw ma60"></i>60</label>
     <label class="toggle"><input type="checkbox" id="optZone"> 눌림 범위 <i class="sw zone"></i></label>
-    <span class="keys"><i class="sw kbuy"></i>매수 <i class="sw kstop"></i>손절 <i class="sw surge"></i>급등일 <i class="sw obv"></i>OBV</span>
+    <span class="keys"><i class="sw kbuy"></i>매수 <i class="sw kstop"></i>손절 <span id="kSurge"><i class="sw surge"></i>급등일</span> <i class="sw obv"></i>OBV <span id="kSig" hidden><i class="sw sig"></i>OBV 신호선(9)</span></span>
     <span class="kbd-hint">단축키: ←/→ 종목 · 1/2/3 기간 · S 찜 · R 새로고침 · Esc 뒤로</span>
   </div>
   <script src="lib/lightweight-charts.standalone.production.js"></script>

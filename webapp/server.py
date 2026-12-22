@@ -12,7 +12,8 @@ config.yaml (없으면 기본값)
 API (모든 /api 요청에 X-Token 헤더 필요, 응답 JSON)
   GET  /api/ping                      연결 확인 + 기본 조건
   GET  /api/pullback?day=&surge_pct=..  눌림목 조회 (조건을 안 주면 config 의 stock_db.pullback)
-  GET  /api/chart/{code}?count=120&surge_day=   캔들·거래량·OBV·눌림 구간
+  GET  /api/ma5?day=&hold=..          5일선 지지 조회 (기본 조건은 webapp/ma5.py 의 PARAMS)
+  GET  /api/chart/{code}?count=120&surge_day=   캔들·거래량·OBV·눌림 구간 (mode=ma5 면 5일선 지지)
   POST /api/fixed {"items":[{"code","name"}]}   관심종목(fixed_stocks) 등록
   POST /api/cache/clear               받아 둔 KRX 시세 지우기
 화면은 / (webapp/static) 에서 제공.
@@ -39,7 +40,7 @@ from fastapi.responses import JSONResponse  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 
 from stock_db import SurgeError  # noqa: E402
-from webapp import core  # noqa: E402
+from webapp import core, ma5  # noqa: E402
 
 STATIC = Path(__file__).resolve().parent / "static"
 TOKEN_FILE = ROOT / "captures" / "webapp.json"
@@ -92,7 +93,8 @@ async def _any_err(_req: Request, e: Exception):
 @app.get("/api/ping", dependencies=[Depends(need_token)])
 def ping():
     cfg = core.load_cfg()
-    return {"ok": True, "defaults": core.defaults(cfg), "markets": core.markets(cfg),
+    return {"ok": True, "defaults": core.defaults(cfg), "defaults_ma5": ma5.defaults(cfg),
+            "markets": core.markets(cfg),
             "server": "vercel" if ON_VERCEL else "pc", "features": {"fixed": not ON_VERCEL}}
 
 
@@ -111,14 +113,27 @@ def pullback(day: str | None = None, days: int | None = None, surge_pct: float |
         raise HTTPException(400, str(e))
 
 
+@app.get("/api/ma5", dependencies=[Depends(need_token)])
+def ma5_support(day: str | None = None, hold: int | None = None, rise_days: int | None = None,
+                gap_max: float | None = None, touch_min: int | None = None, max_day: float | None = None,
+                vol_max: float | None = None, value_min: float | None = None,
+                above_ma20: bool | None = None, obv_sig: bool | None = None):
+    over = dict(hold=hold, rise_days=rise_days, gap_max=gap_max, touch_min=touch_min, max_day=max_day,
+                vol_max=vol_max, value_min=value_min, above_ma20=above_ma20, obv_sig=obv_sig)
+    try:
+        return ma5.search(core.load_cfg(), day or None, over)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
 @app.get("/api/chart/{code}", dependencies=[Depends(need_token)])
 def chart(response: Response, code: str, count: int = Query(120, ge=30, le=500), surge_day: str | None = None,
           surge_pct: float | None = None, days: int | None = None,
           drop_min: float | None = None, drop_max: float | None = None, name: str | None = None,
-          fresh: bool = False):
+          fresh: bool = False, mode: str = Query("pb", pattern="^(pb|ma5)$")):
     over = dict(surge_pct=surge_pct, days=days, drop_min=drop_min, drop_max=drop_max)
     try:
-        d = core.chart(code, core.load_cfg(), count, surge_day or None, over, name=name, fresh=fresh)
+        d = core.chart(code, core.load_cfg(), count, surge_day or None, over, name=name, fresh=fresh, mode=mode)
         response.headers["Cache-Control"] = "no-store" if fresh else "private, max-age=300"
         return d
     except ValueError as e:

@@ -5,8 +5,9 @@ const qs = new URLSearchParams(location.search);
 let code = qs.get('code');
 let name = qs.get('name') || '';
 let surgeDay = qs.get('surge_day') || '';
+const isMa5 = qs.get('mode') === 'ma5';      // 5일선 지지 검색기에서 연 차트
 const UP = '#e53935', DOWN = '#1e88e5', SURGE = '#f59e0b', ZONE = '#10b981', OBVC = '#a855f7';
-const BUY = '#22c55e', STOP = '#f43f5e', MA5C = '#facc15', MA20C = '#38bdf8', MA60C = '#f472b6';
+const BUY = '#22c55e', STOP = '#f43f5e', MA5C = '#facc15', MA20C = '#38bdf8', MA60C = '#f472b6', SIGC = '#60a5fa';
 const opt = {
   ma: localStorage.getItem('pb.optMa') !== '0',
   zone: localStorage.getItem('pb.optZone') === '1',
@@ -43,7 +44,7 @@ function updateStarBtn() {
 }
 function toggleStar() {
   if (!code) return;
-  const on = Stars.toggle(code, { name, surge_day: surgeDay });
+  const on = Stars.toggle(code, { name, surge_day: surgeDay, mode: isMa5 ? 'ma5' : 'pb' });
   updateStarBtn();
   toast(on ? '★ 찜에 추가했습니다' : '찜에서 뺐습니다', 1400);
 }
@@ -109,10 +110,11 @@ function setTitle(n) {
 // 추천 매수가 칸: 1차·2차 매수가, 손절가, 목표가(탭하면 가격 복사) + 손익비
 function buyPanel(d) {
   const el = document.getElementById('buy');
-  const b = d.pullback && d.pullback.buy;
+  const z = d.pullback || d.support;
+  const b = z && z.buy;
   el.hidden = !b;
   if (!b) return;
-  const close = d.pullback.close;
+  const close = z.close;
   const gap = (v) => { const r = (v - close) / close * 100; return `<small>${r > 0 ? '+' : ''}${r.toFixed(1)}%</small>`; };
   const rrLine = b.rr ? `<span class="rr-info">1차 기준 목표 +${b.reward_pct}% · 손절 -${b.risk_pct}% · <b>손익비 1 : ${b.rr}</b></span>` : '';
   el.className = 'buy ' + b.state;
@@ -129,14 +131,15 @@ function buyPanel(d) {
     </div>
     <button type="button" class="split-copy wide" data-split="1">📤 3분할 복사·공유 · ${buySplit3(b).map(fmt.won).join(' / ')}</button>
     <details class="rule"><summary>어떻게 정했나요? (가격을 누르면 복사됩니다)</summary>
-      급등 전날 종가에서 급등 뒤 고점까지 오른 폭을 기준으로, 그 폭의 38.2%만큼 내려온 값을 1차, 절반(50%) 내려온 값을 2차 매수가로 잡았습니다 (호가 단위로 내림).
-      급등 전 종가를 깨면 급등분을 다 반납한 것이라 손절가, 급등 뒤 고점을 목표가로 둡니다. 투자 판단은 직접 하세요.
+      ${isMa5 ? '5일선을 1차, 5일선보다 1.5% 아래를 2차 매수가로 잡았습니다 (호가 단위로 내림). 5일선보다 3% 내려가면 지지가 깨진 것으로 보고 손절가, 최근 20일 고가를 목표가로 둡니다 (고가가 1차에서 5% 안쪽이면 +10%). 5일선은 매일 바뀌니 매수가도 매일 바뀝니다. 투자 판단은 직접 하세요.' : `급등 전날 종가에서 급등 뒤 고점까지 오른 폭을 기준으로, 그 폭의 38.2%만큼 내려온 값을 1차, 절반(50%) 내려온 값을 2차 매수가로 잡았습니다 (호가 단위로 내림).
+      급등 전 종가를 깨면 급등분을 다 반납한 것이라 손절가, 급등 뒤 고점을 목표가로 둡니다. 투자 판단은 직접 하세요.`}
     </details>`;
 }
 
 document.getElementById('buy').addEventListener('click', async (e) => {
   if (e.target.closest('button[data-split]')) {
-    if (lastData && lastData.pullback) copySplit(name, code, lastData.pullback.close, lastData.pullback.buy);
+    const z = lastData && (lastData.pullback || lastData.support);
+    if (z) copySplit(name, code, z.close, z.buy);
     return;
   }
   const btn = e.target.closest('button[data-price]');
@@ -148,7 +151,7 @@ document.getElementById('buy').addEventListener('click', async (e) => {
 
 // 접힌 한 줄: 추천 매수가 요약 (누르면 자세히)
 function summary(d) {
-  const p = d.pullback, b = p && p.buy;
+  const p = d.pullback, z = p || d.support, b = z && z.buy;
   const el = document.getElementById('sumLine');
   if (b) {
     el.innerHTML = `<i class="dot ${b.state}"></i><span class="k">매수</span> <b class="g">${fmt.won(b.buy1)}</b>·<b class="g">${fmt.won(b.buy2)}</b>` +
@@ -166,6 +169,18 @@ function info(d) {
   buyPanel(d);
   const p = d.pullback;
   const el = document.getElementById('info');
+  const s = d.support;
+  if (s) {
+    el.innerHTML = [
+      s.hold ? `<span class="tag zone">${fmt.md(s.start_day)}부터 ${s.hold}일째 지지</span>` : '<span class="tag">지금은 5일선 아래</span>',
+      `<span class="tag">5일선 ${fmt.won(s.ma5)} · 현재 ${fmt.pct(s.gap)}</span>`,
+      `<span class="tag">5일선 터치 ${s.touch}번</span>`,
+      `<span class="tag">20일선 ${s.above_ma20 ? '위' : '아래'}</span>`,
+      `<span class="tag obv">OBV 신호선 ${s.obv_up ? '위' : '아래'}</span>`,
+      s.vol_ratio != null ? `<span class="tag">최근 거래량 ${s.vol_ratio}%</span>` : '',
+    ].join('');
+    return;
+  }
   if (!p) { el.innerHTML = ''; return; }
   el.innerHTML = [
     `<span class="tag surge">급등 ${fmt.md(p.surge_day)} ${fmt.pct(p.surge_pct)}</span>`,
@@ -226,10 +241,25 @@ function draw(d) {
       candle.createPriceLine({ price: p.zone_bottom, color: ZONE, lineStyle: LC.LineStyle.SparseDotted, lineWidth: 1, title: '눌림 하단', axisLabelVisible: false });
     }
   }
+  const s5 = d.support;
+  if (s5) {
+    const lastT = d.candles[bars - 1].time;
+    const mk = s5.touch_days.filter((t) => t !== s5.start_day)
+      .map((t) => ({ time: t, position: 'belowBar', shape: 'circle', color: ZONE, size: 0.6 }));
+    if (s5.hold) mk.push({ time: s5.start_day, position: 'belowBar', shape: 'arrowUp', color: ZONE, text: `지지 ${s5.hold}일` });
+    else mk.push({ time: lastT, position: 'aboveBar', shape: 'arrowDown', color: STOP, text: '5일선 아래' });
+    mk.sort((a, b) => (a.time < b.time ? -1 : 1));
+    LC.createSeriesMarkers(candle, mk);
+    const b = s5.buy;
+    candle.createPriceLine({ price: b.target, color: '#94a3b8', lineStyle: LC.LineStyle.Dotted, lineWidth: 1, title: '목표' });
+    candle.createPriceLine({ price: b.buy1, color: BUY, lineStyle: LC.LineStyle.Solid, lineWidth: 2, title: '1차' });
+    candle.createPriceLine({ price: b.buy2, color: BUY, lineStyle: LC.LineStyle.Dashed, lineWidth: 2, title: '2차' });
+    candle.createPriceLine({ price: b.stop, color: STOP, lineStyle: LC.LineStyle.Dashed, lineWidth: 1, title: '손절' });
+  }
   if (opt.ma) {
     for (const [key, color] of [['ma5', MA5C], ['ma20', MA20C], ['ma60', MA60C]]) {
       if (!d[key] || !d[key].length) continue;
-      const s = chart.addSeries(LC.LineSeries, { color, lineWidth: 1, priceLineVisible: false, lastValueVisible: false,
+      const s = chart.addSeries(LC.LineSeries, { color, lineWidth: isMa5 && key === 'ma5' ? 2 : 1, priceLineVisible: false, lastValueVisible: false,
         crosshairMarkerVisible: false }, 0);
       s.setData(d[key]);
     }
@@ -249,6 +279,10 @@ function draw(d) {
     color: OBVC, lineWidth: 2, priceFormat: KFMT, priceLineVisible: false,
   }, 2);
   obv.setData(d.obv);
+  if (d.obv_sig) {
+    chart.addSeries(LC.LineSeries, { color: SIGC, lineWidth: 1, priceFormat: KFMT, priceLineVisible: false,
+      lastValueVisible: false, crosshairMarkerVisible: false }, 2).setData(d.obv_sig);
+  }
   if (p) {
     LC.createSeriesMarkers(obv, [{ time: p.surge_day, position: 'inBar', shape: 'circle', color: SURGE, size: 0.6 }]);
   }
@@ -283,6 +317,7 @@ function chartUrl(c, n, sd, fresh = false) {
   if (n) q.set('name', n);
   if (sd) q.set('surge_day', sd);
   if (fresh) q.set('fresh', '1');
+  if (isMa5) q.set('mode', 'ma5');
   for (const k of ['surge_pct', 'days', 'drop_min', 'drop_max']) {
     const v = qs.get(k) || listParams[k];
     if (v != null && v !== '') q.set(k, v);
@@ -343,6 +378,11 @@ function prefetchNext() {
   const x = list[index() + 1];
   if (!x) return;
   setTimeout(() => api(chartUrl(x.code, x.name, x.surge_day), { timeout: 30000 }).catch(() => {}), 300);
+}
+if (isMa5) {      // 눌림 범위·급등일 대신 OBV 신호선
+  document.getElementById('optZone').closest('label').hidden = true;
+  document.getElementById('kSurge').hidden = true;
+  document.getElementById('kSig').hidden = false;
 }
 const sumEl = document.getElementById('sum');
 sumEl.open = localStorage.getItem('pb.sumOpen') === '1';

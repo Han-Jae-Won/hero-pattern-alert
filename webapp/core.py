@@ -554,7 +554,8 @@ def stock_name(code: str, cfg: dict | None) -> str:
 
 
 def chart(code: str, cfg: dict | None, count: int = 120, surge_day: str | None = None,
-          over: dict | None = None, name: str | None = None, fresh: bool = False) -> dict:
+          over: dict | None = None, name: str | None = None, fresh: bool = False, mode: str = "pb") -> dict:
+    """mode="ma5" 면 눌림 구간 대신 5일선 지지 정보(support)와 OBV 신호선을 준다."""
     code = norm_code(code)
     if not re.fullmatch(r"[0-9A-Z]{6}", code):
         raise ValueError(f"종목코드가 이상합니다: {code}")
@@ -563,13 +564,17 @@ def chart(code: str, cfg: dict | None, count: int = 120, surge_day: str | None =
     p.update({k: v for k, v in (over or {}).items() if k in PARAM_KEYS and v is not None})
     bars, src = daily(code, count, cfg, fresh=fresh)
     ob = obv(bars)
+    if mode == "ma5":
+        from webapp import ma5
+        extra = {"pullback": None, **ma5.chart_extra(bars)}
+    else:
+        extra = {"pullback": pullback_zone(bars, p, surge_day)}
     return {"code": code, "name": name or stock_name(code, cfg), "source": src,
             "candles": [{k: b[k] for k in ("time", "open", "high", "low", "close")} for b in bars],
             "volume": [{"time": b["time"], "value": b["volume"],
                         "up": k > 0 and b["close"] >= bars[k - 1]["close"]} for k, b in enumerate(bars)],
             "obv": [{"time": b["time"], "value": ob[k]} for k, b in enumerate(bars)],
-            "ma5": ma(bars, 5), "ma20": ma(bars, 20), "ma60": ma(bars, 60),
-            "pullback": pullback_zone(bars, p, surge_day)}
+            "ma5": ma(bars, 5), "ma20": ma(bars, 20), "ma60": ma(bars, 60), **extra}
 
 
 def add_fixed(cfg: dict | None, items: list[dict]) -> tuple[int, int]:
