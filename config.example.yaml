@@ -60,6 +60,10 @@ bar_minutes: 10
 delay_after_bar_close: 20
 market_open: "09:00"
 market_close: "15:30"
+# 주말과 공휴일·연말 휴장일은 자동으로 쉽니다 (market_days.py 의 날짜표). 임시 공휴일이 생기면 여기에 적으세요. 예: ["2027-04-01"]
+market_holidays: []
+# 10시에 여는 날 (수능일 등). 새해 첫 거래일은 자동. 이 날은 조건검색·끝내는 시각도 1시간 늦춥니다.
+market_late_open: []
 
 # 패널 자동 분리가 실패할 때 쓸 비율 (창 높이 대비 0~1). 보통은 건드릴 필요 없음.
 fallback_panels:

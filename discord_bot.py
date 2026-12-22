@@ -37,6 +37,7 @@ from pathlib import Path
 BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE))
 
+import market_days  # noqa: E402
 from capture import load_config  # noqa: E402
 from discord_notify import API, UA, Discord  # noqa: E402
 
@@ -188,7 +189,7 @@ def stop_alert() -> str:
 def market_busy(cfg: dict) -> bool:
     now = dt.datetime.now()
     hm = now.strftime("%H:%M")
-    return now.weekday() < 5 and str(cfg.get("market_open", "09:00")) <= hm <= str(cfg.get("market_close", "15:30"))
+    return market_days.is_open(now.date(), cfg) and str(cfg.get("market_open", "09:00")) <= hm <= str(cfg.get("market_close", "15:30"))
 
 
 def today_alerts() -> list[str]:

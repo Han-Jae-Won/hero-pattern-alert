@@ -16,12 +16,14 @@ from __future__ import annotations
 
 import dpi  # noqa: F401  멀티 모니터·화면 배율 좌표 (화면 모듈보다 먼저)
 import getpass
+import datetime as dt
 import logging
 import subprocess
 import sys
 import time
 from pathlib import Path
 
+import market_days
 from capture import load_config
 
 BASE = Path(__file__).resolve().parent
@@ -381,13 +383,16 @@ def wait_logged_in(cfg: dict, login_hwnd, timeout: float) -> bool:
     return False
 
 
-def _fail_notice(cfg: dict):
+def _notice(cfg: dict, text: str, kakao_text: str | None = None):
     try:
         import alert
-        al = alert.Alerter(cfg)
-        al.notify(":x: 영웅문 자동 로그인 실패. PC를 확인하세요.", kakao_text="❌ 영웅문 자동 로그인 실패")
-    except Exception:
-        pass
+        alert.Alerter(cfg).notify(text, kakao_text=kakao_text)
+    except Exception as e:
+        log.warning("알림 전송 실패: %s", e)
+
+
+def _fail_notice(cfg: dict):
+    _notice(cfg, ":x: 영웅문 자동 로그인 실패. PC를 확인하세요.", "❌ 영웅문 자동 로그인 실패")
 
 
 # ------------------------------------------------------------------ 로그인 창 입력
@@ -742,6 +747,12 @@ def main(argv=None):
         return 0 if ok else 1
     if cmd == "check":
         log.info("아침 점검 시작")
+        why = market_days.holiday(dt.date.today(), cfg)
+        if why:
+            log.info("오늘은 휴장일(%s)이라 영웅문과 알림을 켜지 않습니다", why)
+            if (cfg.get("slack") or {}).get("notify_start", True) is not False:
+                _notice(cfg, f"오늘은 휴장일({why})이라 패턴 알림을 쉽니다.")
+            return 0
         ok = ensure_login(cfg, "아침 점검")
         if not ok:
             _fail_notice(cfg)

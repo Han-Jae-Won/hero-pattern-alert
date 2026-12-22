@@ -180,7 +180,7 @@ def test_server_and_daily(market, monkeypatch):
     assert "★ 찜" in sent[0] and "매수 구간" in sent[0]
     assert "skipped" in c.get("/api/cron/daily", headers=cron).json() and len(sent) == 1
     assert c.get("/api/daily", headers=h).json()["day"] == "2026-12-22"
-    assert "skipped" in c.get("/api/daily", headers=h).json()["run"]          # 마지막 실행 기록
+    assert c.get("/api/daily", headers=h).json()["run"]["notify"]["sent"] == ["시험"]      # 마지막으로 일한 기록
 
 
 def test_blob_store_reads_newest_and_prunes(monkeypatch):
@@ -209,3 +209,72 @@ def test_backtest_api(market):
 def test_ma5_rr_and_provisional_reason():
     b = ma5.plan(1000, 1040, 1200, False)
     assert b["rr"] == round((1200 - 1040) / (1040 - b["stop"]), 2)
+
+
+# ---------------------------------------------------------------- 알림 다시 보내기·장중 찜 알림
+class Channel:
+    def __init__(self):
+        self.down, self.got = False, []
+
+    def send(self, text):
+        if self.down:
+            raise RuntimeError("끊김")
+        self.got.append(text)
+
+
+def test_daily_resends_only_failed_channel(market, monkeypatch):
+    fill(market, PB_CLOSE, [100] * 13 + [1000, 300, 20])
+    a, b = Channel(), Channel()
+    b.down = True
+    monkeypatch.setattr(daily, "channels", lambda cfg: [("가", a), ("나", b)])
+    assert daily.run({})["notify"]["failed"] == ["나: 끊김"]
+    assert store.load("cron")["notify"]["failed"]
+    b.down = False
+    assert daily.run({})["notify"] == {"sent": ["나"], "failed": []}
+    assert daily.run({})["done"] and (len(a.got), len(b.got)) == (1, 1)
+    assert store.load("cron")["notify"]["sent"] == ["나"]                    # '이미 했습니다' 로 덮지 않음
+
+
+def test_daily_retries_failed_search(market, monkeypatch):
+    fill(market, PB_CLOSE, [100] * 13 + [1000, 300, 20])
+    a, real = Channel(), ma5.search
+    monkeypatch.setattr(daily, "channels", lambda cfg: [("가", a)])
+
+    def boom(*_):
+        raise RuntimeError("KRX")
+    monkeypatch.setattr(ma5, "search", boom)
+    daily.run({})
+    assert "조회 실패" in a.got[0]
+    monkeypatch.setattr(ma5, "search", real)
+    daily.run({})
+    assert len(a.got) == 2 and "조회 실패" not in a.got[1]
+
+
+def test_watch(market, monkeypatch):
+    a = Channel()
+    monkeypatch.setattr(daily, "channels", lambda cfg: [("가", a)])
+    price = {"now": 11800.0, "day": 22}
+
+    def bars(code, count, cfg):
+        return [dict(time=f"2026-12-{d:02d}", open=p, high=p, low=p, close=p, volume=100.0)
+                for d, p in zip(range(1, price["day"] + 1), [10000.0] * (price["day"] - 3) + [12000.0, 11900.0, price["now"]])], "가짜"
+    monkeypatch.setattr(core, "_daily", bars)
+    store.save("state", {"stars": {"000001": {"t": 1, "on": True, "name": "가짜1", "mode": "pb"}}, "memos": {}})
+
+    def at(d, h, m=0):
+        monkeypatch.setattr(Clock, "at", dt.datetime(2026, 12, d, h, m, tzinfo=core.KST))
+        return daily.watch({})
+    assert "skipped" in at(22, 8) and "skipped" in at(22, 16)
+    assert at(22, 9)["new"] == 0                             # 아직 1차 위
+    price["now"] = 11100.0
+    a.down = True
+    assert at(22, 10)["notify"]["failed"]
+    a.down = False
+    assert at(22, 10, 15)["notify"]["sent"] == ["가"]        # 못 보냈으면 다음에 다시
+    assert at(22, 10, 30)["new"] == 0
+    price["now"] = 11800.0
+    at(22, 11)
+    price["now"] = 11100.0
+    assert at(22, 11, 15)["new"] == 0 and len(a.got) == 1    # 나갔다 들어와도 하루 한 번
+    assert at(23, 10)["zone"] == 0                           # 오늘 시세가 아직 없음
+    assert "skipped" in at(25, 10)                           # 휴장일

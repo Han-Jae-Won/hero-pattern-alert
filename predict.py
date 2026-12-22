@@ -39,11 +39,12 @@ PRED_FIELDS = ["run_at", "date", "bar", "code", "name", "image", "alert", "reaso
                "nearest", "nearest_dist"] + features.FEATURE_NAMES
 
 
-def today_start_x(ch: M.Chart, bar: str) -> int:
-    """오늘 첫 봉의 x. bar 가 'HHMM'(캡처 시각)이면 그만큼, 아니면 하루치."""
+def today_start_x(ch: M.Chart, bar: str, late_min: int = 0) -> int:
+    """오늘 첫 봉의 x. bar 가 'HHMM'(캡처 시각)이면 그만큼, 아니면 하루치.
+    late_min: 장이 9시보다 늦게 연 날(새해 첫 거래일 등) 늦은 분."""
     n = None
     if bar and bar.isdigit() and len(bar) == 4:
-        mins = int(bar[:2]) * 60 + int(bar[2:]) - 9 * 60
+        mins = int(bar[:2]) * 60 + int(bar[2:]) - 9 * 60 - late_min
         n = max(1, mins // 10)
     if n is None:
         return int(ch.latest_x - ch.day_px)
@@ -85,18 +86,18 @@ def load_model(path: Path = MODEL_PATH):
 
 
 def judge(model, ch: M.Chart, bar: str = "", cfg: dict | None = None,
-          at: int | None = None) -> dict:
+          at: int | None = None, late_min: int = 0) -> dict:
     """차트 한 장 판정. 돌려주는 dict 는 predictions.csv 한 줄."""
     cfg = cfg or {}
     if getattr(model, "rule_only", False) and at is None:
         # 규칙 판정: 오늘 급락 자리마다 규칙을 따져, 알림인 것 중 가장 최근 급락을 고른다
-        lo = max(today_start_x(ch, bar), ch.boxes[1].left + 5)
+        lo = max(today_start_x(ch, bar, late_min), ch.boxes[1].left + 5)
         drops = ch.drop_points(lo - 3, int(ch.latest_x))
         if not drops:
             out = _no_drop(ch, 0.0, float(cfg.get("price_gate") or model.price_gate))
             out["rule_only"] = 1
             return out
-        res = [judge(model, ch, bar, cfg, at=d) for d in drops]
+        res = [judge(model, ch, bar, cfg, at=d, late_min=late_min) for d in drops]
         hit = [r for r in res if r["alert"]]
         out = max(hit, key=lambda r: r["best_x"]) if hit else res[-1]
         out["rule_only"] = 1
@@ -107,7 +108,7 @@ def judge(model, ch: M.Chart, bar: str = "", cfg: dict | None = None,
     if at is not None:
         xs = [int(at)]
     else:
-        lo = max(today_start_x(ch, bar), ch.boxes[1].left + 5)
+        lo = max(today_start_x(ch, bar, late_min), ch.boxes[1].left + 5)
         if cfg.get("fast_drop_scan", True) is not False:
             # 빠른 판정: 오늘 구간에서 파란 선이 급락한 곳 주변만 모델로 본다. 급락이 없으면 바로 '아님'.
             drops = ch.drop_points(lo - 3, int(ch.latest_x))

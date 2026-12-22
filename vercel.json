@@ -7,6 +7,18 @@
       "timezone": "Asia/Seoul",
       "path": "/api/cron/daily",
       "requestMethod": "GET"
+    },
+    "daily-retry": {
+      "schedule": "0,15,30 17 * * 1-5",
+      "timezone": "Asia/Seoul",
+      "path": "/api/cron/daily",
+      "requestMethod": "GET"
+    },
+    "watch": {
+      "schedule": "*/15 9-15 * * 1-5",
+      "timezone": "Asia/Seoul",
+      "path": "/api/cron/watch",
+      "requestMethod": "GET"
     }
   }
 }

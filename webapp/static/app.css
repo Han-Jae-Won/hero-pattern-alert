@@ -296,7 +296,9 @@ dialog label { margin-bottom: 10px; }
   background: rgba(250,204,21,.12); border: 1px solid rgba(250,204,21,.3); color: var(--text); }
 .provisional b { color: var(--c-yellow); margin-right: 4px; }
 .daily { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; border-color: var(--accent); }
+.daily { flex-wrap: wrap; }
 .daily button { flex: none; }
+.daily-bad { flex-basis: 100%; overflow-wrap: anywhere; }
 .bt-box { margin-top: 10px; }
 .bt-ctl { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; margin-top: 10px; }
 .bt-ctl label { flex: 1; min-width: 110px; }
