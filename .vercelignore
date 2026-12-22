@@ -4,3 +4,4 @@ app/
 .github/
 *.bat
 *.ps1
+tests/

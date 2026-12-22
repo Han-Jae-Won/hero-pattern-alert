@@ -56,10 +56,8 @@ def plan(ma5: float, close: float, target_high: float, falling: bool) -> dict:
         state, text, gap = "zone", "지금 매수 구간 (5일선 근처)", 0.0
     else:
         state, text = "wait", f"5일선까지 {gap}% 더 내려오면"
-    reward, risk = round((target - b1) / b1 * 100, 1), round((b1 - stop) / b1 * 100, 1)
     return {"buy1": b1, "buy2": b2, "stop": stop, "target": target, "state": state, "text": text,
-            "gap_b1": gap, "reward_pct": reward, "risk_pct": risk,
-            "rr": round(reward / risk, 2) if risk > 0 else None}
+            "gap_b1": gap, **core.now_rr(close, target, stop)}
 
 
 def support_info(bars: list[dict]) -> dict | None:
@@ -97,7 +95,7 @@ def support_info(bars: list[dict]) -> dict | None:
             "buy": plan(ma, close, max(b["high"] for b in bars[-20:]), rise == 0)}
 
 
-def why(x: dict) -> list[dict]:
+def why(x: dict, provisional: bool = False) -> list[dict]:
     """차트에 보여 줄 매수 근거: ok(충족 여부, None = 기다리는 중), short(한 줄 이름), text(쉬운 설명)."""
     b, md = x["buy"], (x["start_day"] or "")[5:].replace("-", "/")
     near = b["state"] == "zone"
@@ -121,8 +119,10 @@ def why(x: dict) -> list[dict]:
         {"ok": x["obv_up"], "short": "OBV 상승" if x["obv_up"] else "OBV 약함",
          "text": "OBV가 신호선 위예요. 최근 오른 날의 거래량이 내린 날보다 많았다는 뜻이에요." if x["obv_up"]
          else "OBV가 신호선 아래예요. 최근 내린 날의 거래량이 더 많았다는 뜻이에요."},
-        *([] if vr is None else [{"ok": vr <= 150, "short": "거래량 안정" if vr <= 150 else "거래량 급증",
-          "text": f"최근 5일 평균 거래량이 그 앞 20일 평균의 {vr}%예요." + ("" if vr <= 150 else " 이미 움직임이 시작됐을 수 있어요.")}]),
+        *([] if vr is None else [{"ok": (None if provisional else True) if vr <= 150 else False,
+          "short": ("거래량 장중 확인" if provisional else "거래량 안정") if vr <= 150 else "거래량 급증",
+          "text": f"최근 5일 평균 거래량이 그 앞 20일 평균의 {vr}%예요." + ((" 오늘 거래량이 아직 다 쌓이지 않아서 장이 끝난 뒤 다시 봐야 해요." if provisional else "") if vr <= 150
+                                                       else " 이미 움직임이 시작됐을 수 있어요.")}]),
         {"ok": None if b["state"] == "wait" else near, "short": pos[0], "text": pos[1]},
     ]
 
@@ -216,7 +216,7 @@ def search(cfg: dict | None, day: str | None, over: dict) -> dict:
     today = core._today_kst().isoformat()
     key = ("ma5", day or today, tuple(sorted(p.items())))
     hit = core._RESULTS.get(key)
-    if hit and time.time() - hit[0] < core.RESULT_TTL:
+    if hit and time.time() - hit[0] < core.RESULT_TTL and not core.stale(hit[1]):
         return {**hit[1], "cached": True}
     t0 = time.time()
     with core._LOCK:             # quality_filter 가 stock_db.LAST_FILTER 를 같이 씀
@@ -241,22 +241,26 @@ def search(cfg: dict | None, day: str | None, over: dict) -> dict:
         sc = scfg(cfg)
         items = stock_db.quality_filter([x for x in items if not stock_db._skip(x, sc)], cfg, last_day)
         notes = list(stock_db.LAST_FILTER)
+    provisional = core.is_provisional(last_day)
     for x in items:
         x.update(score(x))
+        if provisional:
+            x["reasons"] = [r + " · 장중" if r.startswith("거래량 조용") else r for r in x["reasons"]]
     items.sort(key=lambda x: (-x["score"], x["gap"], -x["value"]))
     for k, x in enumerate(items, 1):
         x["rank"] = k
     res = {"mode": "ma5", "day": last_day, "params": p, "items": items,
-           "filter_notes": notes, "seconds": round(time.time() - t0, 1), "cached": False}
-    core._RESULTS[key] = (time.time(), res)
+           "filter_notes": notes, "seconds": round(time.time() - t0, 1), "cached": False,
+           "provisional": provisional}
+    core.remember_result(key, res)
     return res
 
 
-def chart_extra(bars: list[dict]) -> dict:
+def chart_extra(bars: list[dict], provisional: bool = False) -> dict:
     """차트 화면용: 지지 상태 + OBV 신호선."""
     sig = sma(core.obv(bars), OBV_SIG)
     s = support_info(bars)
     if s:
-        s["why"] = why(s)
+        s["why"] = why(s, provisional)
     return {"support": s,
             "obv_sig": [{"time": b["time"], "value": s} for b, s in zip(bars, sig) if s is not None]}

@@ -16,6 +16,11 @@ API (모든 /api 요청에 X-Token 헤더 필요, 응답 JSON)
   GET  /api/chart/{code}?count=120&surge_day=   캔들·거래량·OBV·눌림 구간 (mode=ma5 면 5일선 지지)
   POST /api/fixed {"items":[{"code","name"}]}   관심종목(fixed_stocks) 등록
   POST /api/cache/clear               받아 둔 KRX 시세 지우기
+  GET  /api/backtest?day=&mode=&horizon=   그날 추천 종목의 뒤 성적 (하루치, 조건은 조회와 같은 이름)
+  POST /api/state {"stars","memos"}   찜·메모를 서버 것과 합쳐 돌려줌
+  GET  /api/daily                     마지막 장 마감 자동 조회 결과
+  POST /api/notify/test               알림 채널로 시험 글 보내기
+  GET  /api/cron/daily                장 마감 자동 조회 (Vercel 예약 실행, X-Token 대신 CRON_SECRET)
 화면은 / (webapp/static) 에서 제공.
 """
 from __future__ import annotations
@@ -40,7 +45,7 @@ from fastapi.responses import JSONResponse  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 
 from stock_db import SurgeError  # noqa: E402
-from webapp import core, ma5  # noqa: E402
+from webapp import backtest, core, daily, ma5, store  # noqa: E402
 
 STATIC = Path(__file__).resolve().parent / "static"
 TOKEN_FILE = ROOT / "captures" / "webapp.json"
@@ -95,7 +100,8 @@ def ping():
     cfg = core.load_cfg()
     return {"ok": True, "defaults": core.defaults(cfg), "defaults_ma5": ma5.defaults(cfg),
             "markets": core.markets(cfg),
-            "server": "vercel" if ON_VERCEL else "pc", "features": {"fixed": not ON_VERCEL}}
+            "server": "vercel" if ON_VERCEL else "pc", "features": {"fixed": not ON_VERCEL, "sync": store.available(),
+                                                                      "notify": [n for n, _ in daily.channels(cfg)]}}
 
 
 @app.get("/api/pullback", dependencies=[Depends(need_token)])
@@ -149,6 +155,48 @@ def fixed(items: list[dict] = Body(..., embed=True)):
     except ValueError as e:
         raise HTTPException(400, str(e))
     return {"added": new, "existing": old}
+
+
+@app.get("/api/backtest", dependencies=[Depends(need_token)])
+def backtest_day(req: Request, day: str, mode: str = Query("pb", pattern="^(pb|ma5)$"), horizon: int = backtest.HORIZON):
+    kinds = ma5.PARAMS if mode == "ma5" else core.defaults({})
+    over = {}
+    try:
+        for k, v in kinds.items():
+            s = req.query_params.get(k)
+            if s:
+                over[k] = s.lower() == "true" if isinstance(v, bool) else type(v)(s)
+        return backtest.run_day(core.load_cfg(), mode, day, horizon, over)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+def need_store():
+    if not store.available():
+        raise HTTPException(501, "서버에 저장소가 연결돼 있지 않습니다")
+
+
+@app.post("/api/state", dependencies=[Depends(need_token), Depends(need_store)])
+def state(req: Request, doc: dict = Body(...)):
+    return store.sync_state(doc, req.headers)
+
+
+@app.get("/api/daily", dependencies=[Depends(need_token), Depends(need_store)])
+def daily_last(req: Request):
+    return store.load("daily", req.headers) or {}
+
+
+@app.post("/api/notify/test", dependencies=[Depends(need_token)])
+def notify_test():
+    return daily.notify(core.load_cfg(), "[눌림목 검색기] 알림 시험입니다. 평일 장 마감 뒤 조회 결과를 여기로 보냅니다.")
+
+
+@app.get("/api/cron/daily", include_in_schema=False)
+def cron_daily(req: Request, authorization: str = Header(default="")):
+    secret = os.environ.get("CRON_SECRET", "")
+    if not secret or not hmac.compare_digest(authorization.encode(), f"Bearer {secret}".encode()):
+        raise HTTPException(401, "예약 실행 전용입니다")
+    return daily.run(core.load_cfg(), req.headers)
 
 
 @app.post("/api/cache/clear", dependencies=[Depends(need_token)])

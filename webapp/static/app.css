@@ -290,3 +290,22 @@ dialog label { margin-bottom: 10px; }
 .alerts li.fresh { outline: 1px solid var(--c-green); }
 .alerts .none { color: var(--muted); font-size: 12px; margin-top: 6px; }
 .new-badge { font-size: 10px; font-weight: 700; padding: 1px 5px; border-radius: 4px; background: #ef4444; color: #fff; flex: none; }
+
+/* 장중 잠정 · 장 마감 자동 조회 안내 · 과거 성적 */
+.provisional { margin: 8px 0; padding: 8px 10px; border-radius: 8px; font-size: 13px; line-height: 1.6;
+  background: rgba(250,204,21,.12); border: 1px solid rgba(250,204,21,.3); color: var(--text); }
+.provisional b { color: var(--c-yellow); margin-right: 4px; }
+.daily { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; border-color: var(--accent); }
+.daily button { flex: none; }
+.bt-box { margin-top: 10px; }
+.bt-ctl { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; margin-top: 10px; }
+.bt-ctl label { flex: 1; min-width: 110px; }
+.bt-scroll { overflow-x: auto; }
+.bt { width: 100%; border-collapse: collapse; font-size: 13px; white-space: nowrap; }
+.bt th, .bt td { padding: 7px 5px; text-align: right; border-bottom: 1px solid var(--line); }
+.bt th { color: var(--muted); font-weight: 400; font-size: 12px; }
+.bt th:first-child { text-align: left; }
+.bt .up, .bt-list .up { color: var(--up); }
+.bt .down, .bt-list .down { color: var(--down); }
+.bt-list { list-style: none; margin: 6px 0 0; padding: 0; font-size: 13px; }
+.bt-list li { display: flex; justify-content: space-between; gap: 8px; padding: 9px 2px; border-top: 1px solid var(--line); cursor: pointer; }
