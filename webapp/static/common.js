@@ -144,7 +144,7 @@ function krxTick(price) {
   return 1000;
 }
 
-// 1차~2차 매수가 사이를 3분할: [1차, 가운데(호가 단위로 내림), 2차]
+// 3분할 매수가: [1차 = buy1, 2차 = 가운데(호가 단위로 내림), 3차 = buy2]. 화면·복사 모두 이 값을 씀
 function buySplit3(b) {
   if (!b || !b.buy1 || !b.buy2) return null;
   const mid = (b.buy1 + b.buy2) / 2;
@@ -159,9 +159,9 @@ function buySplitText(name, code, close, b) {
   return [
     `${name || code} (${code})`,
     `현재가 ${fmt.won(close)}원`,
-    `분할매수 ① ${fmt.won(s[0])}원 (1차)`,
-    `분할매수 ② ${fmt.won(s[1])}원`,
-    `분할매수 ③ ${fmt.won(s[2])}원 (2차)`,
+    `1차 매수 ${fmt.won(s[0])}원`,
+    `2차 매수 ${fmt.won(s[1])}원`,
+    `3차 매수 ${fmt.won(s[2])}원`,
   ].join('\n');
 }
 

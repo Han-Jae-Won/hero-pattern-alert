@@ -454,7 +454,8 @@ BUY1, BUY2 = 0.382, 0.5      # 급등분(급등 전 종가 → 고점)에서 되
 
 
 def buy_plan(base: float, high: float, close: float) -> dict | None:
-    """추천 매수가: 급등으로 오른 폭(급등 전 종가 → 급등 뒤 고점)의 38.2% 되돌림을 1차, 50% 되돌림을 2차 매수가로.
+    """추천 매수가: 급등으로 오른 폭(급등 전 종가 → 급등 뒤 고점)의 38.2% 되돌림을 buy1(화면의 1차), 50% 되돌림을 buy2(화면의 3차)로.
+    화면의 2차는 그 가운데 값 (common.js buySplit3).
     손절가는 급등 전 종가 (여기를 깨면 급등분을 다 반납 = 눌림목 조건 keep_base 깨짐), 목표가는 급등 뒤 고점."""
     rng = high - base
     if base <= 0 or rng <= 0:
@@ -466,10 +467,10 @@ def buy_plan(base: float, high: float, close: float) -> dict | None:
         state, text = "wait", f"1차 매수가까지 {gap}% 더 내려오면"
     elif close >= b2:
         gap = 0.0
-        state, text = "zone", "지금 매수 구간 (1차~2차 사이)"
+        state, text = "zone", "지금 매수 구간 (1차~3차 사이)"
     elif close > stop:
         gap = round((close - b1) / close * 100, 1)
-        state, text = "deep", "2차 매수가 아래 · 손절가 가까움"
+        state, text = "deep", "3차 매수가 아래 · 손절가 가까움"
     else:
         gap = round((close - b1) / close * 100, 1)
         state, text = "broken", "손절가(급등 전 종가) 아래 · 눌림목 깨짐"
@@ -516,7 +517,10 @@ def pullback_zone(bars: list[dict], p: dict, surge_day: str | None = None) -> di
     prev = [b["volume"] for b in bars[max(0, i - p["base_days"]):i] if b["volume"] > 0]
     sv = bars[i]["volume"]
     aft = [b["volume"] for b in bars[i + 1:]]
-    return {"surge_day": bars[i]["time"], "surge_pct": round(pct[i], 2), "base": base,
+    ob = obv(bars[i - 1:])         # 급등 전날 = 0
+    gain = max(ob[1:])
+    keep = round(ob[-1] / gain * 100) if gain > 0 else None
+    z = {"surge_day": bars[i]["time"], "surge_pct": round(pct[i], 2), "base": base,
             "high": high, "high_day": bars[hk]["time"], "close": close,
             "drop": round((high - close) / high * 100, 1) if high else 0,
             "after": len(bars) - 1 - i,
@@ -525,7 +529,40 @@ def pullback_zone(bars: list[dict], p: dict, surge_day: str | None = None) -> di
             "vol_mult": round(sv / (sum(prev) / len(prev)), 1) if prev and sv else None,
             "vol_dry": round(sum(aft) / len(aft) / sv * 100) if aft and sv else None,
             "pullback_days": [b["time"] for b in bars[i + 1:]],
-            "buy": buy_plan(base, high, close)}
+            "obv_keep": keep, "buy": buy_plan(base, high, close)}
+    z["why"] = pullback_why(z, p)
+    return z
+
+
+def pullback_why(z: dict, p: dict) -> list[dict]:
+    """차트에 보여 줄 매수 근거: ok(충족 여부, None = 기다리는 중), short(한 줄 이름), text(쉬운 설명). 기준은 기본 조건과 같음."""
+    b, md = z["buy"], z["surge_day"][5:].replace("-", "/")
+    vm, dry, keep = z["vol_mult"], z["vol_dry"], z["obv_keep"]
+    out = [{"ok": z["surge_pct"] >= p["surge_pct"], "short": f"급등 {z['surge_pct']:+.0f}%",
+            "text": f"{md}에 하루 {z['surge_pct']:+.1f}% 움직였어요."}]
+    if vm is not None:
+        ok = vm >= (p["vol_mult"] or 3)
+        out.append({"ok": ok, "short": f"급등일 거래량 {vm}배",
+                    "text": f"급등한 날 거래량이 평소의 {vm}배예요." + (" 큰 매수세가 들어왔다는 뜻이에요." if ok else " 힘이 약한 편이에요.")})
+    if dry is not None:
+        ok = dry <= (p["vol_dry"] or 0.4) * 100
+        out.append({"ok": ok, "short": "조정 거래량 감소" if ok else "조정 거래량 많음",
+                    "text": f"내려오는 동안 하루 거래량이 급등일의 {dry}%예요." + (" 파는 사람이 적다는 뜻이에요." if ok else " 파는 물량이 아직 많아요.")})
+    if keep is not None:
+        ok = keep >= (p["obv_keep"] or 0.9) * 100
+        out.append({"ok": ok, "short": "OBV 유지" if ok else "OBV 감소",
+                    "text": f"급등 때 쌓인 OBV의 {keep}%가 남아 있어요." + (" 산 물량이 빠져나가지 않았다는 뜻이에요." if ok else " 산 물량이 일부 빠져나갔어요.")})
+    ok = z["close"] > z["base"]
+    out.append({"ok": ok, "short": "급등 전 가격 위" if ok else "급등 전 가격 아래",
+                "text": f"급등 전 종가({z['base']:,.0f}원)보다 {'위예요. 급등한 만큼을 다 내주지 않았어요.' if ok else '아래예요. 급등한 만큼을 다 내줬어요.'}"})
+    if b:
+        text = {"zone": f"지금 값이 매수 구간({b['buy2']:,}~{b['buy1']:,}원) 안이에요.",
+                "wait": f"매수 구간이 시작되는 {b['buy1']:,}원까지 {b['gap_b1']}% 더 내려오길 기다리는 자리예요.",
+                "deep": f"매수 구간({b['buy2']:,}원) 아래로 내려왔어요. {b['stop']:,}원이 손절 자리예요.",
+                "broken": f"손절가({b['stop']:,}원) 아래로 내려갔어요."}[b["state"]]
+        short = {"zone": "매수 구간 안", "wait": f"매수가까지 {b['gap_b1']}%", "deep": "매수 구간 아래", "broken": "손절가 아래"}[b["state"]]
+        out.append({"ok": None if b["state"] == "wait" else b["state"] == "zone", "short": short, "text": text})
+    return out
 
 
 _NAMES: dict[str, str] = {}

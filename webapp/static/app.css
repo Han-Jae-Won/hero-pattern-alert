@@ -166,8 +166,8 @@ dialog label { margin-bottom: 10px; }
 .memo-bar input { flex: 1; padding: 6px 10px; font-size: 13px; }
 .chart-wrap { flex: 1; min-height: 0; position: relative; }
 .chart { position: absolute; inset: 0; }
-.ohlc { position: absolute; left: 8px; top: 6px; right: 70px; z-index: 3; pointer-events: none; font-size: 11px; color: var(--text2);
-  text-shadow: 0 0 3px var(--bg), 0 0 3px var(--bg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ohlc { padding: 5px 12px; font-size: 12px; line-height: 1.5; color: var(--text2); border-bottom: 1px solid var(--line); }
+.ohlc div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ohlc .up { color: var(--c-red); } .ohlc .down { color: var(--c-blue); }
 .buy { padding: 8px 12px; border-bottom: 1px solid var(--line); background: rgba(34,197,94,.06); }
 .buy .state { font-size: 13px; margin-bottom: 6px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
@@ -175,7 +175,8 @@ dialog label { margin-bottom: 10px; }
 .rr-info b { color: var(--text); }
 .buy.zone .state b { color: var(--c-green); } .buy.wait .state b { color: var(--c-yellow); }
 .buy.deep .state b { color: var(--c-orange); } .buy.broken .state b { color: var(--c-red); }
-.buy .levels { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.buy .levels { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+.lv { grid-column: span 2; } .lv.st, .lv.tg { grid-column: span 3; }
 .lv { display: flex; flex-direction: column; align-items: flex-start; text-align: left; background: var(--panel); border: 1px solid var(--line);
   border-radius: 8px; padding: 4px 8px; font-size: 14px; font-weight: 600; cursor: pointer; transition: border-color .15s, background .15s; }
 .lv:hover { background: var(--chip); }
@@ -188,7 +189,8 @@ dialog label { margin-bottom: 10px; }
 .buy .rule summary { font-size: 12px; padding: 2px 0; }
 .toggle { flex-direction: row; align-items: center; gap: 4px; font-size: 11px; color: var(--text); cursor: pointer; }
 .keys { display: flex; align-items: center; gap: 4px; }
-.sw.ma5 { background: #facc15; height: 3px; } .sw.ma20 { background: #38bdf8; height: 3px; } .sw.ma60 { background: #f472b6; height: 3px; }
+.sw.ma5 { background: #facc15; height: 3px; } .sw.ma20 { background: #e879f9; height: 3px; } .sw.ma60 { background: #94a3b8; height: 3px; }
+:root[data-theme=light] .sw.ma5 { background: #d97706; } :root[data-theme=light] .sw.ma20 { background: #a21caf; } :root[data-theme=light] .sw.ma60 { background: #475569; }
 .sw.sig { background: #60a5fa; height: 3px; }
 .sw.kbuy { background: #22c55e; } .sw.kstop { background: #f43f5e; }
 .legend { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 6px 12px calc(6px + env(safe-area-inset-bottom));
@@ -222,7 +224,6 @@ dialog label { margin-bottom: 10px; }
   .chart-page .nav { order: 4; margin-right: auto; gap: 6px; }
   .chart-page .nav button { min-width: 44px; }
   .chart-page .ranges { order: 5; margin-left: auto; }
-  .ohlc { white-space: normal; line-height: 1.3; right: 56px; }
   .cards { grid-template-columns: 1fr; }
   .legend { gap: 10px; }
   .legend .keys { display: none; }
@@ -236,10 +237,21 @@ dialog label { margin-bottom: 10px; }
 
 /* 차트 위 요약: 접으면 한 줄 (누르면 추천 매수가 자세히·급등 정보·메모) */
 .sum { border-bottom: 1px solid var(--line); }
-.sum > summary { list-style: none; cursor: pointer; padding: 7px 12px; font-size: 13px; white-space: nowrap; overflow: hidden;
-  text-overflow: ellipsis; display: flex; align-items: center; gap: 4px; }
+.sum > summary { list-style: none; cursor: pointer; padding: 8px 28px 8px 12px; position: relative; color: var(--text); }
+#sumLine { display: flex; align-items: center; gap: 5px; font-size: 14px; flex-wrap: wrap; row-gap: 3px; }
+#sumLine > span { white-space: nowrap; }
+.why-line { display: flex; flex-wrap: wrap; gap: 2px 8px; margin-top: 6px; font-size: 12px; }
+.why-line:empty { display: none; }
+.why-line b { color: var(--text); }
+.why-line .ok, .why-list .ok i { color: var(--c-green); } .why-line .no, .why-list .no i { color: var(--c-orange); }
+.why-line .wait, .why-list .wait i { color: var(--c-yellow); }
+.why-list { list-style: none; margin: 0; padding: 4px 12px 10px; display: grid; gap: 5px; font-size: 13px; color: var(--text); }
+.why-list:empty { display: none; }
+.why-list li { display: flex; gap: 8px; }
+.why-list i { font-style: normal; font-weight: 700; flex: none; width: 14px; text-align: center; }
+.sum[open] { max-height: 60dvh; overflow-y: auto; }
 .sum > summary::-webkit-details-marker { display: none; }
-.sum > summary::after { content: "▾"; margin-left: auto; padding-left: 8px; color: var(--muted); }
+.sum > summary::after { content: "▾"; position: absolute; right: 12px; top: 9px; color: var(--muted); }
 .sum[open] > summary::after { content: "▴"; }
 .sum > summary .k { color: var(--muted); font-size: 12px; margin-left: 4px; }
 .sum > summary .g { color: var(--c-green); } .sum > summary .r { color: var(--c-rose); }
@@ -265,7 +277,6 @@ dialog label { margin-bottom: 10px; }
 :root[data-theme=light] .chip.on { color: #1e3a8a; }
 :root[data-theme=light] .card.top1 { background: linear-gradient(180deg, rgba(245,158,11,.12), var(--panel) 55%); }
 :root[data-theme=light] .rk.r2 { color: #334155; }
-:root[data-theme=light] .ohlc { text-shadow: 0 0 3px #fff, 0 0 3px #fff; }
 :root[data-theme=light] .toast { color: var(--text); }
 
 /* ★ 찜 알림 · 새로 나온 종목 */

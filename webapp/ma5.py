@@ -17,7 +17,7 @@ BARS = 30                # 전 종목 시세를 받을 거래일 수 (20일선 +
 HOLD_TOL = 0.5           # 종가가 5일선보다 이 % 까지 아래면 지지로 봄 (호가 한두 칸 차이)
 TOUCH = 1.5              # 저가가 5일선 위 이 % 안까지 내려오면 '5일선 터치'
 ZONE = 1.0               # 현재가가 5일선 위 이 % 안이면 매수 구간
-BUY2, STOP = 1.5, 3.0    # 2차 매수가·손절가: 5일선 아래 %
+BUY2, STOP = 1.5, 3.0    # 3차 매수가(buy2)·손절가: 5일선 아래 %
 TARGET_MIN, TARGET_PCT = 5.0, 10.0   # 20일 고가가 1차보다 5% 넘게 위면 그 값, 아니면 +10%
 OBV_SIG = 9              # OBV 신호선 (9일 평균)
 
@@ -42,7 +42,7 @@ def sma(vals: list[float], n: int) -> list[float | None]:
 
 
 def plan(ma5: float, close: float, target_high: float, falling: bool) -> dict:
-    """추천 매수가: 1차 = 5일선, 2차 = 5일선 -1.5%, 손절 = 5일선 -3%, 목표 = 최근 20일 고가 (너무 가까우면 +10%)."""
+    """추천 매수가: buy1(1차) = 5일선, buy2(3차) = 5일선 -1.5%, 화면의 2차는 가운데 값, 손절 = 5일선 -3%, 목표 = 최근 20일 고가 (너무 가까우면 +10%)."""
     b1, b2, stop = (core._down(ma5 * (1 - p / 100)) for p in (0, BUY2, STOP))
     target = int(round(target_high))
     if target < b1 * (1 + TARGET_MIN / 100):
@@ -95,6 +95,36 @@ def support_info(bars: list[dict]) -> dict | None:
             "obv_up": ob[-1] >= sig[-1],
             "high": max(b["high"] for b in bars[-20:]),
             "buy": plan(ma, close, max(b["high"] for b in bars[-20:]), rise == 0)}
+
+
+def why(x: dict) -> list[dict]:
+    """차트에 보여 줄 매수 근거: ok(충족 여부, None = 기다리는 중), short(한 줄 이름), text(쉬운 설명)."""
+    b, md = x["buy"], (x["start_day"] or "")[5:].replace("-", "/")
+    near = b["state"] == "zone"
+    if near:
+        pos = ("매수가 근처", f"지금 값이 5일선({b['buy1']:,}원) 바로 옆이에요.")
+    elif b["state"] == "wait":
+        pos = (f"매수가까지 {b['gap_b1']}%", f"지금은 5일선보다 {x['gap']}% 위예요. {b['buy1']:,}원 근처까지 내려오길 기다리는 자리예요.")
+    else:
+        pos = ("5일선 아래", f"지금 값이 5일선({b['buy1']:,}원)보다 아래예요. {b['stop']:,}원까지 내려가면 손절 자리예요.")
+    vr = x["vol_ratio"]
+    return [
+        {"ok": x["hold"] >= PARAMS["hold"], "short": f"5일선 지지 {x['hold']}일",
+         "text": f"{md}부터 {x['hold']}거래일 동안 종가가 5일선을 지켰어요." if x["hold"] else "마지막 종가가 5일선 아래예요."},
+        {"ok": x["rise_days"] >= PARAMS["rise_days"], "short": "5일선 상승" if x["rise_days"] else "5일선 꺾임",
+         "text": f"5일선이 {x['rise_days']}일 연속 올라가고 있어요." if x["rise_days"] else "5일선이 더 올라가지 않고 있어요."},
+        {"ok": x["touch"] >= PARAMS["touch_min"], "short": f"5일선 확인 {x['touch']}번",
+         "text": f"지지 기간에 값이 5일선 근처까지 내려왔다가 지켜 낸 날이 {x['touch']}번 있어요." if x["touch"]
+         else "아직 5일선까지 내려와 지지를 확인한 날이 없어요."},
+        {"ok": x["above_ma20"], "short": "20일선 위" if x["above_ma20"] else "20일선 아래",
+         "text": f"한 달 평균 값(20일선 {x['ma20']:,.0f}원)보다 {'위' if x['above_ma20'] else '아래'}예요."},
+        {"ok": x["obv_up"], "short": "OBV 상승" if x["obv_up"] else "OBV 약함",
+         "text": "OBV가 신호선 위예요. 최근 오른 날의 거래량이 내린 날보다 많았다는 뜻이에요." if x["obv_up"]
+         else "OBV가 신호선 아래예요. 최근 내린 날의 거래량이 더 많았다는 뜻이에요."},
+        *([] if vr is None else [{"ok": vr <= 150, "short": "거래량 안정" if vr <= 150 else "거래량 급증",
+          "text": f"최근 5일 평균 거래량이 그 앞 20일 평균의 {vr}%예요." + ("" if vr <= 150 else " 이미 움직임이 시작됐을 수 있어요.")}]),
+        {"ok": None if b["state"] == "wait" else near, "short": pos[0], "text": pos[1]},
+    ]
 
 
 def matches(x: dict, p: dict) -> bool:
@@ -225,5 +255,8 @@ def search(cfg: dict | None, day: str | None, over: dict) -> dict:
 def chart_extra(bars: list[dict]) -> dict:
     """차트 화면용: 지지 상태 + OBV 신호선."""
     sig = sma(core.obv(bars), OBV_SIG)
-    return {"support": support_info(bars),
+    s = support_info(bars)
+    if s:
+        s["why"] = why(s)
+    return {"support": s,
             "obv_sig": [{"time": b["time"], "value": s} for b, s in zip(bars, sig) if s is not None]}
