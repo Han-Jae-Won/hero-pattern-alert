@@ -117,7 +117,7 @@ function buyPanel(d) {
   if (!b) return;
   const close = z.close;
   const gap = (v) => { const r = (v - close) / close * 100; return `<small>${r > 0 ? '+' : ''}${r.toFixed(1)}%</small>`; };
-  const rrLine = b.rr ? `<span class="rr-info">지금 사면 목표 +${b.reward_pct}% · 손절 -${b.risk_pct}% · <b>손익비 1 : ${b.rr}</b></span>` : '';
+  const rrLine = b.rr ? `<span class="rr-info">지금 사면 목표 +${b.reward_pct}% · 손절 -${b.risk_pct}% · <b>손익비 1 : ${b.rr}</b> ${helpMark('rr')}</span>` : '';
   el.className = 'buy ' + b.state;
   el.innerHTML = `${d.provisional ? '<div class="provisional"><b>장중 잠정</b> 오늘 시세와 거래량은 장이 끝날 때까지 바뀌어요.</div>' : ''}
     <div class="state">
@@ -156,7 +156,7 @@ function whyView(z) {
   const [n, all] = [w.filter((x) => x.ok).length, w.filter((x) => x.ok != null).length];
   const mark = (x) => (x.ok == null ? ['wait', '…'] : x.ok ? ['ok', '✓'] : ['no', '✗']);
   document.getElementById('whyLine').innerHTML = w.length
-    ? `<b>매수 근거 ${n}/${all}</b>` + w.map((x) => `<span class="${mark(x)[0]}">${mark(x)[1]} ${esc(x.short)}</span>`).join('') : '';
+    ? `<b>매수 근거 ${n}/${all}</b>${helpMark('why')}` + w.map((x) => `<span class="${mark(x)[0]}">${mark(x)[1]} ${esc(x.short)}</span>`).join('') : '';
   document.getElementById('whyList').innerHTML = w.map((x) => `<li class="${mark(x)[0]}"><i>${mark(x)[1]}</i>${esc(x.text)}</li>`).join('') +
     (z && z.buy ? `<li class="price"><i>₩</i>${isMa5
       ? `1차 ${fmt.won(z.buy.buy1)}원은 오늘의 5일선 값, 3차 ${fmt.won(z.buy.buy2)}원은 5일선보다 1.5% 아래, 2차는 그 가운데예요. 손절가 ${fmt.won(z.buy.stop)}원은 5일선보다 3% 아래예요.`
@@ -479,7 +479,7 @@ for (const [id, key, ls] of [['optMa', 'ma', 'pb.optMa'], ['optZone', 'zone', 'p
 document.getElementById('btnPrev').onclick = () => go(-1);
 document.getElementById('btnNext').onclick = () => go(1);
 document.addEventListener('keydown', (e) => {
-  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog[open]')) return;
   const tag = (e.target && e.target.tagName) || '';
   if (tag === 'INPUT' || tag === 'TEXTAREA') {
     if (e.key === 'Escape') e.target.blur();
