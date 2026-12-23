@@ -13,14 +13,15 @@
   <header class="bar">
     <h1>눌림목 검색기</h1>
     <button id="btnJump" class="ghost small" title="종목코드로 차트 바로 열기">종목 차트</button>
+    <button class="icon help-btn" data-help="start" title="도움말" aria-label="도움말">?</button>
     <button id="btnTheme" class="icon" title="밝은/어두운 화면" aria-label="테마 바꾸기">☀</button>
     <button id="btnSettings" class="icon" title="설정" aria-label="설정">⚙</button>
   </header>
 
   <main class="wrap">
     <nav class="modes" aria-label="검색기 고르기">
-      <button type="button" data-mode="pb">눌림목<small>급등 뒤 조정</small></button>
-      <button type="button" data-mode="ma5">5일선 지지<small>5일선 타고 오르는 중</small></button>
+      <button type="button" data-mode="pb">눌림목<small>크게 오른 뒤 쉬는 중</small></button>
+      <button type="button" data-mode="ma5">5일선 지지<small>천천히 오르는 중</small></button>
     </nav>
     <section id="daily" class="panel daily" hidden></section>
     <details id="condBox" class="panel cond-box" open>
@@ -30,6 +31,13 @@
       </summary>
       <form id="form" class="cond-form">
         <div id="presets" class="presets" aria-label="조건 프리셋"></div>
+        <p id="condText" class="cond-text"></p>
+        <div class="actions">
+          <button type="button" id="btnCancel" class="ghost" hidden>취소</button>
+          <button type="submit" id="btnSearch" class="primary">눌림목 조회</button>
+        </div>
+        <details id="condMore" class="sub-cond">
+        <summary>세부 조건 직접 바꾸기</summary>
         <div class="grid day-row">
           <label>
             <span class="label-row">기준일
@@ -43,59 +51,57 @@
         </div>
         <fieldset data-mode-box="pb">
         <div class="grid">
-          <label>급등 기준 %<input type="number" name="surge_pct" step="0.5" min="1"></label>
-          <label>탐색 거래일<input type="number" name="days" min="1" max="20"></label>
-          <label>고가 대비 하락 최소 %<input type="number" name="drop_min" step="0.5" min="0"></label>
-          <label>고가 대비 하락 최대 %<input type="number" name="drop_max" step="0.5" min="0"></label>
-          <label>급등 뒤 최소 경과일<input type="number" name="min_days_after" min="0"></label>
-          <label>급등 뒤 최대 경과일<input type="number" name="max_days_after" min="0" title="0 = 제한 없음"></label>
+          <label><span data-q="surge">급등 기준 %</span><input type="number" name="surge_pct" step="0.5" min="1"></label>
+          <label>급등을 찾을 기간 (거래일)<input type="number" name="days" min="1" max="20"></label>
+          <label><span data-q="drop">고점에서 하락 최소 %</span><input type="number" name="drop_min" step="0.5" min="0"></label>
+          <label><span data-q="drop">고점에서 하락 최대 %</span><input type="number" name="drop_max" step="0.5" min="0"></label>
+          <label><span data-q="after">급등 뒤 최소 경과일</span><input type="number" name="min_days_after" min="0"></label>
+          <label><span data-q="after">급등 뒤 최대 경과일</span><input type="number" name="max_days_after" min="0" title="0 = 제한 없음"></label>
         </div>
         <details class="sub-cond">
           <summary>거래량 · OBV 조건</summary>
           <div class="grid">
-            <label>급등일 거래량 배수 ≥<input type="number" name="vol_mult" step="0.1" min="0" title="0 = 안 봄"></label>
-            <label>조정 거래량 비율 ≤<input type="number" name="vol_dry" step="0.05" min="0" title="급등일 대비, 0 = 안 봄"></label>
-            <label>OBV 유지율 ≥<input type="number" name="obv_keep" step="0.05" min="0" max="1" title="0 = 안 봄"></label>
-            <label class="check"><input type="checkbox" name="obv_slope"> OBV 기울기 0 이상</label>
-            <label class="check"><input type="checkbox" name="keep_base"> 급등 전날 종가 위 유지</label>
+            <label><span data-q="volmult">급등일 거래량 (배 이상)</span><input type="number" name="vol_mult" step="0.1" min="0" title="0 = 안 봄"></label>
+            <label><span data-q="voldry">조정 거래량 (비율 이하)</span><input type="number" name="vol_dry" step="0.05" min="0" title="급등일 대비, 0 = 안 봄"></label>
+            <label><span data-q="obvkeep">OBV 유지율 (이상)</span><input type="number" name="obv_keep" step="0.05" min="0" max="1" title="0 = 안 봄"></label>
+            <label class="check"><input type="checkbox" name="obv_slope"><span data-q="obv"> OBV가 꺾이지 않음</span></label>
+            <label class="check"><input type="checkbox" name="keep_base"><span data-q="base"> 급등 전날 종가 위 유지</span></label>
           </div>
         </details>
         </fieldset>
         <fieldset data-mode-box="ma5" hidden disabled>
           <div class="grid">
-            <label>5일선 위 유지 ≥ (거래일)<input type="number" name="hold" min="1" max="15" title="종가가 5일선을 깨지 않은 날이 이어진 수"></label>
-            <label>5일선 상승 ≥ (거래일)<input type="number" name="rise_days" min="0" max="15" title="5일선이 연속으로 올라간 날 수, 0 = 안 봄"></label>
-            <label>5일선과 거리 ≤ %<input type="number" name="gap_max" step="0.5" min="0" title="현재가가 5일선보다 이만큼까지만 위"></label>
-            <label>5일선 터치 ≥ (번)<input type="number" name="touch_min" min="0" max="15" title="지지 기간에 저가가 5일선 근처(1.5% 안)까지 내려온 날 수"></label>
+            <label><span data-q="ma5">5일선 지킨 날 (일 이상)</span><input type="number" name="hold" min="1" max="15" title="종가가 5일선을 깨지 않은 날이 이어진 수"></label>
+            <label>5일선 오른 날 (일 이상)<input type="number" name="rise_days" min="0" max="15" title="5일선이 연속으로 올라간 날 수, 0 = 안 봄"></label>
+            <label>5일선과 거리 (% 이하)<input type="number" name="gap_max" step="0.5" min="0" title="현재가가 5일선보다 이만큼까지만 위"></label>
+            <label><span data-q="touch">5일선 터치 (번 이상)</span><input type="number" name="touch_min" min="0" max="15" title="지지 기간에 저가가 5일선 근처(1.5% 안)까지 내려온 날 수"></label>
           </div>
           <details class="sub-cond">
             <summary>거래량 · OBV · 급등 제외 조건</summary>
             <div class="grid">
-              <label>하루 상승률 &lt; %<input type="number" name="max_day" step="0.5" min="0" title="지지 기간에 하루라도 이만큼 오른 종목은 뺌 (이미 급등), 0 = 안 봄"></label>
-              <label>5일 평균 거래대금 ≥ (억원)<input type="number" name="value_min" step="1" min="0" title="0 = 안 봄"></label>
-              <label>최근 거래량 비율 ≤<input type="number" name="vol_max" step="0.1" min="0" title="최근 5일 평균 ÷ 그 앞 20일 평균, 0 = 안 봄"></label>
-              <label class="check"><input type="checkbox" name="above_ma20"> 20일선 위</label>
-              <label class="check"><input type="checkbox" name="obv_sig"> OBV 신호선(9일) 위</label>
+              <label>하루 상승률 (% 미만)<input type="number" name="max_day" step="0.5" min="0" title="지지 기간에 하루라도 이만큼 오른 종목은 뺌 (이미 급등), 0 = 안 봄"></label>
+              <label><span data-q="value">하루 거래대금 (억원 이상)</span><input type="number" name="value_min" step="1" min="0" title="0 = 안 봄"></label>
+              <label>최근 거래량 (비율 이하)<input type="number" name="vol_max" step="0.1" min="0" title="최근 5일 평균 ÷ 그 앞 20일 평균, 0 = 안 봄"></label>
+              <label class="check"><input type="checkbox" name="above_ma20"><span data-q="ma5"> 20일선 위</span></label>
+              <label class="check"><input type="checkbox" name="obv_sig"><span data-q="obvsig"> OBV 신호선(9일) 위</span></label>
             </div>
           </details>
         </fieldset>
         <div class="actions">
-          <button type="button" id="btnReset" class="ghost">기본값</button>
-          <button type="button" id="btnCancel" class="ghost" hidden>취소</button>
-          <button type="submit" id="btnSearch" class="primary">눌림목 조회</button>
+          <button type="button" id="btnReset" class="ghost">기본값으로 되돌리기</button>
         </div>
+        </details>
       </form>
-    </details>
-
-    <details id="btBox" class="panel cond-box bt-box">
-      <summary class="cond-head"><span>과거 성적 확인</span><span class="muted cond-sum">지금 조건의 추천이 그 뒤 어떻게 됐는지</span></summary>
-      <div class="bt-ctl">
-        <label>확인할 기간<select id="btSpan"><option value="20">한 달 (20일)</option><option value="40">두 달 (40일)</option></select></label>
-        <label>최대 보유<select id="btHold"><option value="5">5거래일</option><option value="10" selected>10거래일</option><option value="20">20거래일</option></select></label>
-        <button type="button" id="btStop" class="ghost" hidden>멈추기</button>
-        <button type="button" id="btGo" class="primary">확인</button>
-      </div>
-      <div id="btOut"></div>
+      <details id="btBox" class="sub-cond bt-box">
+        <summary>과거 성적 확인 <small>지금 조건으로 골랐다면 어땠을지</small></summary>
+        <div class="bt-ctl">
+          <label>확인할 기간<select id="btSpan"><option value="20">한 달 (20일)</option><option value="40">두 달 (40일)</option></select></label>
+          <label>최대 보유<select id="btHold"><option value="5">5거래일</option><option value="10" selected>10거래일</option><option value="20">20거래일</option></select></label>
+          <button type="button" id="btStop" class="ghost" hidden>멈추기</button>
+          <button type="button" id="btGo" class="primary">확인</button>
+        </div>
+        <div id="btOut"></div>
+      </details>
     </details>
 
     <section id="alerts" class="panel alerts" hidden></section>
@@ -110,7 +116,8 @@
         <button type="button" id="btnFilterClear" class="search-clear" aria-label="검색어 지우기" title="지우기 (Esc)" hidden>×</button>
       </div>
       <select id="sort" aria-label="정렬"></select>
-      <button type="button" id="btnCopy" class="ghost" title="지금 보이는 종목 목록 복사">복사</button>
+      <button type="button" id="btnDetail" class="ghost" aria-pressed="false" title="카드에 숫자를 더 보여 줌">자세히</button>
+      <button type="button" id="btnCopy" class="ghost" title="지금 보이는 종목 목록 복사">목록 복사</button>
       <button type="button" id="btnClearSeen" class="ghost" hidden title="본 종목 표시 지우기">봄 초기화</button>
       <button type="button" id="btnFixAll" class="ghost" hidden>관심종목 등록</button>
     </div>
@@ -143,10 +150,9 @@
       <p id="notifyInfo" class="hint"></p>
       <p id="runInfo" class="hint"></p>
       <button id="btnNotify" type="button" class="ghost small" hidden>알림 시험</button>
+      <button id="btnClearCache" type="button" class="ghost small" title="서버에 저장된 KRX 시세·조회 캐시 지우기">저장된 시세 지우기</button>
       <p id="testMsg" class="hint"></p>
       <div class="actions">
-        <button id="btnClearCache" type="button" class="ghost" title="서버에 저장된 KRX 시세·조회 캐시 지우기">캐시 비우기</button>
-        <span style="flex:1"></span>
         <button value="cancel" class="ghost">닫기</button>
         <button id="btnTest" type="button" class="ghost">연결 확인</button>
         <button id="btnSave" value="save" class="primary">저장</button>
@@ -155,6 +161,7 @@
   </dialog>
 
   <script src="common.js"></script>
+  <script src="help.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

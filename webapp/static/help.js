@@ -1,0 +1,150 @@
+// 도움말 창 (목록·차트 화면 공통). 화면의 data-help 가 붙은 것을 누르면 열림.
+// 열쇠가 HELP_TABS 에 있으면 그 탭, HELP_TERMS 에 있으면 그 용어 하나만 짧게 보여 줌.
+const HELP_PIC = `<svg class="help-pic" viewBox="0 0 320 190" role="img" aria-label="눌림목 예시 그림: 급등한 뒤 고점에서 내려와 매수 구간에 들어온 모습">
+  <rect x="0" y="82" width="262" height="24" class="p-zone"/>
+  <line x1="0" y1="24" x2="262" y2="24" class="p-target"/><line x1="0" y1="140" x2="262" y2="140" class="p-stop"/>
+  <line x1="0" y1="82" x2="262" y2="82" class="p-buy"/><line x1="0" y1="94" x2="262" y2="94" class="p-buy"/><line x1="0" y1="106" x2="262" y2="106" class="p-buy"/>
+  <g class="p-up"><path d="M22 140v14M50 136v12M106 24v44"/><rect x="16" y="144" width="12" height="7"/><rect x="44" y="138" width="12" height="7"/><rect x="100" y="34" width="12" height="30"/></g>
+  <g class="p-surge"><path d="M78 52v90"/><rect x="72" y="58" width="12" height="82"/></g>
+  <g class="p-down"><path d="M134 34v28M162 48v28M190 62v30M218 78v24"/><rect x="128" y="40" width="12" height="18"/><rect x="156" y="54" width="12" height="18"/><rect x="184" y="68" width="12" height="20"/><rect x="212" y="84" width="12" height="13"/></g>
+  <g class="p-txt"><text x="268" y="28">목표</text><text x="268" y="84" class="g">1차</text><text x="268" y="98" class="g">2차</text><text x="268" y="112" class="g">3차</text><text x="268" y="144" class="r">손절</text>
+  <text x="78" y="172" text-anchor="middle">① 급등</text><text x="176" y="172" text-anchor="middle">② 쉬면서 내려옴</text><text x="106" y="16" text-anchor="middle">고점</text><text x="236" y="126" text-anchor="middle" class="g">③ 여기서 삼</text></g>
+</svg>`;
+
+const HELP_TABS = {
+  start: ['시작하기', `
+    <p>이 앱은 <b>크게 오른 뒤 잠시 쉬는 종목(눌림목)</b>을 찾아, 어디서 나눠 사고 어디서 팔지 가격까지 계산해 줘요.</p>
+    ${HELP_PIC}
+    <h3>3단계로 쓰기</h3>
+    <ol>
+      <li><b>조회</b>를 눌러요. 조건은 그대로 둬도 돼요.</li>
+      <li>맨 위 <b>1순위</b>부터 봐요. <span class="bstat zone">매수 구간</span>이면 지금 살 만한 가격대, <span class="bstat wait">기다리기</span>면 아직 더 내려와야 해요.</li>
+      <li>카드를 눌러 <b>차트</b>를 확인하고, 마음에 들면 <b>☆ 찜</b>해 두세요.</li>
+    </ol>
+    <h3>검색기 두 가지</h3>
+    <ul>
+      <li><b>눌림목</b>: 이미 크게 오른 뒤, 거래가 줄면서 내려온 종목</li>
+      <li><b>5일선 지지</b>: 아직 크게 오르기 전, 5일 평균 가격 위에서 천천히 오르는 종목</li>
+    </ul>
+    <p class="hint">계산으로 고른 참고 자료예요. 수익을 보장하지 않으니 투자 판단은 직접 하세요.</p>`],
+  card: ['목록 보기', `
+    <h3>색깔 표시</h3>
+    <dl>
+      <dt><span class="bstat zone">매수 구간</span></dt><dd>지금 가격이 매수가 근처예요.</dd>
+      <dt><span class="bstat wait">기다리기</span></dt><dd>1차 매수가까지 적힌 %만큼 더 내려와야 해요.</dd>
+      <dt><span class="bstat deep">주의</span></dt><dd>3차 매수가보다 더 내려와 손절가에 가까워요.</dd>
+      <dt><span class="bstat broken">근거 깨짐</span></dt><dd>손절가 아래로 내려갔거나 받쳐 주던 5일선이 무너졌어요. 새로 사지 않는 자리예요.</dd>
+    </dl>
+    <h3>순위와 점수</h3>
+    <p>점수가 높은 순서예요. 점수는 가격 위치, 거래량, OBV 등을 합쳐 100점 만점으로 매겨요. 1순위라도 <b>기다리기</b>일 수 있으니 색깔 표시를 함께 보세요.</p>
+    <h3>버튼</h3>
+    <dl>
+      <dt>☆</dt><dd>찜. 앱을 열 때마다 찜한 종목이 매수가에 왔는지 위에 알려 줘요.</dd>
+      <dt>📤 매수가 복사</dt><dd>1차·2차·3차 매수가를 복사해요. 휴대폰에서는 공유 창도 열려요.</dd>
+      <dt>자세히</dt><dd>급등일, 거래량 같은 숫자와 KOSPI·KOSDAQ 나눠 보기, 목록 복사 버튼을 보여 줘요. 한 번 더 누르면 간단한 화면이에요.</dd>
+      <dt>과거 성적 확인</dt><dd>조회 조건 안에 있어요. 지금 조건으로 골랐던 종목이 그 뒤 올랐는지 내렸는지 세어 봐요.</dd>
+    </dl>`],
+  chart: ['차트 보기', `
+    ${HELP_PIC}
+    <h3>위에서부터</h3>
+    <dl>
+      <dt>맨 위 두 줄</dt><dd>지금 판단과 매수가, 그 이유예요. 누르면 쉬운 설명이 펼쳐져요. ✓ 좋음, ✗ 부족함, … 더 지켜봐야 함.</dd>
+      <dt>캔들</dt><dd>하루 가격이에요. <b class="up">빨강</b>은 오른 날, <b class="down">파랑</b>은 내린 날, <b class="surge">주황</b>은 급등한 날이에요.</dd>
+      <dt>초록 띠</dt><dd>매수 구간이에요. 위에서부터 1차·2차·3차 매수가예요.</dd>
+      <dt>빨간 점선</dt><dd>손절가예요.</dd>
+      <dt>거래량</dt><dd>급등한 날 크게 늘고, 내려오는 동안 줄어드는 모양이 좋아요.</dd>
+      <dt>OBV (보라 선)</dt><dd>가격은 내려와도 이 선이 크게 꺾이지 않으면 좋아요.</dd>
+    </dl>
+    <h3>움직이기</h3>
+    <ul>
+      <li>차트를 손가락으로 짚으면 그날 가격이 위에 나와요.</li>
+      <li>‹ › 를 누르거나 맨 위 줄을 좌우로 밀면 이전·다음 종목이에요.</li>
+      <li>35일·3M·6M·1Y 로 보는 기간을 바꿔요 (M은 달, Y는 해).</li>
+      <li>펼친 화면에서 가격을 누르면 그 가격이 복사돼요.</li>
+    </ul>`],
+  terms: ['용어 풀이', ''],
+  faq: ['안 될 때', `
+    <details><summary>종목이 하나도 안 나와요</summary><p>조건에 맞는 종목이 없는 날이에요. <b>넓게 보기</b>로 바꿔 다시 조회해 보세요. 종목이 늘어나는 대신 조건은 느슨해져요.</p></details>
+    <details><summary>조회가 오래 걸려요</summary><p>처음 조회할 때는 전체 종목 시세를 새로 받아서 오래 걸려요. 곧이어 다시 조회하면 빨라요. 5일선 지지는 30일치를 받아서 더 걸려요.</p></details>
+    <details><summary>'장중 잠정'이 뭐예요?</summary><p>장이 끝나기 전이라 오늘 가격과 거래량이 계속 바뀐다는 뜻이에요. 장이 끝난 뒤 다시 조회하면 결과가 달라질 수 있어요.</p></details>
+    <details><summary>매일 직접 조회해야 하나요?</summary><p>평일 오후 4시 30분쯤 서버가 기본 조건으로 한 번 조회해 둬요. 앱을 열어 <b>장 마감 결과</b> 옆 <b>보기</b>를 누르면 돼요.</p></details>
+    <details><summary>찜 알림은 언제 확인하나요?</summary><p>앱을 열 때 확인하고, 평일 장중에 화면을 켜 두면 10분마다 다시 확인해요.</p></details>
+    <details><summary>목록에 없는 종목도 볼 수 있나요?</summary><p>맨 위 <b>종목 차트</b>를 누르고 6자리 종목코드를 넣으세요. 예를 들어 삼성전자는 005930이에요.</p></details>
+    <details><summary>조건을 바꿨더니 이상해졌어요</summary><p>조회 조건의 <b>세부 조건 직접 바꾸기</b>를 펴고 <b>기본값</b>을 누르면 처음 조건으로 돌아가요.</p></details>
+    <details><summary>'토큰'이나 '서버' 오류가 나와요</summary><p>인터넷 연결을 먼저 확인하고, ⚙ 설정에서 <b>연결 확인</b>을 눌러 보세요. 토큰은 내 서버에 들어가는 비밀번호예요.</p></details>
+    <details><summary>글자가 어두워서 안 보여요</summary><p>맨 위 ☀ 를 누르면 밝은 화면으로 바뀌어요.</p></details>`],
+};
+
+// 용어: [이름, 설명]. 순서대로 '용어 풀이' 탭에 나옴
+const HELP_TERMS = {
+  pullback: ['눌림목', '크게 오른 주식이 잠시 쉬면서 내려온 자리예요. 다시 오르기 전에 조금 싸게 살 기회로 봐요. 다시 오르지 않고 계속 내려가는 경우도 있어요.'],
+  surge: ['급등', '하루에 크게 오른 것이에요. 기본 조건은 하루 15% 이상이에요. 숫자를 올리면 더 세게 오른 종목만 나와요.'],
+  drop: ['고점에서 하락 (고가 대비)', '급등 뒤 가장 높았던 가격에서 지금까지 내려온 폭이에요. 너무 적으면 아직 비싸고, 너무 크면 힘이 빠진 것으로 봐요.'],
+  after: ['경과일', '급등한 날부터 지난 거래일 수예요. 주말과 쉬는 날은 세지 않아요. 최대를 0으로 두면 제한이 없어요.'],
+  split: ['1차·2차·3차 매수가', '한 번에 다 사지 않고 세 번에 나눠 사는 가격이에요. 눌림목은 급등으로 오른 폭의 38%쯤 내려온 값이 1차, 절반 내려온 값이 3차, 그 가운데가 2차예요. 5일선 지지는 5일선이 1차, 5일선보다 1.5% 아래가 3차예요.'],
+  stop: ['손절가', '손해가 더 커지기 전에 파는 가격이에요. 눌림목은 급등 전날 종가, 5일선 지지는 5일선보다 3% 아래예요.'],
+  target: ['목표가', '이익을 보고 팔 가격이에요. 눌림목은 급등 뒤 최고가예요. 5일선 지지는 최근 20일 최고가이고, 그 값이 너무 가까우면 1차 매수가보다 10% 위예요.'],
+  rr: ['손익비', '지금 사서 목표가에 팔 때의 이익을, 손절가에 팔 때의 손해로 나눈 값이에요. 1:2면 이익이 손해의 2배예요. 1보다 작으면 얻을 것보다 잃을 것이 커요.'],
+  why: ['매수 근거', '좋은 눌림목(또는 5일선 지지)의 조건을 몇 개나 갖췄는지 센 거예요. 5/6이면 6개 가운데 5개가 맞아요. 누르면 하나씩 설명이 나와요.'],
+  volume: ['거래량', '그날 사고판 주식 수예요. 급등한 날 많을수록 관심이 컸다는 뜻이에요.'],
+  volmult: ['급등일 거래량 배수', '급등한 날 거래량이 평소의 몇 배인지예요. 3이면 평소의 3배 이상인 종목만 나와요. 0이면 보지 않아요.'],
+  voldry: ['조정 거래량', '내려오는 동안의 하루 평균 거래량이 급등일의 얼마인지예요. 0.4면 40% 이하인 종목만 나와요. 적을수록 급하게 파는 사람이 적다고 봐요. 0이면 보지 않아요.'],
+  obv: ['OBV', '오른 날 거래량은 더하고 내린 날 거래량은 빼서 쌓은 선이에요. 가격이 내려와도 이 선이 버티면 산 사람들이 아직 들고 있다고 짐작해요. 실제 누가 샀는지 보여 주는 값은 아니에요.'],
+  obvkeep: ['OBV 유지율', '급등 때 쌓인 OBV가 지금 얼마나 남았는지예요. 0.9면 90% 이상 남은 종목만 나와요. 0이면 보지 않아요.'],
+  obvsig: ['OBV 신호선', 'OBV의 9일 평균이에요. OBV가 이 선보다 위면 최근 사는 힘이 조금 더 세다고 봐요.'],
+  base: ['급등 전날 종가', '급등하기 바로 전날의 마지막 가격이에요. 이보다 내려가면 오른 만큼을 다 잃은 거라 눌림목으로 보지 않아요.'],
+  ma5: ['5일선', '최근 5거래일 종가의 평균을 이은 선이에요. 값이 이 선 위에 머물면 짧은 흐름이 좋다고 봐요. 20일선은 약 한 달, 60일선은 약 석 달 평균이에요.'],
+  touch: ['5일선 터치', '하루 중 가격이 5일선 가까이(1.5% 안) 내려온 날이에요. 그러고도 종가가 선을 지켰다면 받쳐 주는 힘이 있다고 봐요.'],
+  value: ['거래대금', '하루 동안 사고판 금액이에요. 너무 적으면 원하는 가격에 사고팔기 어려워요.'],
+  day: ['기준일', '어느 날 시세로 찾을지예요. 비워 두면 가장 최근 거래일이에요.'],
+};
+
+const Help = {
+  dlg: null,
+  build() {
+    const d = document.createElement('dialog');
+    d.className = 'help';
+    d.setAttribute('aria-labelledby', 'helpTitle');
+    d.innerHTML = '<div class="help-head"><h2 id="helpTitle"></h2><button type="button" class="icon" data-help-close aria-label="도움말 닫기">✕</button></div>' +
+      `<nav class="help-tabs" aria-label="도움말 목차">${Object.entries(HELP_TABS).map(([k, [t]]) => `<button type="button" class="chip" data-help="${k}">${t}</button>`).join('')}</nav>` +
+      '<div class="help-body" tabindex="-1"></div>';
+    d.addEventListener('click', (e) => { if (e.target === d || e.target.closest('[data-help-close]')) d.close(); });
+    document.body.appendChild(d);
+    this.dlg = d;
+  },
+  open(key) {
+    if (!this.dlg) this.build();
+    const d = this.dlg, body = d.querySelector('.help-body');
+    const term = HELP_TERMS[key];
+    const tab = term ? '' : HELP_TABS[key] ? key : 'start';
+    d.classList.toggle('one', !!term);
+    d.querySelector('#helpTitle').textContent = term ? term[0] : '도움말';
+    body.innerHTML = term ? `<p>${term[1]}</p><button type="button" class="ghost small" data-help="terms">다른 용어 보기</button>`
+      : tab === 'terms' ? `<dl>${Object.values(HELP_TERMS).map(([t, s]) => `<dt>${t}</dt><dd>${s}</dd>`).join('')}</dl>` : HELP_TABS[tab][1];
+    d.querySelectorAll('.help-tabs button').forEach((b) => {
+      b.classList.toggle('on', b.dataset.help === tab);
+      if (b.dataset.help === tab) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current');
+    });
+    if (!d.open) d.showModal();
+    body.scrollTop = 0;
+    const on = d.querySelector('.help-tabs .on');
+    if (on) on.scrollIntoView({ block: 'nearest', inline: 'center' });
+  },
+};
+
+// 화면 글 안에 넣는 작은 ? (label·summary 안에서도 되게 button 이 아닌 span)
+function helpMark(key) {
+  return `<span class="q" role="button" tabindex="0" data-help="${key}" aria-label="${HELP_TERMS[key][0]} 설명">?</span>`;
+}
+document.querySelectorAll('[data-q]').forEach((el) => el.insertAdjacentHTML('beforeend', helpMark(el.dataset.q)));
+
+// 접기·카드 누르기보다 먼저 받아서, ? 를 눌렀을 때 뒤의 것이 같이 눌리지 않게
+function onHelp(e) {
+  const b = e.target.closest && e.target.closest('[data-help]');
+  if (!b || (e.type === 'keydown' && (b.tagName === 'BUTTON' || (e.key !== 'Enter' && e.key !== ' ')))) return;
+  e.preventDefault();
+  e.stopPropagation();
+  Help.open(b.dataset.help);
+}
+document.addEventListener('click', onHelp, true);
+document.addEventListener('keydown', onHelp, true);
