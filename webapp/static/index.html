@@ -12,13 +12,23 @@
 <body>
   <header class="bar">
     <h1>눌림목 검색기</h1>
-    <button id="btnJump" class="ghost small" title="종목코드로 차트 바로 열기">종목 차트</button>
     <button class="icon help-btn" data-help="start" title="도움말" aria-label="도움말">?</button>
     <button id="btnTheme" class="icon" title="밝은/어두운 화면" aria-label="테마 바꾸기">☀</button>
     <button id="btnSettings" class="icon" title="설정" aria-label="설정">⚙</button>
   </header>
 
   <main class="wrap">
+    <section class="panel check" aria-label="종목 직접 확인">
+      <form id="checkForm" class="check-form">
+        <label for="checkQ">내 종목 확인 <small>눌림목인지, 5일선 지지인지 바로 알려 줘요</small></label>
+        <div class="check-row">
+          <input id="checkQ" type="text" placeholder="종목명 또는 코드 (예: 삼성전자)" maxlength="40" autocomplete="off" enterkeyhint="search">
+          <button type="submit" id="btnCheck" class="primary">확인</button>
+        </div>
+      </form>
+      <div id="checkRecent" class="check-recent" hidden></div>
+      <div id="checkOut" aria-live="polite"></div>
+    </section>
     <nav class="modes" aria-label="검색기 고르기">
       <button type="button" data-mode="pb">눌림목<small>크게 오른 뒤 쉬는 중</small></button>
       <button type="button" data-mode="ma5">5일선 지지<small>천천히 오르는 중</small></button>
@@ -126,20 +136,6 @@
   </main>
 
   <button type="button" id="btnTop" class="to-top" aria-label="맨 위로" title="맨 위로" hidden>↑</button>
-
-  <dialog id="dlgJump">
-    <form method="dialog" class="panel" id="jumpForm">
-      <h2>종목 차트 바로 열기</h2>
-      <label>종목코드 (6자리)
-        <input name="code" placeholder="예: 005930" maxlength="6" autocomplete="off" inputmode="numeric">
-      </label>
-      <p class="hint">조회 결과에 없는 종목도 6자리 코드를 넣으면 캔들·거래량·OBV·추천 매수가를 바로 볼 수 있습니다.</p>
-      <div class="actions">
-        <button value="cancel" class="ghost">닫기</button>
-        <button type="submit" value="go" class="primary">차트 열기</button>
-      </div>
-    </form>
-  </dialog>
 
   <dialog id="dlgSettings">
     <form method="dialog" class="panel">

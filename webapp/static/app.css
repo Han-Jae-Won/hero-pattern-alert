@@ -29,6 +29,37 @@ button, input { font: inherit; color: inherit; }
 .cond-form { margin-top: 10px; }
 .cond-form fieldset { border: 0; margin: 10px 0 0; padding: 0; min-width: 0; }
 
+/* 내 종목 확인 */
+.check { margin-bottom: 10px; }
+.check-form label { display: block; margin-bottom: 6px; font-size: 14px; font-weight: 600; color: var(--text); }
+.check-form label small { font-weight: 400; color: var(--muted); }
+.check-row { display: flex; gap: 8px; }
+.check-row input { flex: 1; min-width: 0; }
+.check-row button { flex: none; }
+.check-recent { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 12px; overflow-x: auto; scrollbar-width: none; }
+.check-recent > * { flex: none; }
+.check-msg { margin: 10px 0 6px; }
+.check-cand { display: grid; gap: 6px; }
+.check-cand button { text-align: left; }
+.check-top { display: flex; align-items: center; gap: 8px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+.check-top .name { font-size: 17px; font-weight: 700; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.check-top .muted { flex: 1; font-size: 12px; white-space: nowrap; }
+.check-top + .check-msg { margin-top: 2px; }
+.check-blocks { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 10px; margin-top: 8px; align-items: start; }
+.check-block { border: 1px solid var(--line2); border-radius: 10px; padding: 10px 12px; }
+.check-block.yes { border-color: rgba(34,197,94,.6); background: rgba(34,197,94,.07); }
+.check-head { display: grid; gap: 2px; }
+.check-head b { font-size: 15px; }
+.check-block.yes .check-head span { color: var(--c-green); } .check-block.warn .check-head span { color: var(--c-yellow); }
+.check-block.no .check-head span { color: var(--text2); }
+.check-buy { margin-top: 8px; }
+.check-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; font-size: 13px; }
+.check-list li { display: flex; gap: 8px; }
+.check-list i { font-style: normal; font-weight: 700; }
+.check-list .ok i { color: var(--c-green); } .check-list .no i { color: var(--c-red); }
+.check-list small { white-space: nowrap; }
+.check-block > button { margin-top: 10px; }
+
 /* 검색기 고르기 (눌림목 · 5일선 지지) */
 .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 10px; }
 .modes button { display: flex; flex-direction: column; align-items: center; min-height: 48px; padding: 6px 8px; cursor: pointer;
