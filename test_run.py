@@ -59,6 +59,10 @@ def items_for_test(cfg: dict, codes: str | None, source: str | None = None,
         fx = stock_db.fixed_items(cfg)
         print(f"  관심종목 {len(fx)}개")
         out += [it for it in fx if it[0] not in {c for c, _ in out}]
+    if "star" in src:
+        st = stock_db.star_items(cfg)
+        print(f"  검색기 찜 {len(st)}개")
+        out += [it for it in st if it[0] not in {c for c, _ in out}]
     if "condition" in src:
         import condition_list
         import win

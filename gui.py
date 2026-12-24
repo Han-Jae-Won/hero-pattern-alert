@@ -59,7 +59,8 @@ def _python_exe() -> str:
 PY = _python_exe()
 
 SRC_CHOICES = ["condition", "watchlist", "both", "db", "fixed", "db,fixed",
-               "condition,db", "condition,fixed", "condition,db,fixed"]   # 종목 출처 고르기
+               "condition,db", "condition,fixed", "condition,db,fixed", "star", "condition,star", "fixed,star",
+               "condition,fixed,star", "condition,db,fixed,star"]   # 종목 출처 고르기
 TEST_SRC_CFG = "설정대로"        # 시험 탭 종목 출처: config 의 test_stock_source 를 따름
 TASK_ALERT = "HeroPatternAlert"
 TASK_CHECK = "HeroPatternAlert_Check"
@@ -68,7 +69,7 @@ TASK_GUI = "HeroPatternGUI"
 
 # 설정 탭: 이름 → (종류, 설명, 고를 값)
 SETTINGS = [
-    ("stock_source", "choice", "운영 종목 출처 (db = 종목 DB 등록 종목, fixed = 관심종목)",
+    ("stock_source", "choice", "운영 종목 출처 (db = 종목 DB 등록 종목, fixed = 관심종목, star = 검색기 찜)",
      SRC_CHOICES),
     ("test_stock_source", "choice", "시험 종목 출처 (빈칸 = 운영과 같음)",
      [""] + SRC_CHOICES),
@@ -77,6 +78,8 @@ SETTINGS = [
     ("condition.use_second", "bool", "모자라면 두 번째 조건식으로 채움", None),
     ("condition.read_time", "time", "조건검색 읽는 시각 (HH:MM)", None),
     ("alert.end_time", "time", "알림 끝내는 시각 (HH:MM, 비우면 장 마감까지)", None),
+    ("alert.follow_after_end", "bool", "끝내는 시각 뒤에도 잡힌 패턴은 끝까지", None),
+    ("stars.token", "str", "검색기 토큰 (출처 star = ★ 찜)", None),
     ("notify.channels", "list", "알림 채널 (쉼표로: slack,discord,kakao)", None),
     ("surge_max_pct", "num", "알림 중단 상승률 %", None),
     ("surge_bars", "int", "패턴 뒤 알림 봉 수", None),
@@ -942,6 +945,8 @@ class App:
                    ).pack(side=tk.LEFT, padx=4)
         ttk.Button(bar, text="알림 뒤 성적", command=lambda: self.run_job("알림 뒤 성적", "alert_results.py")
                    ).pack(side=tk.LEFT, padx=4)
+        ttk.Button(bar, text="탈락 종목과 비교", command=lambda: self.run_job("탈락 종목과 비교", "missed_results.py")
+                   ).pack(side=tk.LEFT, padx=4)
         ttk.Button(bar, text="시험 알림 DB (오늘)", command=lambda: self.run_job("시험 알림 DB", "alert_db.py", ["--test"])
                    ).pack(side=tk.LEFT, padx=4)
         ttk.Button(bar, text="오늘 캡처 폴더", command=self.open_today).pack(side=tk.LEFT, padx=4)
@@ -1345,7 +1350,7 @@ class App:
         self.s_mf.configure(text=f"이 날짜의 판정 종목 (출처 db) — {len(rows)}건")
         self.s_ff.configure(text=f"관심종목 (날짜와 관계없이 매일, 출처 fixed) — {len(fixed)}건")
         run_s, test_s = str(cfg.get("stock_source", "condition")), sdb.test_source(cfg)
-        use = bool((sdb.source_set(run_s) | sdb.source_set(test_s)) & {"db", "fixed"})
+        use = bool((sdb.source_set(run_s) | sdb.source_set(test_s)) & {"db", "fixed", "star"})
         self.s_src.configure(text=f"{d}: {len(rows)}종목, 관심종목 {len(fixed)}개.  종목 출처: 운영 = {run_s}, 시험 = {test_s}"
                              + ("" if use else "  (쓰려면 설정 탭에서 운영/시험 종목 출처에 db 또는 fixed(관심종목) 를)"),
                              foreground="#555" if use else "#b35900")
@@ -1647,7 +1652,8 @@ class App:
             messagebox.showerror("설정", f"저장 실패, 되돌렸습니다: {e}")
             return
         for key, _, old, new in changes:
-            self.out(f"설정 {key}: {old or '(없음)'} → {new}\n", "star")
+            shown = f"{old or '(없음)'} → {new}" if not key.endswith("token") else "바꿈"      # 토큰은 로그에 안 남김
+            self.out(f"설정 {key}: {shown}\n", "star")
         self.load_settings()
         if read_pid("alert.pid") and messagebox.askyesno("설정 저장", "알림 프로그램이 돌고 있습니다.\n새 설정으로 재시작할까요?"):
             self.restart_alert()
@@ -1709,6 +1715,8 @@ class App:
             ("명령봇 실행 (새 창)", lambda: self.console("discord_bot.bat")),
             ("명령봇 중지", self.stop_bot),
             ("라벨링 도구", lambda: self.run_job("라벨링 도구", "label_tool.py")),
+            ("슬랙 채점 모으기", lambda: self.run_job("슬랙 채점 모으기", "slack_labels.py")),
+            ("검색기 찜 확인", lambda: self.run_job("검색기 찜 확인", "star_items.py")),
             ("모델 학습", lambda: self.run_job("모델 학습", "train.py")),
             ("임계값 계산", lambda: self.run_job("임계값 계산", "find_threshold.py")),
             ("현재가 읽기 시험…", lambda: self.pick_and_run("현재가 읽기", "price_ocr.py")),

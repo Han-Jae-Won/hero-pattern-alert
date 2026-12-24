@@ -132,11 +132,20 @@ def test_simulate(bars, result, ret, fills):
     assert (r["result"], r["ret"], r["fills"]) == (result, ret, fills)
 
 
-def test_backtest_day(market):
+def test_backtest_day(market, monkeypatch):
+    days = [f"2026-12-{d}" for d in (15, 16, 17, 18, 21, 22)]
+    monkeypatch.setattr(core, "_naver_daily", lambda code, count: [
+        dict(time=d, open=c, high=c, low=c, close=c, volume=1) for d, c in zip(days, (100, 101, 102, 104, 105, 106))]
+        if code == "KOSPI" else [])
     after = [11000, 11300, 12100, 12200, 12300]
     fill(market, PB_CLOSE + after, [100] * 13 + [1000, 300, 20] + [100] * 5)
     r = backtest.run_day({}, "pb", "2026-12-15", 5, {"obv_keep": 0, "obv_slope": False})
     assert [(x["code"], x["result"]) for x in r["items"]] == [("000001", "target")]
+    x = r["items"][0]
+    assert (x["days"], x["mkt"]) == (3, 4.0) and "first" not in x           # 15일 종가 100 → 18일 104
+    raw = backtest.simulate(core.buy_plan(10000, 12000, 11300), [bar(11300, 11300, 11000, 11000), bar(11000, 11300, 11000, 11300),
+                                                                 bar(11300, 12100, 11300, 12100)])
+    assert x["ret"] == round(raw["ret"] - backtest.COST, 1)
     assert backtest.run_day({}, "pb", "2026-12-13", 5, {})["holiday"]
     assert backtest.run_day({}, "pb", "2026-12-18", 5, {})["too_recent"]
 

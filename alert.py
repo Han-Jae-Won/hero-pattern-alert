@@ -29,9 +29,11 @@ from PIL import Image
 import alert_results
 import labels_io as L
 import market_days
+import missed_results
 import pattern_model as M
 import predict as P
 import price_ocr
+import slack_labels
 from capture import load_config, load_watchlist, next_run, parse_hm, run_round, safe
 from alert_db import AlertDB
 import stock_db
@@ -221,6 +223,7 @@ class Alerter:
         self.kakao = (Kakao(cfg, self.root / "kakao_token.json")
                       if (not dry_run and "kakao" in self.channels) else None)
         self.discord = Discord.from_config(cfg) if (not dry_run and "discord" in self.channels) else None
+        self.hint = "\n_" + slack_labels.HINT + "_" if slack_labels.enabled(cfg) else ""
         self.send_image = (cfg.get("slack") or {}).get("send_image", True) is not False
         dbc = cfg.get("db") or {}
         self.db = (AlertDB(BASE / str(dbc.get("path") or "captures/alerts.db"))
@@ -250,7 +253,7 @@ class Alerter:
         done, errs = [], []
         if self.slack:
             try:
-                done.append("Slack " + self.slack.send(text, image if self.send_image else None))
+                done.append("Slack " + self.slack.send(text + (self.hint if code else ""), image if self.send_image else None))
             except SlackError as e:
                 errs.append(f"Slack: {e}")
         if self.kakao:
@@ -283,8 +286,21 @@ class Alerter:
         except NotifyError as e:
             log.error("알림 전송 실패: %s", e)
 
-    def process(self, rows: list[dict]) -> int:
-        """캡처 행들을 판정하고 ★ 이면 Slack 으로 보낸다. 보낸 개수를 돌려준다."""
+    def open_patterns(self, day: str, bar: str) -> list[tuple[str, str]]:
+        """오늘 알린 패턴 중 bar 봉에 아직 6봉째가 지나지 않은 종목 (끝내는 시각 뒤에 이어서 볼 것)."""
+        last, step = int(self.cfg.get("surge_bars") or 6), int(self.cfg.get("bar_minutes", 10))
+        out = []
+        for code, ents in (self.sent.data.get(day) or {}).items():
+            if code == "_notes":
+                continue
+            left = [e for e in ents if e.get("pattern") and (_mins(bar) - _mins(e["pattern"])) // step < last]
+            if left:
+                out.append((code, next((e["name"] for e in ents if e.get("name")), "")))
+        return out
+
+    def process(self, rows: list[dict], known_only: bool = False) -> int:
+        """캡처 행들을 판정하고 ★ 이면 Slack 으로 보낸다. 보낸 개수를 돌려준다.
+        known_only: 이미 알린 패턴만 이어서 알리고 새 패턴은 알리지 않음."""
         if not rows:
             return 0
         run_at = dt.datetime.now().isoformat(timespec="seconds")
@@ -325,6 +341,9 @@ class Alerter:
                     if max(int(e.get("bar_no", 1)) for e in same) >= n:
                         log.info("★ %s %d봉째 → 이미 보냄, 건너뜀", label, n)
                         continue
+                elif known_only:
+                    log.info("★ %s 새 패턴(%s) → 끝내는 시각이 지나 건너뜀", label, pt)
+                    continue
                 else:
                     pats = {e.get("pattern", "") for e in ents}
                     if len(pats) >= self.max_per_day:
@@ -476,7 +495,8 @@ def _condition_items(cfg: dict) -> list[tuple[str, str]]:
 def current_items(cfg: dict) -> list[tuple[str, str]]:
     """stock_source 에 따라 이번 바퀴 종목 목록.
     watchlist = watchlist.txt / condition = 영웅문 [0150] 조건검색 결과 / both = 둘 합침
-    db = 종목 DB 에 오늘 날짜로 등록한 종목 / fixed = 관심종목(날짜 무관) (stock_db.py, 제어판 '종목 DB' 탭).
+    db = 종목 DB 에 오늘 날짜로 등록한 종목 / fixed = 관심종목(날짜 무관) (stock_db.py, 제어판 '종목 DB' 탭)
+    star = 눌림목 검색기에서 ★ 찜한 종목 (star_items.py).
     'condition,db,fixed' 처럼 합칠 수 있음."""
     src = source_set(cfg.get("stock_source", "condition"))
     wl = load_watchlist(BASE / cfg["watchlist_file"]) if "watchlist" in src else []
@@ -588,16 +608,19 @@ def main(argv=None):
                 log.info("조건검색 읽는 시각(%s)이 지나 지금 바로 다시 읽습니다", rt.strftime("%H:%M"))
         items = current_items(cfg)
     if not items:
-        if src & {"condition", "db", "fixed"}:
+        if src & {"condition", "db", "fixed", "star"}:
             log.warning("지금 판정할 종목이 없습니다 (조건검색 결과·종목 DB 등록 없음). 종목이 생기면 그때부터 캡처합니다.")
         else:
             log.error("캡처할 종목이 없습니다. watchlist.txt 를 확인하세요.")
             return 1
     log.info("종목 %d개: %s", len(items), ", ".join(c for c, _ in items))
 
-    def one_round(label=None):
+    def one_round(label=None, only=None):
+        """only: 끝내는 시각 뒤에 이어서 볼 종목 (이미 알린 패턴만 알림)."""
         nonlocal items
-        if not a.codes:
+        if only is not None:
+            items = only
+        elif not a.codes:
             new = current_items(cfg)
             # 조건검색에서 빠졌어도 오늘 알림을 보낸 패턴(6봉째 전)은 계속 따라간다
             day = dt.date.today().isoformat()
@@ -615,7 +638,7 @@ def main(argv=None):
         t0 = dt.datetime.now()
 
         def on_captured(row):           # 종목마다 캡처 직후 바로 판정·알림 (한 바퀴 다 돌 때까지 안 기다림)
-            sent[0] += al.process([row])
+            sent[0] += al.process([row], known_only=only is not None)
 
         ok = run_round(cfg, items, label, collect=rows, on_captured=on_captured)
         al.stats.rounds += 1
@@ -667,6 +690,26 @@ def main(argv=None):
     def end_dt(day):              # 10시에 여는 날은 끝내는 시각도 1시간 뒤로
         return dt.datetime.combine(day, end_t) + market_days.open_delay(day, cfg)
 
+    def extra_results():
+        """탈락한 패턴의 성적과 슬랙 채점. 실패해도 종료 알림은 나간다."""
+        out = ""
+        try:
+            past = missed_results.summary(missed_results.update(root, cfg, limit=30))
+            out += "\n" + past if past else ""
+        except PermissionError:
+            log.warning("missed_results.csv 가 열려 있어 탈락 성적을 못 적었습니다 (엑셀을 닫으면 다음에 채움)")
+        except Exception as e:
+            log.warning("탈락 성적 기록 실패: %s", e)
+        if al.slack and slack_labels.enabled(cfg):
+            try:
+                got = slack_labels.summary(slack_labels.collect(al.slack, root))
+                out += "\n" + got if got else ""
+            except Exception as e:
+                log.warning("슬랙 채점 모으기 실패: %s", e)
+                if "missing_scope" in str(e):
+                    out += "\n" + slack_labels.SCOPE_HELP
+        return out
+
     def day_report(head):
         """오늘 판정·실패·알림 수와 지난 알림의 성적을 알린다."""
         msg = head + "\n" + al.stats.text()
@@ -679,6 +722,7 @@ def main(argv=None):
                 log.warning("alert_results.csv 가 열려 있어 성적을 못 적었습니다 (엑셀을 닫으면 다음에 채움)")
             except Exception as e:
                 log.warning("알림 뒤 성적 기록 실패: %s", e)
+            msg += extra_results()
         log.info(msg)
         if (cfg.get("slack") or {}).get("notify_start", True) is not False:
             try:
@@ -687,7 +731,7 @@ def main(argv=None):
                 log.warning("종료 알림 실패: %s", e)
 
     def finish():
-        day_report(f"패턴 알림 종료 ({dt.datetime.now():%m-%d %H:%M}, 종료 시각 {end_dt(dt.date.today()):%H:%M})")
+        day_report(f"패턴 알림 종료 ({dt.datetime.now():%m-%d %H:%M}, 설정한 종료 시각 {end_dt(dt.date.today()):%H:%M})")
         return 0
 
     # 장중에 늦게 켰으면 다음 봉까지 기다리지 않고, 마지막으로 마감된 봉으로 지금 바로 한 바퀴
@@ -709,11 +753,16 @@ def main(argv=None):
         now = dt.datetime.now()
         # end_time 봉(예 10:10)까지는 처리하고, 그 봉 처리 뒤(또는 그 뒤에 켜면) 끝냄
         grace = dt.timedelta(seconds=int(cfg.get("delay_after_bar_close", 20)) + 60)
-        if end_t and market_days.is_open(now.date(), cfg) and now > end_dt(now.date()) + grace:
-            return finish()
         when, label = next_run(now, cfg)
-        if end_t and when.date() == now.date() and label > end_dt(now.date()).strftime("%H%M"):
-            return finish()
+        same_day = when.date() == now.date()
+        follow = None                 # 끝내는 시각 뒤에 이어서 볼 종목
+        if end_t and ((market_days.is_open(now.date(), cfg) and now > end_dt(now.date()) + grace)
+                      or (same_day and label > end_dt(now.date()).strftime("%H%M"))):
+            if same_day and al.acfg.get("follow_after_end", True) is not False:
+                follow = al.open_patterns(now.date().isoformat(), label)
+            if not follow:
+                return finish()
+            log.info("끝내는 시각이 지났지만 알린 패턴이 6봉째 전이라 이어서 봄: %s", ", ".join(n or c for c, n in follow))
         if when.date() != now.date() and al.stats.rounds:       # end_time 없이 계속 돌 때: 장이 끝나면 하루 정리
             day_report(f"오늘 판정 끝 ({now:%m-%d %H:%M})")
         # 조건검색은 장 시작 뒤 첫 봉 전에 따로 먼저 읽는다 (condition.read_time, 기본 09:05)
@@ -747,7 +796,7 @@ def main(argv=None):
             time.sleep(min(wait, 30))
             wait = (when - dt.datetime.now()).total_seconds()
         try:
-            one_round(label)
+            one_round(label, only=follow)
         except Exception as e:
             if e.__class__.__name__ == "FailSafeException":
                 raise

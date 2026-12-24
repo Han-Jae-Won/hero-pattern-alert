@@ -39,6 +39,17 @@ PRED_FIELDS = ["run_at", "date", "bar", "code", "name", "image", "alert", "reaso
                "nearest", "nearest_dist"] + features.FEATURE_NAMES
 
 
+def read_predictions(root: Path) -> list[dict]:
+    """predictions.csv 전체. 칸이 늘기 전에 만든 파일은 첫 줄(제목)이 예전 것이라, 칸 수로 새 줄을 알아본다."""
+    path = root / "predictions.csv"
+    if not path.exists():
+        return []
+    with open(path, newline="", encoding="utf-8-sig") as f:
+        rows = csv.reader(f)
+        head = next(rows, [])
+        return [dict(zip(PRED_FIELDS if len(r) == len(PRED_FIELDS) else head, r)) for r in rows if r]
+
+
 def today_start_x(ch: M.Chart, bar: str, late_min: int = 0) -> int:
     """오늘 첫 봉의 x. bar 가 'HHMM'(캡처 시각)이면 그만큼, 아니면 하루치.
     late_min: 장이 9시보다 늦게 연 날(새해 첫 거래일 등) 늦은 분."""

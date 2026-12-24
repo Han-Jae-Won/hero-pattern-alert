@@ -62,14 +62,14 @@ def add_sent(rows: list[dict], sent: dict) -> None:
                              "패턴시각": pt, "알림가": p or "", "상태": WAIT if p else NO_PRICE})
 
 
-def fill(row: dict, bars: list[dict], now: dt.datetime) -> None:
-    """bars: 과거 → 최신 일봉. 끝나지 않은 오늘 봉은 쓰지 않는다."""
+def fill(row: dict, bars: list[dict], now: dt.datetime, price: str = "알림가") -> None:
+    """bars: 과거 → 최신 일봉. 끝나지 않은 오늘 봉은 쓰지 않는다. price: 기준 가격이 든 칸."""
     today = now.date().isoformat()
     bars = [b for b in bars if b["time"] < today or (b["time"] == today and now.hour >= 16)]
     i = next((k for k, b in enumerate(bars) if b["time"] == row["날짜"]), None)
     if i is None:
         return
-    base = float(row["알림가"])
+    base = float(row[price])
     if not bars[i]["low"] * 0.99 <= base <= bars[i]["high"] * 1.01:
         row["상태"] = MISMATCH             # 글자 인식이 틀렸거나, 그 뒤 액면분할 등으로 시세가 조정됨
         return
@@ -86,14 +86,7 @@ def fill(row: dict, bars: list[dict], now: dt.datetime) -> None:
         row["상태"] = DONE
 
 
-def update(root: Path, fetch=fetch_daily, now: dt.datetime | None = None) -> list[dict]:
-    path = root / "alert_results.csv"
-    rows = load(path)
-    try:
-        sent = json.loads((root / "alerts" / "sent.json").read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        sent = {}
-    add_sent(rows, sent)
+def fill_all(rows: list[dict], fetch, now: dt.datetime, price: str = "알림가") -> None:
     got: dict[str, list[dict]] = {}
     for r in rows:
         if r["상태"] != WAIT:
@@ -105,14 +98,30 @@ def update(root: Path, fetch=fetch_daily, now: dt.datetime | None = None) -> lis
             except Exception as e:
                 log.warning("%s 시세를 못 받아 다음에 다시 채웁니다: %s", code, e)
                 got[code] = []
-        fill(r, got[code], now or dt.datetime.now())
-    if rows:
-        tmp = path.with_suffix(".tmp")
-        with open(tmp, "w", newline="", encoding="utf-8-sig") as f:
-            w = csv.DictWriter(f, fieldnames=FIELDS, extrasaction="ignore")
-            w.writeheader()
-            w.writerows(rows)
-        os.replace(tmp, path)              # 엑셀에서 열어 두면 여기서 PermissionError
+        fill(r, got[code], now, price)
+
+
+def write(path: Path, rows: list[dict], fields: list[str]) -> None:
+    if not rows:
+        return
+    tmp = path.with_suffix(".tmp")
+    with open(tmp, "w", newline="", encoding="utf-8-sig") as f:
+        w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(rows)
+    os.replace(tmp, path)                  # 엑셀에서 열어 두면 여기서 PermissionError
+
+
+def update(root: Path, fetch=fetch_daily, now: dt.datetime | None = None) -> list[dict]:
+    path = root / "alert_results.csv"
+    rows = load(path)
+    try:
+        sent = json.loads((root / "alerts" / "sent.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        sent = {}
+    add_sent(rows, sent)
+    fill_all(rows, fetch, now or dt.datetime.now())
+    write(path, rows, FIELDS)
     return rows
 
 
