@@ -710,7 +710,7 @@ def _skip(x: dict, sc: dict) -> bool:
 
 # ------------------------------------------------------------------ 종목 출처에서 쓰기
 def source_set(src) -> set[str]:
-    """stock_source 값 → {'condition','watchlist','db','fixed'}. both = condition+watchlist. 'condition,db' 처럼 합칠 수 있음."""
+    """stock_source 값 → {'condition','watchlist','db','fixed','star'}. both = condition+watchlist. 'condition,db' 처럼 합칠 수 있음."""
     s = str(src or "condition").lower().replace("+", ",").replace(" ", "")
     out = set()
     for p in s.split(","):
@@ -739,6 +739,11 @@ def fixed_items(cfg: dict | None) -> list[tuple[str, str]]:
         return StockDB.from_config(cfg).fixed_items()
     except Exception:
         return []
+
+
+def star_items(cfg: dict | None) -> list[tuple[str, str]]:
+    import star_items as S
+    return S.items(cfg)
 
 
 def naver_url(code: str) -> str:
@@ -791,9 +796,10 @@ def send_fixed(cfg: dict) -> int:
 
 
 def db_items(cfg: dict | None, src: set, day: str | None = None) -> list[tuple[str, str]]:
-    """종목 출처 중 DB 쪽(db = 그 날짜 등록 종목, fixed = 관심종목)을 합친 목록 (겹치면 한 번)."""
+    """종목 출처 중 등록한 것(db = 그 날짜 등록 종목, fixed = 관심종목, star = 검색기 ★ 찜)을 합친 목록 (겹치면 한 번)."""
     out, seen = [], set()
-    for code, name in (items_for_day(cfg, day) if "db" in src else []) + (fixed_items(cfg) if "fixed" in src else []):
+    for code, name in (items_for_day(cfg, day) if "db" in src else []) + (
+            fixed_items(cfg) if "fixed" in src else []) + (star_items(cfg) if "star" in src else []):
         if code not in seen:
             seen.add(code)
             out.append((code, name))

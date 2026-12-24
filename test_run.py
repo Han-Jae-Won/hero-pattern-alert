@@ -23,6 +23,7 @@ import logging
 import sys
 from pathlib import Path
 
+import market_days
 from capture import load_config, load_watchlist, run_round
 
 BASE = Path(__file__).resolve().parent
@@ -32,7 +33,7 @@ log = logging.getLogger("test_run")
 def last_bar(now: dt.datetime) -> str:
     """지금 화면 차트의 마지막 10분봉 시각 (장 마감 뒤면 1530, 장 전이면 None = 하루치)."""
     hm = now.hour * 100 + now.minute
-    if now.weekday() >= 5 or hm >= 1530:     # 주말이면 차트 마지막 날(금요일) 하루 전체
+    if not market_days.is_open(now.date()) or hm >= 1530:     # 쉬는 날이면 차트 마지막 날 하루 전체
         return "1530"
     if hm < 910:
         return ""
@@ -58,6 +59,10 @@ def items_for_test(cfg: dict, codes: str | None, source: str | None = None,
         fx = stock_db.fixed_items(cfg)
         print(f"  관심종목 {len(fx)}개")
         out += [it for it in fx if it[0] not in {c for c, _ in out}]
+    if "star" in src:
+        st = stock_db.star_items(cfg)
+        print(f"  검색기 찜 {len(st)}개")
+        out += [it for it in st if it[0] not in {c for c, _ in out}]
     if "condition" in src:
         import condition_list
         import win

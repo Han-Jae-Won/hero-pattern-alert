@@ -27,7 +27,7 @@ from gui import hide_monitor, simplify
 
 BASE = Path(__file__).resolve().parent
 PREFS = BASE / "remote_gui.json"
-SRC_CHOICES = ["설정대로", "condition", "watchlist", "both", "db", "fixed", "db,fixed", "condition,db"]
+SRC_CHOICES = ["설정대로", "condition", "watchlist", "both", "db", "fixed", "db,fixed", "condition,db", "condition,star"]
 LOG_NAMES = [("알림 로그", "alert"), ("작업 출력", "job"), ("로그인 로그", "autostart"),
              ("전체 시험 로그", "full_test"), ("알림 콘솔", "console")]
 

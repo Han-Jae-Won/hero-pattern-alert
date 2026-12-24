@@ -23,6 +23,7 @@ API (모든 /api 요청에 X-Token 헤더 필요, 응답 JSON)
   GET  /api/daily                     마지막 장 마감 자동 조회 결과
   POST /api/notify/test               알림 채널로 시험 글 보내기
   GET  /api/cron/daily                장 마감 자동 조회 (Vercel 예약 실행, X-Token 대신 CRON_SECRET)
+  GET  /api/cron/watch                장중 찜 종목 확인 (위와 같음)
 화면은 / (webapp/static) 에서 제공.
 """
 from __future__ import annotations
@@ -214,12 +215,20 @@ def notify_test():
     return daily.notify(core.load_cfg(), "[눌림목 검색기] 알림 시험입니다. 평일 장 마감 뒤 조회 결과를 여기로 보냅니다.")
 
 
-@app.get("/api/cron/daily", include_in_schema=False)
-def cron_daily(req: Request, authorization: str = Header(default="")):
+def need_cron(authorization: str = Header(default="")):
     secret = os.environ.get("CRON_SECRET", "")
     if not secret or not hmac.compare_digest(authorization.encode(), f"Bearer {secret}".encode()):
         raise HTTPException(401, "예약 실행 전용입니다")
+
+
+@app.get("/api/cron/daily", include_in_schema=False)
+def cron_daily(req: Request, _=Depends(need_cron)):
     return daily.run(core.load_cfg(), req.headers)
+
+
+@app.get("/api/cron/watch", include_in_schema=False)
+def cron_watch(req: Request, _=Depends(need_cron)):
+    return daily.watch(core.load_cfg(), req.headers)
 
 
 @app.post("/api/cache/clear", dependencies=[Depends(need_token)])

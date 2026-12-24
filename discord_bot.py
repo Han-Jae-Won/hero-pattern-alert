@@ -37,6 +37,7 @@ from pathlib import Path
 BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE))
 
+import market_days  # noqa: E402
 from capture import load_config  # noqa: E402
 from discord_notify import API, UA, Discord  # noqa: E402
 
@@ -51,7 +52,7 @@ SETTABLE = {
     "cyan_min": ("num", "하늘색 두께 기준 (0~1)"),
     "blue_bottom_min": ("num", "파란 선 바닥 기준 (0~1)"),
     "alert_threshold": ("num", "모델 점수 기준 (비우면 학습값)"),
-    "stock_source": ("word", "운영 종목 출처: watchlist / condition / both / db / fixed(관심종목) / condition,db,fixed"),
+    "stock_source": ("word", "운영 종목 출처: watchlist / condition / both / db / fixed(관심종목) / star(검색기 찜) / condition,db,fixed"),
     "test_stock_source": ("word", "시험 종목 출처 (비우면 운영과 같음)"),
     "notify.channels": ("list", "알림 채널 (예: slack,discord)"),
     "condition.read_time": ("time", "조건검색 읽는 시각 (HH:MM)"),
@@ -188,7 +189,7 @@ def stop_alert() -> str:
 def market_busy(cfg: dict) -> bool:
     now = dt.datetime.now()
     hm = now.strftime("%H:%M")
-    return now.weekday() < 5 and str(cfg.get("market_open", "09:00")) <= hm <= str(cfg.get("market_close", "15:30"))
+    return market_days.is_open(now.date(), cfg) and str(cfg.get("market_open", "09:00")) <= hm <= str(cfg.get("market_close", "15:30"))
 
 
 def today_alerts() -> list[str]:

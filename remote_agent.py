@@ -251,8 +251,9 @@ class Agent:
         except Exception as e:
             cfg_path.write_text(before, encoding="utf-8")
             raise ValueError(f"설정 파일 문법 오류라 되돌림: {e}")
-        log.info("설정 %s = %s", key, v)
-        msg = f"{key} = {v} 저장"
+        shown = "(가림)" if key.endswith("token") else v
+        log.info("설정 %s = %s", key, shown)
+        msg = f"{key} = {shown} 저장"
         if read_pid("alert.pid"):
             msg += " (알림이 돌고 있으면 재시작해야 적용)"
         return msg

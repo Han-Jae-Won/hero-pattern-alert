@@ -22,6 +22,7 @@ from pathlib import Path
 import dpi  # noqa: F401  멀티 모니터·화면 배율 좌표 (다른 화면 모듈보다 먼저)
 import yaml
 
+import market_days
 import panels
 
 BASE = Path(__file__).resolve().parent
@@ -342,14 +343,14 @@ def parse_hm(s: str) -> dt.time:
 
 
 def next_run(now: dt.datetime, cfg) -> tuple[dt.datetime, str]:
-    """다음 10분봉 마감 + 지연시간. 장 시간 밖이면 다음 장 시작 후 첫 봉."""
+    """다음 10분봉 마감 + 지연시간. 장 시간 밖이거나 쉬는 날이면 다음 장 시작 후 첫 봉."""
     bar = cfg.get("bar_minutes", 10)
     delay = dt.timedelta(seconds=cfg.get("delay_after_bar_close", 20))
     open_t, close_t = parse_hm(cfg["market_open"]), parse_hm(cfg["market_close"])
     day = now.date()
-    for _ in range(10):
-        if day.weekday() < 5:
-            t = dt.datetime.combine(day, open_t) + dt.timedelta(minutes=bar)
+    for _ in range(20):
+        if market_days.is_open(day, cfg):
+            t = dt.datetime.combine(day, open_t) + market_days.open_delay(day, cfg) + dt.timedelta(minutes=bar)
             end = dt.datetime.combine(day, close_t)
             while t <= end:
                 if t + delay > now:

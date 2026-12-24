@@ -60,6 +60,10 @@ bar_minutes: 10
 delay_after_bar_close: 20
 market_open: "09:00"
 market_close: "15:30"
+# 주말과 공휴일·연말 휴장일은 자동으로 쉽니다 (market_days.py 의 날짜표). 임시 공휴일이 생기면 여기에 적으세요. 예: ["2027-04-01"]
+market_holidays: []
+# 10시에 여는 날 (수능일 등). 새해 첫 거래일은 자동. 이 날은 조건검색·끝내는 시각도 1시간 늦춥니다.
+market_late_open: []
 
 # 패널 자동 분리가 실패할 때 쓸 비율 (창 높이 대비 0~1). 보통은 건드릴 필요 없음.
 fallback_panels:
@@ -92,6 +96,8 @@ slack:
   send_image: true
   # alert.bat 시작할 때 "알림 시작" 글을 보낼지
   notify_start: true
+  # 알림에 누른 👍/👎 를 학습용 라벨로 모을지 (봇 권한 channels:history, reactions:read 필요, README 4단계 12-3)
+  labels: true
 
 alert:
   # 한 패턴은 1~6봉째(surge_bars)까지 봉마다 알림. 같은 종목에서 하루에 따라갈 패턴 수
@@ -100,6 +106,8 @@ alert:
   notify_errors: true
   # 알림 반복을 끝내는 시각. 이 시각이 지난 봉은 보지 않고 alert 가 끝남. "" = 장 마감(market_close)까지
   end_time: "10:10"
+  # 끝내는 시각에 아직 6봉째가 안 된 패턴이 있으면 그 종목만 6봉째까지 더 보고 끝냄 (새 패턴은 안 찾음, 길어야 50분)
+  follow_after_end: true
 
 # ---- 현재가·상승률 읽기 / '6봉 7%' 규칙 (price_ocr.py, Windows 글자 인식) ----
 # 차트 위 시세줄(현재가·대비·등락률)과 1번 패널 가격축 숫자를 글자 인식으로 읽습니다. false 면 끔.
@@ -162,8 +170,13 @@ db:
 # both      = 둘 다 (조건검색 종목 먼저)
 # db        = 종목 DB 에 그 날짜로 등록한 종목 (아래 stock_db, 제어판 '종목 DB' 탭 / stock_db.py)
 # fixed     = 관심종목 (날짜와 관계없이 매일, 종목 DB 의 관심종목 표)
+# star      = 휴대폰 눌림목 검색기에서 ★ 찜한 종목 (아래 stars)
 # 합치기     = condition,db,fixed  처럼 쉼표로 (DB 등록·관심종목이 먼저)
 stock_source: condition
+# ★ 찜 가져오기 (출처 star). token = 검색기 ⚙ 설정의 토큰. url 을 비우면 이 PC 의 검색기 서버(webapp_server.bat)가 저장한 찜
+stars:
+  url: https://pullback-finder.vercel.app
+  token: ""
 # 시험(full_test·test_run·제어판 시험·디스코드 !전체시험)에 쓸 종목 출처. 비우면 위 stock_source 와 같음.
 # 예: 운영은 condition, 시험은 db → test_stock_source: db  (db 만이면 조건검색 창을 열지 않음)
 test_stock_source: ""

@@ -6,23 +6,37 @@
   - 손절가에 닿으면 전부 팜 (시가가 이미 그 아래면 시가에). 같은 날 목표가에도 닿았으면 손절로 봄 (나쁜 쪽으로 계산)
   - 목표가는 처음 산 다음 날부터 인정 (산 날은 어느 쪽이 먼저였는지 일봉으로 알 수 없음)
   - horizon 거래일이 지나면 마지막 종가에 팜
-수수료·세금은 빼지 않은 값이다.
+  - 수익률은 사고파는 비용(COST)을 뺀 값이다
+같은 기간 시장(코스피·코스닥 지수)이 얼마나 움직였는지도 붙여, 조건이 좋았는지 장이 좋았는지 구분한다.
 """
 from __future__ import annotations
 
 import datetime as dt
+import logging
 from concurrent.futures import ThreadPoolExecutor
 
 import stock_db
 from webapp import core, ma5
 
 HORIZON = 10
+COST = 0.23             # 사고파는 비용 %: 증권거래세 0.20 (2026년, 코스피는 농어촌특별세 포함) + 증권사 수수료 약 0.015씩 두 번
 RESULTS = ("target", "stop", "end", "missed", "nofill", "broken", "skip")
 
 
 def split3(buy: dict) -> list[int]:
     """3분할 매수가 (common.js buySplit3 과 같음)."""
     return [buy["buy1"], core._down((buy["buy1"] + buy["buy2"]) / 2), buy["buy2"]]
+
+
+def index_closes(market: str) -> dict[str, float]:
+    """코스피·코스닥 지수의 날짜별 종가 (네이버 일봉, 다른 곳에서도 종목처럼 5분 보관)."""
+    return {b["time"]: b["close"] for b in core.daily(market, 200, None)[0]}
+
+
+def market_ret(closes: dict[str, float], days: list[str], first: int, last: int) -> float | None:
+    """days[0] = 추천한 날. 처음 산 날(first) 전날 종가부터 판 날(last) 종가까지 지수 등락률 %."""
+    a, b = closes.get(days[first - 1]), closes.get(days[last])
+    return round((b / a - 1) * 100, 1) if a and b else None
 
 
 def simulate(buy: dict, bars: list[dict]) -> dict:
@@ -33,9 +47,10 @@ def simulate(buy: dict, bars: list[dict]) -> dict:
     stop, target = buy["stop"], buy["target"]
     wait = split3(buy)
     fills: list[float] = []
+    first = 0                                    # 처음 산 거래일 (1 = 추천 다음 날)
     done = lambda result, price, k: {  # noqa: E731
         "result": result, "ret": round((price / (sum(fills) / len(fills)) - 1) * 100, 1) if fills else None,
-        "days": k, "fills": len(fills)}
+        "days": k, "fills": len(fills), "first": first}
     for k, b in enumerate(bars, 1):
         held = bool(fills)
         if held and b["open"] <= stop:
@@ -44,6 +59,7 @@ def simulate(buy: dict, bars: list[dict]) -> dict:
             return done("target", b["open"], k)
         fills += [min(b["open"], v) for v in wait if b["low"] <= v]
         wait = [v for v in wait if b["low"] > v]
+        first = first or (k if fills else 0)
         if fills and b["low"] <= stop:
             return done("stop", min(stop, b["open"]), k)
         if b["high"] >= target:
@@ -106,12 +122,23 @@ def run_day(cfg: dict | None, mode: str, day: str, horizon: int, over: dict) -> 
     if len(fwd) < horizon:
         return {**empty, "too_recent": True}
     res = (ma5 if mode == "ma5" else core).search(cfg, day, over)
-    items = []
+    items, idx = [], {}
+    for mk in {x["market"] for x in res["items"] if x.get("buy")}:
+        try:
+            idx[mk] = index_closes(mk)
+        except Exception as e:                   # 지수를 못 받아도 종목 성적은 보여 줌
+            logging.warning("%s 지수를 못 받음: %s", mk, e)
+    days = [day] + [d for d, _ in fwd]
     for x in res["items"]:
         if not x.get("buy"):
             continue
         bars = bars_after(x["code"], x["market"], x["close"], fwd)
         sim = simulate(x["buy"], bars) if bars else {"result": "skip", "ret": None, "days": 0, "fills": 0}
+        first = sim.pop("first", 0)
+        sim["mkt"] = None
+        if sim["ret"] is not None:
+            sim["ret"] = round(sim["ret"] - COST, 1)
+            sim["mkt"] = market_ret(idx.get(x["market"], {}), days, first, sim["days"])
         items.append({"code": x["code"], "name": x["name"], "rank": x["rank"], "score": x["score"],
                       "surge_day": x.get("surge_day") or "", "since": x.get("surge_day") or x.get("start_day") or "", **sim})
     return {**empty, "items": items}
