@@ -55,6 +55,9 @@ function syncMetaControls() {
   updateStarBtn();
   if (code) {
     btnNaver.href = naverUrl(code);
+    const an = document.getElementById('btnAnalyze');
+    an.dataset.analyze = code;
+    an.dataset.name = name;
     memoInput.value = Memos.get(code);
   }
   btnFixOne.hidden = !features.fixed || !code;
@@ -117,7 +120,7 @@ function buyPanel(d) {
   if (!b) return;
   const close = z.close;
   const gap = (v) => { const r = (v - close) / close * 100; return `<small>${r > 0 ? '+' : ''}${r.toFixed(1)}%</small>`; };
-  const rrLine = b.rr ? `<span class="rr-info">지금 사면 목표 +${b.reward_pct}% · 손절 -${b.risk_pct}% · <b>손익비 1 : ${b.rr}</b></span>` : '';
+  const rrLine = b.rr ? `<span class="rr-info">지금 사면 목표 +${b.reward_pct}% · 손절 -${b.risk_pct}% · <b>손익비 1 : ${b.rr}</b> ${helpMark('rr')}</span>` : '';
   el.className = 'buy ' + b.state;
   el.innerHTML = `${d.provisional ? '<div class="provisional"><b>장중 잠정</b> 오늘 시세와 거래량은 장이 끝날 때까지 바뀌어요.</div>' : ''}
     <div class="state">
@@ -156,7 +159,7 @@ function whyView(z) {
   const [n, all] = [w.filter((x) => x.ok).length, w.filter((x) => x.ok != null).length];
   const mark = (x) => (x.ok == null ? ['wait', '…'] : x.ok ? ['ok', '✓'] : ['no', '✗']);
   document.getElementById('whyLine').innerHTML = w.length
-    ? `<b>매수 근거 ${n}/${all}</b>` + w.map((x) => `<span class="${mark(x)[0]}">${mark(x)[1]} ${esc(x.short)}</span>`).join('') : '';
+    ? `<b>매수 근거 ${n}/${all}</b>${helpMark('why')}` + w.map((x) => `<span class="${mark(x)[0]}">${mark(x)[1]} ${esc(x.short)}</span>`).join('') : '';
   document.getElementById('whyList').innerHTML = w.map((x) => `<li class="${mark(x)[0]}"><i>${mark(x)[1]}</i>${esc(x.text)}</li>`).join('') +
     (z && z.buy ? `<li class="price"><i>₩</i>${isMa5
       ? `1차 ${fmt.won(z.buy.buy1)}원은 오늘의 5일선 값, 3차 ${fmt.won(z.buy.buy2)}원은 5일선보다 1.5% 아래, 2차는 그 가운데예요. 손절가 ${fmt.won(z.buy.stop)}원은 5일선보다 3% 아래예요.`
@@ -347,7 +350,7 @@ function draw(d) {
     const cls = ch > 0 ? 'up' : ch < 0 ? 'down' : '';
     document.getElementById('ohlc').innerHTML =
       `<div><b>${fmt.md(c.time)}</b> <b class="${cls}">${fmt.won(c.close)}${ch != null ? ` (${fmt.pct(ch)})` : ''}</b>` +
-      ` 시 ${fmt.won(c.open)} 고 ${fmt.won(c.high)} 저 ${fmt.won(c.low)}</div>` +
+      ` <span class="hl">시 ${fmt.won(c.open)} 고 ${fmt.won(c.high)} 저 ${fmt.won(c.low)}</span></div>` +
       `<div>${opt.ma ? MAS.map(([key, color, label]) => (maAt[key].has(c.time) ? `<span style="color:${color}">■</span>${label} ${fmt.won(maAt[key].get(c.time))} ` : '')).join('') : ''}</div>`;
     volTitle.applyOptions({ lines: [{ text: `거래량 ${kfmt(d.volume[k].value)}`, color: C.text, fontSize: 12 }] });
     obvTitle.applyOptions({ lines: [{ text: `OBV ${kfmt(d.obv[k].value)}${d.obv_sig ? '  (파란 선 = 신호선)' : ''}`, color: C.text, fontSize: 12 }] });
@@ -391,7 +394,7 @@ async function load(fresh = false) {
   try {
     const d = await api(chartUrl(code, name, surgeDay, fresh), { timeout: 30000 });
     if (my !== seq) return;
-    if (d.name) { name = d.name; setTitle(name); }
+    if (d.name) { name = d.name; setTitle(name); document.getElementById('btnAnalyze').dataset.name = name; }
     lastData = d;
     info(d);
     draw(d);
@@ -479,7 +482,7 @@ for (const [id, key, ls] of [['optMa', 'ma', 'pb.optMa'], ['optZone', 'zone', 'p
 document.getElementById('btnPrev').onclick = () => go(-1);
 document.getElementById('btnNext').onclick = () => go(1);
 document.addEventListener('keydown', (e) => {
-  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog[open]')) return;
   const tag = (e.target && e.target.tagName) || '';
   if (tag === 'INPUT' || tag === 'TEXTAREA') {
     if (e.key === 'Escape') e.target.blur();
@@ -489,6 +492,7 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'ArrowRight') go(1);
   else if (e.key === 'Escape') document.getElementById('btnBack').click();
   else if (e.key === 's' || e.key === 'S') toggleStar();
+  else if (e.key === 'a' || e.key === 'A') document.getElementById('btnAnalyze').click();
   else if (e.key === 'r' || e.key === 'R') { if (code) load(true); }
   else if (e.key === '1') setRange(35);
   else if (e.key === '2') setRange(60);
