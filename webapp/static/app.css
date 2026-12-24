@@ -197,7 +197,11 @@ dialog label { margin-bottom: 10px; }
 .memo-bar input { flex: 1; padding: 6px 10px; font-size: 13px; }
 .chart-wrap { flex: 1; min-height: 0; position: relative; }
 .chart { position: absolute; inset: 0; }
-.ohlc { padding: 5px 12px; font-size: 12px; line-height: 1.5; color: var(--text2); border-bottom: 1px solid var(--line); }
+.ohlc-bar { display: flex; align-items: center; gap: 8px; padding: 5px 12px; border-bottom: 1px solid var(--line); }
+.ohlc-bar button { flex: none; }
+.ohlc { flex: 1; min-width: 0; font-size: 12px; line-height: 1.5; color: var(--text2); }
+@media (max-width: 600px) { .ohlc .hl { display: block; } .ohlc-bar { gap: 4px; } .ohlc-bar button { padding: 9px 10px; } }
+@media (max-width: 380px) { .ohlc { font-size: 11px; } }
 .ohlc div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ohlc .up { color: var(--c-red); } .ohlc .down { color: var(--c-blue); }
 .buy { padding: 8px 12px; border-bottom: 1px solid var(--line); background: rgba(34,197,94,.06); }

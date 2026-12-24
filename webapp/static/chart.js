@@ -350,7 +350,7 @@ function draw(d) {
     const cls = ch > 0 ? 'up' : ch < 0 ? 'down' : '';
     document.getElementById('ohlc').innerHTML =
       `<div><b>${fmt.md(c.time)}</b> <b class="${cls}">${fmt.won(c.close)}${ch != null ? ` (${fmt.pct(ch)})` : ''}</b>` +
-      ` 시 ${fmt.won(c.open)} 고 ${fmt.won(c.high)} 저 ${fmt.won(c.low)}</div>` +
+      ` <span class="hl">시 ${fmt.won(c.open)} 고 ${fmt.won(c.high)} 저 ${fmt.won(c.low)}</span></div>` +
       `<div>${opt.ma ? MAS.map(([key, color, label]) => (maAt[key].has(c.time) ? `<span style="color:${color}">■</span>${label} ${fmt.won(maAt[key].get(c.time))} ` : '')).join('') : ''}</div>`;
     volTitle.applyOptions({ lines: [{ text: `거래량 ${kfmt(d.volume[k].value)}`, color: C.text, fontSize: 12 }] });
     obvTitle.applyOptions({ lines: [{ text: `OBV ${kfmt(d.obv[k].value)}${d.obv_sig ? '  (파란 선 = 신호선)' : ''}`, color: C.text, fontSize: 12 }] });
@@ -492,6 +492,7 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'ArrowRight') go(1);
   else if (e.key === 'Escape') document.getElementById('btnBack').click();
   else if (e.key === 's' || e.key === 'S') toggleStar();
+  else if (e.key === 'a' || e.key === 'A') document.getElementById('btnAnalyze').click();
   else if (e.key === 'r' || e.key === 'R') { if (code) load(true); }
   else if (e.key === '1') setRange(35);
   else if (e.key === '2') setRange(60);
