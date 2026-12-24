@@ -12,7 +12,7 @@
 <body class="has-tabs">
   <header class="bar">
     <h1>눌림목 검색기</h1>
-    <button class="icon help-btn" data-help="start" title="도움말" aria-label="도움말">?</button>
+    <button id="btnHelp" class="icon help-btn" data-help="start" title="도움말" aria-label="도움말">?</button>
     <button id="btnSettings" class="icon" title="설정" aria-label="설정">⚙</button>
   </header>
 
@@ -23,7 +23,12 @@
     <div id="runBad" class="provisional" hidden></div>
     <section id="alerts" class="panel alerts" hidden></section>
     <section id="top3" class="panel top3" aria-label="오늘의 3종목" hidden></section>
-    <div id="todayEmpty" class="empty" hidden>아직 장 마감 결과가 없어요.<br><a href="#find" class="primary" data-view="find">직접 찾아보기</a></div>
+    <div id="todayEmpty" class="empty" hidden>아직 장 마감 결과가 없어요.<br>아래에서 눌림목이나 5일선 지지를 골라 직접 찾아보세요.</div>
+    <h2 class="go-title">종목 더 찾기</h2>
+    <nav id="goModes" class="modes" aria-label="검색기로 가기">
+      <button type="button" data-go="pb">눌림목 <span class="go-n"></span><small>크게 오른 뒤 쉬는 중</small></button>
+      <button type="button" data-go="ma5">5일선 지지 <span class="go-n"></span><small>천천히 오르는 중</small></button>
+    </nav>
     </div>
     <div data-pane="check" hidden>
     <section class="panel check" aria-label="종목 직접 확인">
@@ -39,7 +44,7 @@
     </section>
     </div>
     <div data-pane="find" hidden>
-    <nav class="modes" aria-label="검색기 고르기">
+    <nav id="findModes" class="modes" aria-label="검색기 고르기">
       <button type="button" data-mode="pb">눌림목<small>크게 오른 뒤 쉬는 중</small></button>
       <button type="button" data-mode="ma5">5일선 지지<small>천천히 오르는 중</small></button>
     </nav>
