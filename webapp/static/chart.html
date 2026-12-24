@@ -15,7 +15,6 @@
     <h1 id="title">차트</h1>
     <div class="chart-acts">
       <button id="btnStar" class="icon star" aria-label="찜" title="찜 (S)">☆</button>
-      <button id="btnAnalyze" type="button" class="ghost small ana-btn" data-analyze="" title="테마·뉴스·재무 분석">분석</button>
       <button id="btnRefresh" class="icon" aria-label="새로고침" title="시세 새로고침 (R)">↻</button>
       <button class="icon help-btn" data-help="chart" title="차트 보는 법" aria-label="차트 보는 법">?</button>
       <a id="btnNaver" class="icon naver-link" target="_blank" rel="noopener" aria-label="네이버 증권" title="네이버 증권에서 보기">N</a>
@@ -42,7 +41,10 @@
       <button id="btnFixOne" type="button" class="ghost small" hidden>+ 관심종목</button>
     </div>
   </details>
-  <div id="ohlc" class="ohlc"></div>
+  <div class="ohlc-bar">
+    <div id="ohlc" class="ohlc"></div>
+    <button id="btnAnalyze" type="button" class="primary ana-btn" data-analyze="" title="주목도·테마·뉴스·재무 분석 (A)">📊 분석</button>
+  </div>
   <div class="chart-wrap">
     <div id="chart" class="chart"></div>
   </div>
@@ -51,7 +53,7 @@
     <label class="toggle"><input type="checkbox" id="optZone"> 눌림 범위 <i class="sw zone"></i></label>
     <label class="toggle"><input type="checkbox" id="optTarget"> 목표가</label>
     <span class="keys"><i class="sw kbuy"></i>매수 구간 <i class="sw kstop"></i>손절 <span id="kSurge"><i class="sw surge"></i>급등일</span> <i class="sw obv"></i>OBV <span id="kSig" hidden><i class="sw sig"></i>OBV 신호선(9)</span></span>
-    <span class="kbd-hint">단축키: ←/→ 종목 · 1~4 기간 · S 찜 · R 새로고침 · Esc 뒤로</span>
+    <span class="kbd-hint">단축키: ←/→ 종목 · 1~4 기간 · S 찜 · A 분석 · R 새로고침 · Esc 뒤로</span>
   </div>
   <script src="lib/lightweight-charts.standalone.production.js"></script>
   <script src="common.js"></script>
