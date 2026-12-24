@@ -72,6 +72,7 @@ function showView(v) {
     if (a.dataset.view === v) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   });
   history.replaceState(null, '', '#' + v);
+  document.getElementById('btnHelp').dataset.help = { today: 'start', find: 'find', check: 'where' }[v];
 }
 showView(view);
 document.addEventListener('click', (e) => {
@@ -172,7 +173,7 @@ function applyMode() {
   M = MODES[mode];
   defaults = loadDefaults(mode);
   last = lastBy[mode];
-  document.querySelectorAll('.modes button').forEach((b) => {
+  document.querySelectorAll('#findModes button').forEach((b) => {
     b.classList.toggle('on', b.dataset.mode === mode);
     b.setAttribute('aria-pressed', b.dataset.mode === mode);
   });
@@ -185,18 +186,26 @@ function applyMode() {
   sortEl.value = M.sorts.some(([k]) => k === s) ? s : 'rank';
   restoreForm();
 }
-document.querySelector('.modes').addEventListener('click', (e) => {
-  const b = e.target.closest('button[data-mode]');
-  if (!b || b.dataset.mode === mode) return;
+function setMode(m) {
+  if (m === mode) return;
   if (busy) { toast('조회가 끝난 뒤 바꿔 주세요'); return; }
   saveForm();
-  mode = b.dataset.mode;
+  mode = m;
   localStorage.setItem('pb.mode', mode);
   filterEl.value = '';
   activeChip = 'all';
   applyMode();
   btReset();
   if (last) render(); else if (!showDaily()) { condBox.open = true; showEmpty(); }
+}
+document.getElementById('findModes').addEventListener('click', (e) => { const b = e.target.closest('button[data-mode]'); if (b) setMode(b.dataset.mode); });
+// 오늘 화면의 [눌림목] [5일선 지지]: 찾기 화면으로 가면서 그 검색기를 고름
+document.getElementById('goModes').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-go]');
+  if (!b) return;
+  setMode(b.dataset.go);
+  showView('find');
+  window.scrollTo(0, 0);
 });
 
 async function connect() {
@@ -234,6 +243,10 @@ async function checkDaily() {
   none.hidden = true;
   if (features.sync) try { daily = await api('/api/daily', { timeout: 20000 }); } catch (_) { /* 아래에서 안내 */ }
   none.hidden = !!(daily && daily.day);
+  document.querySelectorAll('#goModes [data-go]').forEach((b) => {
+    const r = daily && daily[b.dataset.go];
+    b.querySelector('.go-n').textContent = r && !r.error ? `${r.items.length}종목` : '';
+  });
   const bad = runProblem(daily && daily.run), badEl = document.getElementById('runBad');
   badEl.hidden = !bad;
   badEl.textContent = bad;

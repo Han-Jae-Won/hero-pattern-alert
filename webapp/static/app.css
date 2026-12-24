@@ -504,3 +504,6 @@ a.primary { display: inline-block; margin-top: 12px; text-decoration: none; }
 .t3-b { display: block; margin-top: 6px; }
 .tools.easy select { flex: 1; }
 @media (max-width: 600px) { .tools.easy .search-wrap { display: none; } }
+.go-title { margin: 16px 2px 8px; font-size: 15px; }
+#goModes button { color: var(--text); min-height: 60px; justify-content: center; }
+.go-n { font-size: 12px; font-weight: 600; color: var(--c-blue); }
