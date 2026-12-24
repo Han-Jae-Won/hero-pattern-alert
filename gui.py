@@ -30,6 +30,7 @@ import time
 import traceback
 from pathlib import Path
 
+import market_days
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
@@ -907,7 +908,7 @@ class App:
             cfg = {}
         now = dt.datetime.now()
         hm = now.strftime("%H:%M")
-        return now.weekday() < 5 and str(cfg.get("market_open", "09:00")) <= hm <= str(cfg.get("market_close", "15:30"))
+        return market_days.is_open(now.date(), cfg) and str(cfg.get("market_open", "09:00")) <= hm <= str(cfg.get("market_close", "15:30"))
 
     # ---------------------------------------------------------- 탭: 운영
     def _tab_run(self):
@@ -938,6 +939,8 @@ class App:
         ttk.Button(bar, text="새로고침", command=self.load_alerts).pack(side=tk.LEFT)
         ttk.Button(bar, text="알림 DB (오늘)", command=lambda: self.run_job("알림 DB", "alert_db.py")).pack(side=tk.LEFT, padx=4)
         ttk.Button(bar, text="알림 DB → CSV", command=lambda: self.run_job("알림 DB CSV", "alert_db.py", ["--csv"])
+                   ).pack(side=tk.LEFT, padx=4)
+        ttk.Button(bar, text="알림 뒤 성적", command=lambda: self.run_job("알림 뒤 성적", "alert_results.py")
                    ).pack(side=tk.LEFT, padx=4)
         ttk.Button(bar, text="시험 알림 DB (오늘)", command=lambda: self.run_job("시험 알림 DB", "alert_db.py", ["--test"])
                    ).pack(side=tk.LEFT, padx=4)

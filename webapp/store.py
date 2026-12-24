@@ -42,6 +42,19 @@ def load(name: str, headers=None) -> dict | None:
     return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
 
 
+def load_many(names: list[str], headers=None) -> dict[str, dict | None]:
+    """여러 문서를 한 번에. 목록 조회(월 무료 횟수가 적음)를 한 번만 한다."""
+    if not _use_blob():
+        return {n: load(n) for n in names}
+    blob = _blob(headers)
+    paths = sorted(b.pathname for b in blob.query_blobs(prefix=""))
+    out = {}
+    for n in names:
+        mine = [p for p in paths if p.startswith(f"{n}/")]
+        out[n] = json.loads(blob.get_blob(mine[-1], access="private").body) if mine else None
+    return out
+
+
 def save(name: str, doc: dict, headers=None) -> None:
     body = json.dumps(doc, ensure_ascii=False).encode("utf-8")
     if _use_blob():

@@ -206,12 +206,21 @@ async function checkDaily() {
   try { daily = await api('/api/daily', { timeout: 20000 }); } catch (_) { return; }
   renderDaily();
 }
+// 마지막 자동 조회가 실패했거나 알림을 못 보냈으면 그 내용
+function runProblem(run) {
+  if (!run) return '';
+  if (run.error) return `자동 조회 실패 (${run.at}): ${run.error}`;
+  const failed = (run.notify && run.notify.failed) || [];
+  return failed.length ? `장 마감 알림을 못 보냈어요 (${run.at}): ${failed.join(', ')}` : '';
+}
 function renderDaily() {
   const r = daily && daily[mode];
   const newer = r && !r.error && (!last || last.day < r.day || (last.day === r.day && last.provisional));
-  dailyEl.hidden = !newer;
+  const bad = runProblem(daily && daily.run);
+  dailyEl.hidden = !newer && !bad;
+  dailyEl.innerHTML = bad ? `<span class="daily-bad">⚠ ${esc(bad)}</span>` : '';
   if (newer) {
-    dailyEl.innerHTML = `<span><b>${fmt.md(r.day)} 장 마감 결과</b>가 있어요 · ${r.items.length}종목 <span class="muted">(기본 조건)</span></span>` +
+    dailyEl.innerHTML += `<span><b>${fmt.md(r.day)} 장 마감 결과</b>가 있어요 · ${r.items.length}종목 <span class="muted">(기본 조건)</span></span>` +
       '<button type="button" class="primary small">보기</button>';
   }
 }
@@ -812,11 +821,12 @@ function openSettings() {
   document.getElementById('testMsg').textContent = '';
   const ch = features.notify || [];
   document.getElementById('notifyInfo').textContent = ch.length
-    ? `평일 장 마감 뒤 자동 조회 결과를 ${ch.join('·')}(으)로 보냅니다.`
-    : '장 마감 알림을 받을 곳이 아직 없습니다. 서버 환경변수에 DISCORD_WEBHOOK_URL 을 넣으면 디스코드로 받습니다.';
+    ? `장 마감 결과와, 장중에 찜 종목이 매수 구간에 들어온 것을 ${ch.join('·')}(으)로 보냅니다.`
+    : '알림을 받을 곳이 아직 없습니다. 서버 환경변수에 SLACK_BOT_TOKEN 과 SLACK_CHANNEL_ID 를 넣으면 슬랙으로 받습니다.';
   const run = daily && daily.run;
   document.getElementById('runInfo').textContent = !run ? '' : `마지막 자동 조회: ${run.at} · ` +
-    (run.error ? `실패 (${run.error})` : run.skipped ? run.skipped : `눌림목 ${run.pb}종목, 5일선 지지 ${run.ma5}종목`);
+    (run.error ? `실패 (${run.error})` : run.skipped ? run.skipped : `눌림목 ${run.pb}종목, 5일선 지지 ${run.ma5}종목` +
+      (runProblem(run) ? ' · 알림 못 보냄' : run.notify && run.notify.sent.length ? ` · ${run.notify.sent.join('·')} 전송` : ''));
   document.getElementById('btnNotify').hidden = !ch.length;
   if (!dlg.open) dlg.showModal();
 }
