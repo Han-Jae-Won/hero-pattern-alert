@@ -12,7 +12,7 @@ import logging
 from concurrent.futures import ThreadPoolExecutor
 
 import market_days
-from webapp import core, ma5, store
+from webapp import core, ma5, naver, store
 from webapp.backtest import split3
 
 TOP = 5
@@ -145,6 +145,10 @@ def _run(cfg: dict | None, headers=None) -> dict:
             doc["sent"] = sent = []            # 새로 성공한 조회가 있으면 (다시) 보냄
             doc["stars"] = star_rows(cfg, store.load("state", headers)) if can_store else []
         if can_store:
+            try:
+                naver.index(headers, refresh=True)       # [분석] 에 쓰는 테마별 종목 표
+            except Exception as e:
+                logging.warning("테마 표 만들기 실패: %s", e)
             store.save("daily", doc, headers)
     res = notify(cfg, message(day, doc, doc["stars"]), skip=sent)
     if res["sent"] and can_store:
