@@ -144,6 +144,7 @@ document.getElementById('buy').addEventListener('click', async (e) => {
   if (e.target.closest('[data-size], [data-log]')) {
     const z = lastData.pullback || lastData.support;
     const x = { code, name, mode: isMa5 ? 'ma5' : 'pb', surge_day: lastData.pullback ? lastData.pullback.surge_day : '', close: z.close, buy: z.buy };
+    if (qs.get('top3') === code) x.tags = [isMa5 ? '5일선 지지' : '눌림목', '오늘의 3종목'];
     if (e.target.closest('[data-size]')) Size.open(x); else Journal.edit(null, x);
     return;
   }

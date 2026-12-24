@@ -264,6 +264,14 @@ async function copyText(text) {
   } catch (_) { return false; }
 }
 
+// 아래 메뉴: 화면을 옮길 때 기록을 쌓지 않아서, 뒤로 가기가 메뉴를 거꾸로 돌지 않음
+document.addEventListener('click', (e) => {
+  const a = e.target.closest('.tabbar a');
+  if (!a || e.defaultPrevented || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  e.preventDefault();
+  if (!a.classList.contains('on')) location.replace(a.href);
+});
+
 let _toastTimer = null;
 function toast(msg, ms = 2000) {
   let el = document.getElementById('pbToast');

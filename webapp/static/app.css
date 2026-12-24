@@ -323,7 +323,6 @@ dialog label { margin-bottom: 10px; }
 .alerts li .nm { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .alerts li .px { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; }
 .alerts li.fresh { outline: 1px solid var(--c-green); }
-.alerts .none { color: var(--muted); font-size: 12px; margin-top: 6px; }
 .new-badge { font-size: 10px; font-weight: 700; padding: 1px 5px; border-radius: 4px; background: #ef4444; color: #fff; flex: none; }
 
 /* 장중 잠정 · 장 마감 자동 조회 안내 · 과거 성적 */
@@ -333,7 +332,6 @@ dialog label { margin-bottom: 10px; }
 .daily { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; border-color: var(--accent); }
 .daily { flex-wrap: wrap; }
 .daily button { flex: none; }
-.daily-bad { flex-basis: 100%; overflow-wrap: anywhere; }
 .bt-box { margin-top: 10px; }
 .bt-ctl { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; margin-top: 10px; }
 .bt-ctl label { flex: 1; min-width: 110px; }
@@ -431,17 +429,13 @@ dialog.ana .help-body section { scroll-margin-top: 0; padding-bottom: 14px; bord
 .ana-table thead small { display: block; font-weight: 400; color: var(--muted); }
 .ana-table .down { color: var(--down); }
 
-/* 시장 상황 · 기록 링크 · 오늘의 3종목 */
+/* 시장 상황 · 오늘의 3종목 */
 .market { margin-bottom: 10px; font-size: 13px; }
 .mk-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .mk { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .mk-n { color: var(--muted); }
 .market p { margin: 6px 0 0; color: var(--c-orange); word-break: keep-all; }
 .market .up, .rec-sec .up, .size .up { color: var(--c-red); } .market .down, .rec-sec .down, .size .down { color: var(--c-blue); }
-.mylinks { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 10px; }
-.mylinks a { display: flex; align-items: center; justify-content: center; min-height: 44px; border: 1px solid var(--line2); border-radius: 10px;
-  background: var(--panel); color: var(--text); text-decoration: none; font-weight: 600; }
-.mylinks a:hover { border-color: var(--accent); }
 .top3 { margin-bottom: 10px; }
 .top3 h2, .rec-sec h2 { margin: 0 0 6px; font-size: 16px; }
 .top3 h2 small { margin-left: 8px; font-size: 12px; font-weight: 400; }
@@ -490,3 +484,23 @@ textarea { font: inherit; color: inherit; background: var(--bg); border: 1px sol
 .trades li:first-child { border-top: 0; }
 .tr-top { display: flex; justify-content: space-between; font-size: 16px; }
 .trades p { margin: 6px 0 0; } .trades .meta { margin-top: 6px; }
+
+/* 아래 메뉴 (오늘·찾기·종목 확인·기록) */
+.tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; display: flex; justify-content: center;
+  padding-bottom: env(safe-area-inset-bottom); background: var(--panel); border-top: 1px solid var(--line); }
+.tabbar a { flex: 1; max-width: 180px; min-height: 56px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  font-size: 12px; color: var(--muted); text-decoration: none; }
+.tabbar i { font-style: normal; font-size: 19px; line-height: 1.1; filter: grayscale(1); opacity: .7; }
+.tabbar a.on { color: var(--text); font-weight: 700; box-shadow: inset 0 2px var(--accent); }
+.tabbar a.on i { filter: none; opacity: 1; }
+.has-tabs { padding-bottom: calc(60px + env(safe-area-inset-bottom)); }
+.has-tabs .toast, .has-tabs .to-top { bottom: calc(72px + env(safe-area-inset-bottom)); }
+a.primary { display: inline-block; margin-top: 12px; text-decoration: none; }
+
+/* 간단히 보는 카드 */
+.easy-row { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; margin-top: 4px; }
+.easy-why { margin-top: 6px; font-size: 13px; color: var(--muted); word-break: keep-all; }
+.card.easy .card-memo { margin-top: 6px; }
+.t3-b { display: block; margin-top: 6px; }
+.tools.easy select { flex: 1; }
+@media (max-width: 600px) { .tools.easy .search-wrap { display: none; } }
