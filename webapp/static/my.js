@@ -101,7 +101,7 @@ function drawJournal() {
   const all = Journal.list(), open = all.filter((v) => !v.sell).sort((a, b) => (a.buy_day < b.buy_day ? 1 : -1));
   const done = all.filter((v) => v.sell).sort((a, b) => (a.sell_day < b.sell_day ? 1 : -1));
   if (!all.length) {
-    jrEl.innerHTML = `<div class="guide"><b>아직 적은 매매가 없어요</b><ol><li>목록이나 차트에서 <b>몇 주 살까</b>를 누르고 <b>매매 일지에 적기</b>를 누르세요.</li>
+    jrEl.innerHTML = `<div class="guide"><b>아직 적은 매매가 없어요</b><ol><li>차트 맨 위 줄을 펼쳐 <b>몇 주 살까</b>를 누르고 <b>매매 일지에 적기</b>를 누르세요.</li>
       <li>산 이유를 골라 두면, 팔고 나서 어떤 이유로 샀을 때 잘됐는지 볼 수 있어요.</li></ol></div>`;
     return;
   }

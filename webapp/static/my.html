@@ -9,10 +9,9 @@
   <link rel="stylesheet" href="app.css">
   <script>document.documentElement.dataset.theme = localStorage.getItem('pb.theme') === 'light' ? 'light' : 'dark';</script>
 </head>
-<body>
+<body class="has-tabs">
   <header class="bar">
-    <a class="icon" href="index.html" id="btnBack" aria-label="목록으로">←</a>
-    <h1>성적표 · 매매 일지</h1>
+    <h1>기록</h1>
     <button class="icon help-btn" data-help="record" title="도움말" aria-label="도움말">?</button>
   </header>
   <main class="wrap">
@@ -23,6 +22,12 @@
     <section id="record" hidden></section>
     <section id="journal" hidden></section>
   </main>
+  <nav class="tabbar" aria-label="메뉴">
+    <a href="index.html#today"><i aria-hidden="true">🏠</i>오늘</a>
+    <a href="index.html#find"><i aria-hidden="true">🔍</i>찾기</a>
+    <a href="index.html#check"><i aria-hidden="true">✅</i>종목 확인</a>
+    <a href="my.html" class="on" aria-current="page"><i aria-hidden="true">📒</i>기록</a>
+  </nav>
   <script src="common.js"></script>
   <script src="help.js"></script>
   <script src="trade.js"></script>

@@ -9,21 +9,23 @@
   <link rel="stylesheet" href="app.css">
   <script>document.documentElement.dataset.theme = localStorage.getItem('pb.theme') === 'light' ? 'light' : 'dark';</script>
 </head>
-<body>
+<body class="has-tabs">
   <header class="bar">
     <h1>눌림목 검색기</h1>
     <button class="icon help-btn" data-help="start" title="도움말" aria-label="도움말">?</button>
-    <button id="btnTheme" class="icon" title="밝은/어두운 화면" aria-label="테마 바꾸기">☀</button>
     <button id="btnSettings" class="icon" title="설정" aria-label="설정">⚙</button>
   </header>
 
   <main class="wrap">
+    <div id="notice" class="status" hidden></div>
+    <div data-pane="today">
     <section id="market" class="market" aria-label="시장 상황" hidden></section>
-    <nav class="mylinks" aria-label="기록">
-      <a href="my.html#record">📈 추천 성적표</a>
-      <a href="my.html#journal">📒 매매 일지</a>
-    </nav>
+    <div id="runBad" class="provisional" hidden></div>
+    <section id="alerts" class="panel alerts" hidden></section>
     <section id="top3" class="panel top3" aria-label="오늘의 3종목" hidden></section>
+    <div id="todayEmpty" class="empty" hidden>아직 장 마감 결과가 없어요.<br><a href="#find" class="primary" data-view="find">직접 찾아보기</a></div>
+    </div>
+    <div data-pane="check" hidden>
     <section class="panel check" aria-label="종목 직접 확인">
       <form id="checkForm" class="check-form">
         <label for="checkQ">내 종목 확인 <small>눌림목인지, 5일선 지지인지 바로 알려 줘요</small></label>
@@ -35,6 +37,8 @@
       <div id="checkRecent" class="check-recent" hidden></div>
       <div id="checkOut" aria-live="polite"></div>
     </section>
+    </div>
+    <div data-pane="find" hidden>
     <nav class="modes" aria-label="검색기 고르기">
       <button type="button" data-mode="pb">눌림목<small>크게 오른 뒤 쉬는 중</small></button>
       <button type="button" data-mode="ma5">5일선 지지<small>천천히 오르는 중</small></button>
@@ -120,8 +124,6 @@
       </details>
     </details>
 
-    <section id="alerts" class="panel alerts" hidden></section>
-
     <div id="status" class="status" hidden></div>
 
     <div id="chips" class="chips" hidden></div>
@@ -139,18 +141,27 @@
     </div>
 
     <section id="results"></section>
+    </div>
   </main>
+
+  <nav class="tabbar" aria-label="메뉴">
+    <a href="index.html#today" data-view="today" class="on" aria-current="page"><i aria-hidden="true">🏠</i>오늘</a>
+    <a href="index.html#find" data-view="find"><i aria-hidden="true">🔍</i>찾기</a>
+    <a href="index.html#check" data-view="check"><i aria-hidden="true">✅</i>종목 확인</a>
+    <a href="my.html"><i aria-hidden="true">📒</i>기록</a>
+  </nav>
 
   <button type="button" id="btnTop" class="to-top" aria-label="맨 위로" title="맨 위로" hidden>↑</button>
 
   <dialog id="dlgSettings">
     <form method="dialog" class="panel">
-      <h2 id="settingsTitle">서버 연결 · 관리</h2>
+      <h2 id="settingsTitle">설정</h2>
       <label>서버 주소<input name="server" placeholder="https://pullback-finder.vercel.app" autocomplete="off" inputmode="url"></label>
       <label>토큰<input name="token" placeholder="서버 창에 나온 토큰" autocomplete="off"></label>
       <p class="hint">기본 서버는 Vercel(<b>https://pullback-finder.vercel.app</b>)입니다. 집 PC 서버를 쓰려면 <b>webapp_server.bat</b> 창에 나온 주소와 토큰을 넣으세요.</p>
       <p id="notifyInfo" class="hint"></p>
       <p id="runInfo" class="hint"></p>
+      <button id="btnTheme" type="button" class="ghost small"></button>
       <button id="btnNotify" type="button" class="ghost small" hidden>알림 시험</button>
       <button id="btnClearCache" type="button" class="ghost small" title="서버에 저장된 KRX 시세·조회 캐시 지우기">저장된 시세 지우기</button>
       <p id="testMsg" class="hint"></p>
