@@ -188,6 +188,8 @@ async function connect() {
     if (!last) showStatus('');
     Sync.run().catch(() => {}).then(checkAlerts);      // 서버에 보관한 찜·메모를 먼저 받음
     checkDaily();
+    drawMarket();
+    Journal.sync().catch(() => {});
     return true;
   } catch (e) {
     showStatus(esc(e.message), 'err');
@@ -205,7 +207,53 @@ async function checkDaily() {
   if (!features.sync) return;
   try { daily = await api('/api/daily', { timeout: 20000 }); } catch (_) { return; }
   renderDaily();
+  checkTop3();
 }
+// 코스피·코스닥 흐름 한 줄
+async function drawMarket() {
+  const el = document.getElementById('market');
+  let m;
+  try { m = await Market.get(); } catch (_) { el.hidden = true; return; }
+  const down = m.items.filter((x) => x.state === 'down').map((x) => x.name);
+  el.hidden = false;
+  el.innerHTML = `<div class="mk-row">${m.items.map((x) => `<span class="mk"><b>${esc(x.name)}</b><span class="bstat ${DIR_TXT[x.state][0]}">${DIR_TXT[x.state][1]}</span>` +
+    `<span class="mk-n">${fmt.won(x.close)} ${pctTag(x.pct)}</span></span>`).join('')}${helpMark('market')}</div>` +
+    (down.length ? `<p>${down.join('·')} 지수가 내리는 흐름이에요. 사더라도 수량을 줄이고 손절가를 꼭 지키세요.</p>` : '');
+}
+// 오늘의 3종목: 자동 조회가 골라 둔 것. 아직 없으면 (기능이 생기기 전 결과) 서버에 골라 달라고 함
+const top3El = document.getElementById('top3');
+let top3 = null;
+async function checkTop3() {
+  if (!daily || !daily.day) return;
+  top3 = daily.top3;
+  if (!top3 || top3.error) {
+    top3El.hidden = false;
+    top3El.innerHTML = '<p class="check-msg"><span class="spin"></span> 오늘의 3종목을 고르는 중…</p>';
+    try { top3 = (await api('/api/top3', { method: 'POST', timeout: 200000 })).top3; } catch (e) {
+      top3El.innerHTML = `<h2>오늘의 3종목</h2><p class="check-msg err">${esc(e.message)}</p>`;
+      return;
+    }
+  }
+  renderTop3();
+}
+function renderTop3() {
+  if (!top3) return;
+  const l = top3.items;
+  top3El.hidden = false;
+  top3El.innerHTML = `<details${localStorage.getItem('pb.top3Fold') ? '' : ' open'}><summary><h2>오늘의 3종목 ${helpMark('top3')}<small class="muted">${fmt.md(daily.day)} 장 마감 기준</small></h2></summary>
+    <p class="t3-warn">시험 중인 기준이에요. 실제로 맞았는지는 <a href="my.html#record">추천 성적표</a>에 쌓이고 있어요.</p>` +
+    (l.length ? `<ol>${l.map((x, i) => `<li><button type="button" class="t3-main" data-t3="${i}"><span class="t3-h"><b>${x.rank}. ${esc(x.name || x.code)}</b><span>${fmt.won(x.close)}원</span></span>
+      <span class="t3-why"><i class="ok">✓</i>${esc(x.why)}</span>${x.caution ? `<span class="t3-why"><i class="no">!</i>${esc(x.caution)}</span>` : ''}</button>
+      <div class="t3-acts">${buyBadge(x.buy)}<button type="button" class="ghost small" data-t3-size="${i}">몇 주 살까</button><button type="button" class="ghost small" data-analyze="${esc(x.code)}" data-name="${esc(x.name || '')}">분석</button></div></li>`).join('')}</ol>`
+      : '<p class="check-msg">매수가에 가까운 종목이 없어서 고르지 않았어요. 쉬는 것도 방법이에요.</p>') +
+    (l.length && l.length < 3 ? `<p class="hint">조건에 맞는 종목이 ${l.length}개뿐이에요.</p>` : '') + '</details>';
+  top3El.firstChild.addEventListener('toggle', (e) => { if (e.target.open) localStorage.removeItem('pb.top3Fold'); else localStorage.setItem('pb.top3Fold', '1'); });
+}
+top3El.addEventListener('click', (e) => {
+  const s = e.target.closest('[data-t3-size]'), c = e.target.closest('[data-t3]');
+  if (s) { const x = top3.items[+s.dataset.t3Size]; Size.open({ ...x, tags: [x.mode === 'ma5' ? '5일선 지지' : '눌림목', '오늘의 3종목'] }); }
+  else if (c) { const x = top3.items[+c.dataset.t3]; openChart(x, x.mode); }
+});
 // 마지막 자동 조회가 실패했거나 알림을 못 보냈으면 그 내용
 function runProblem(run) {
   if (!run) return '';
@@ -584,7 +632,8 @@ function render() {
       </div>
       ${x.buy ? `<div class="buy-row">${buyBadge(x.buy)}<span class="buy-r">${x.buy.rr ? `<span class="rr" title="손익비 1:${x.buy.rr}">지금 사면 목표 +${x.buy.reward_pct}% · 손절 -${x.buy.risk_pct}%${detail ? ` · 손익비 1:${x.buy.rr}` : ''}</span>` : ''}<button type="button" class="split-copy" data-split="${i}" title="종목명·코드·현재가·3분할 매수가 복사 후 공유">📤 매수가 복사</button></span></div>` : ''}
       ${reasons}
-      <button type="button" class="ghost small ana-btn" data-analyze="${esc(x.code)}" data-name="${esc(x.name || '')}">분석 <span class="muted">테마·뉴스·재무</span></button>
+      <div class="card-acts"><button type="button" class="ghost small ana-btn" data-analyze="${esc(x.code)}" data-name="${esc(x.name || '')}">분석 <span class="muted">테마·뉴스·재무</span></button>
+        ${x.buy && x.buy.state !== 'broken' ? `<button type="button" class="ghost small" data-size="${i}">몇 주 살까</button>` : ''}</div>
       ${detail ? `<div class="meta">${isMa5 ? ma5Tags(x) : `
         <span class="tag surge">급등 ${fmt.md(x.surge_day)} ${fmt.pct(x.pct)}</span>
         <span class="tag">${x.after}일 경과</span>
@@ -688,6 +737,8 @@ results.addEventListener('click', (e) => {
     if (x) copySplit(x.name, x.code, x.close, x.buy);
     return;
   }
+  const zb = e.target.closest('button[data-size]');
+  if (zb) { Size.open({ ...shown[+zb.dataset.size], mode }); return; }
   const sb = e.target.closest('button[data-star]');
   if (sb) {
     e.stopPropagation();

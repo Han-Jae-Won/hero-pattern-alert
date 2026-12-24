@@ -20,7 +20,11 @@ API (모든 /api 요청에 X-Token 헤더 필요, 응답 JSON)
   POST /api/cache/clear               받아 둔 KRX 시세 지우기
   GET  /api/backtest?day=&mode=&horizon=   그날 추천 종목의 뒤 성적 (하루치, 조건은 조회와 같은 이름)
   POST /api/state {"stars","memos"}   찜·메모를 서버 것과 합쳐 돌려줌
-  GET  /api/daily                     마지막 장 마감 자동 조회 결과
+  POST /api/journal {"trades"}        매매 일지를 서버 것과 합쳐 돌려줌
+  GET  /api/daily                     마지막 장 마감 자동 조회 결과 (오늘의 3종목 top3 포함)
+  POST /api/top3                      마지막 자동 조회 결과에 오늘의 3종목이 없으면 지금 골라 저장
+  GET  /api/record                    추천 성적표
+  GET  /api/market                    코스피·코스닥 흐름
   POST /api/notify/test               알림 채널로 시험 글 보내기
   GET  /api/cron/daily                장 마감 자동 조회 (Vercel 예약 실행, X-Token 대신 CRON_SECRET)
   GET  /api/cron/watch                장중 찜 종목 확인 (위와 같음)
@@ -48,7 +52,7 @@ from fastapi.responses import JSONResponse  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 
 from stock_db import SurgeError  # noqa: E402
-from webapp import analyze, backtest, check, core, daily, ma5, store  # noqa: E402
+from webapp import analyze, backtest, check, core, daily, ma5, market, record, store, top3  # noqa: E402
 
 STATIC = Path(__file__).resolve().parent / "static"
 TOKEN_FILE = ROOT / "captures" / "webapp.json"
@@ -207,7 +211,40 @@ def state(req: Request, doc: dict = Body(...)):
 
 @app.get("/api/daily", dependencies=[Depends(need_token), Depends(need_store)])
 def daily_last(req: Request):
-    return {**(store.load("daily", req.headers) or {}), "run": store.load("cron", req.headers)}
+    docs = store.load_many(["daily", "cron"], req.headers)
+    return {**(docs["daily"] or {}), "run": docs["cron"]}
+
+
+@app.post("/api/journal", dependencies=[Depends(need_token), Depends(need_store)])
+def journal(req: Request, doc: dict = Body(...)):
+    return store.sync_journal(doc, req.headers)
+
+
+@app.post("/api/top3", dependencies=[Depends(need_token), Depends(need_store)])
+def top3_now(req: Request):
+    doc = store.load("daily", req.headers)
+    if not doc:
+        return {"day": None, "top3": None}
+    if not doc.get("top3") or doc["top3"].get("error"):
+        doc["top3"] = top3.build(core.load_cfg(), doc, req.headers)
+        now = store.load("daily", req.headers)       # 고르는 사이 자동 조회가 새 결과를 저장했으면 덮지 않음
+        if now and now["day"] == doc["day"]:
+            store.save("daily", {**now, "top3": doc["top3"]}, req.headers)
+    return {"day": doc["day"], "top3": doc["top3"]}
+
+
+@app.get("/api/record", dependencies=[Depends(need_token), Depends(need_store)])
+def record_report(req: Request):
+    docs = store.load_many(["record", "daily"], req.headers)
+    doc, last = docs["record"] or record.new_doc(), docs["daily"]
+    if last and last["day"] not in doc["days"]:      # 아직 적지 않은 마지막 조회 결과도 같이 보여 줌 (저장은 다음 자동 조회 때)
+        record.add_day(doc, last, market.load(core.load_cfg()))
+    return {**record.report(doc), "error": (last or {}).get("record_error")}
+
+
+@app.get("/api/market", dependencies=[Depends(need_token)])
+def market_now():
+    return market.overview(core.load_cfg())
 
 
 @app.post("/api/notify/test", dependencies=[Depends(need_token)])

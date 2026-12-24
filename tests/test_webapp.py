@@ -12,10 +12,13 @@ os.environ["WEBAPP_TOKEN"] = "t"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import stock_db  # noqa: E402
-from webapp import backtest, core, daily, ma5, naver, server, store  # noqa: E402
+from webapp import analyze, backtest, core, daily, ma5, market as mkt, naver, server, store  # noqa: E402
 
 TODAY = dt.date(2026, 12, 22)          # 화요일
 EMPTY = pd.DataFrame()
+INDEX = [{"time": (TODAY - dt.timedelta(days=99 - k)).isoformat(), "close": 1000.0 + k} for k in range(130)]      # 날마다 1씩 오르는 지수
+ANALYSIS = {"alert": "", "attention": {"met": 3, "seen": 6, "level": "mid"}, "trend": {"state": "up"},
+            "finance": {"checks": [{"ok": True, "name": "영업이익 흑자"}, {"ok": False, "name": "부채비율"}]}}
 
 
 class Clock(dt.datetime):
@@ -50,6 +53,9 @@ def market(monkeypatch, tmp_path):
     monkeypatch.setattr(core.dt, "datetime", Clock)
     monkeypatch.setattr(core, "_KRX_READY", [])
     monkeypatch.setattr(Clock, "at", dt.datetime(2026, 12, 22, 17, 0, tzinfo=core.KST))
+    monkeypatch.setattr(core, "markets", lambda cfg: ["KOSPI"])
+    monkeypatch.setattr(mkt, "bars", lambda mk: INDEX)
+    monkeypatch.setattr(analyze, "run", lambda code, cfg, name="", headers=None: ANALYSIS)
     core.clear_cache()
     yield frames
     core.clear_cache()

@@ -430,3 +430,63 @@ dialog.ana .help-body section { scroll-margin-top: 0; padding-bottom: 14px; bord
 .ana-table th:first-child { text-align: left; }
 .ana-table thead small { display: block; font-weight: 400; color: var(--muted); }
 .ana-table .down { color: var(--down); }
+
+/* 시장 상황 · 기록 링크 · 오늘의 3종목 */
+.market { margin-bottom: 10px; font-size: 13px; }
+.mk-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.mk { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.mk-n { color: var(--muted); }
+.market p { margin: 6px 0 0; color: var(--c-orange); word-break: keep-all; }
+.market .up, .rec-sec .up, .size .up { color: var(--c-red); } .market .down, .rec-sec .down, .size .down { color: var(--c-blue); }
+.mylinks { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 10px; }
+.mylinks a { display: flex; align-items: center; justify-content: center; min-height: 44px; border: 1px solid var(--line2); border-radius: 10px;
+  background: var(--panel); color: var(--text); text-decoration: none; font-weight: 600; }
+.mylinks a:hover { border-color: var(--accent); }
+.top3 { margin-bottom: 10px; }
+.top3 h2, .rec-sec h2 { margin: 0 0 6px; font-size: 16px; }
+.top3 h2 small { margin-left: 8px; font-size: 12px; font-weight: 400; }
+.top3 summary { display: flex; align-items: center; padding: 0; color: var(--text); list-style: none; }
+.top3 summary::-webkit-details-marker { display: none; }
+.top3 summary::after { content: "▾"; margin-left: auto; color: var(--muted); }
+.top3 [open] > summary::after { content: "▴"; }
+.top3 summary h2 { margin: 0; } .top3 [open] > summary h2 { margin-bottom: 6px; }
+.t3-warn { margin: 0 0 4px; font-size: 13px; color: var(--c-yellow); word-break: keep-all; }
+.t3-warn a { color: inherit; }
+.top3 ol { list-style: none; margin: 0; padding: 0; }
+.top3 li { padding: 10px 0; border-top: 1px solid var(--line); }
+.top3 li:last-child { padding-bottom: 0; }
+.t3-main { display: block; width: 100%; padding: 0; background: none; border: 0; text-align: left; cursor: pointer; }
+.t3-h { display: flex; justify-content: space-between; gap: 8px; font-size: 16px; }
+.t3-why { display: flex; gap: 8px; margin-top: 4px; font-size: 13px; color: var(--text2); word-break: keep-all; }
+.t3-why i { flex: none; width: 12px; font-style: normal; font-weight: 700; text-align: center; }
+.t3-why .ok { color: var(--c-green); } .t3-why .no { color: var(--c-orange); }
+.t3-acts, .card-acts, .buy-acts, .tr-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.card-acts { margin: 0 0 8px; } .card-acts .ana-btn { margin: 0; }
+
+/* 몇 주 살까 · 매매 일지 창 */
+.sheet .help-body label { margin-bottom: 10px; font-size: 13px; }
+textarea { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line2); border-radius: 8px; padding: 8px 10px; width: 100%; resize: vertical; }
+.size-total { font-size: 16px; } .size-total b { font-size: 22px; }
+.size-res { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 10px 0 0; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+.tags { border: 0; margin: 0 0 10px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.tags legend { padding: 0 0 6px; font-size: 13px; color: var(--muted); }
+.sheet .help-body .tags .chip { flex-direction: row; align-items: center; margin: 0; min-height: 36px; }
+.tags .chip:has(:checked) { border-color: var(--accent); background: rgba(59,130,246,.2); color: var(--text); }
+.trade-err:empty { display: none; }
+@media (pointer: coarse) { textarea { font-size: 16px; } }
+
+/* 성적표 · 일지 화면 */
+.rec-sec { margin-bottom: 10px; }
+.rec-sec h3 { margin: 14px 0 2px; font-size: 14px; }
+.rec th small, .rec td small, .bt-list li small { display: block; font-size: 11px; color: var(--muted); }
+.rec-nums { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 8px; }
+.rec-nums span { display: grid; } .rec-nums b { font-size: 18px; }
+.rec-ins { margin: 0 0 8px; padding-left: 18px; }
+.rec-r { display: flex; gap: 10px; flex: none; text-align: right; font-size: 12px; }
+.rec-r span { min-width: 40px; }
+.trades { list-style: none; margin: 0; padding: 0; }
+.trades li { padding: 12px 0; border-top: 1px solid var(--line); }
+.trades li:first-child { border-top: 0; }
+.tr-top { display: flex; justify-content: space-between; font-size: 16px; }
+.trades p { margin: 6px 0 0; } .trades .meta { margin-top: 6px; }

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 import time
 
@@ -103,11 +104,55 @@ def merge(a: dict | None, b: dict | None) -> dict:
     return a
 
 
+def _sync(name: str, merger, mine: dict, headers) -> dict:
+    with _LOCK:
+        saved = load(name, headers)
+        out = merger(saved, mine)
+        if out != saved:
+            save(name, out, headers)
+    return out
+
+
 def sync_state(mine: dict, headers=None) -> dict:
     """기기의 찜·메모를 받아 서버 것과 합쳐 저장하고, 합친 것을 돌려준다."""
-    with _LOCK:
-        saved = load("state", headers)
-        out = merge(saved, mine)
-        if out != saved:
-            save("state", out, headers)
-    return out
+    return _sync("state", merge, mine, headers)
+
+
+# ------------------------------------------------------------------ 매매 일지
+# {"trades": {id: 한 건}}. 찜과 같이 건마다 나중에 고친 쪽(t)을 따르고, 지운 것(on: false)도 남겨 둔다.
+_TEXT = {"code": 6, "name": 40, "mode": 4, "surge_day": 10, "market": 5, "buy_day": 10, "sell_day": 10, "why": 500, "review": 500}
+_NUMS = ("buy", "qty", "stop", "target", "sell")
+
+
+def _clean_trades(doc) -> dict:
+    src = doc.get("trades") if isinstance(doc, dict) else None
+    now, out = int(time.time() * 1000) + 60_000, {}
+    for key, v in list((src if isinstance(src, dict) else {}).items())[:3000]:
+        if not isinstance(v, dict) or not re.fullmatch(r"[0-9a-z]{6,24}", str(key)):
+            continue
+        try:
+            t = max(0, min(int(v.get("t") or 0), now))
+            if not v.get("on"):
+                out[key] = {"t": t, "on": False}
+                continue
+            nums = {k: float(v[k]) if v.get(k) not in (None, "") else None for k in _NUMS}
+        except (TypeError, ValueError):
+            continue
+        if any(n is not None and not 0 <= n < 1e12 for n in nums.values()) or not nums["buy"] or not nums["qty"]:
+            continue
+        tags = v.get("tags") if isinstance(v.get("tags"), list) else []
+        out[key] = {"t": t, "on": True, **{k: str(v.get(k) or "")[:n] for k, n in _TEXT.items()}, **nums,
+                    "tags": [str(x)[:20] for x in tags[:10]]}
+    return {"trades": out}
+
+
+def merge_trades(a: dict | None, b: dict | None) -> dict:
+    a, b = _clean_trades(a), _clean_trades(b)
+    for key, v in b["trades"].items():
+        if key not in a["trades"] or v["t"] > a["trades"][key]["t"]:
+            a["trades"][key] = v
+    return a
+
+
+def sync_journal(mine: dict, headers=None) -> dict:
+    return _sync("journal", merge_trades, mine, headers)
