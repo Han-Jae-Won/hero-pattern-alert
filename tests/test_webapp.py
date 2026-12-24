@@ -12,7 +12,7 @@ os.environ["WEBAPP_TOKEN"] = "t"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import stock_db  # noqa: E402
-from webapp import backtest, core, daily, ma5, server, store  # noqa: E402
+from webapp import backtest, core, daily, ma5, naver, server, store  # noqa: E402
 
 TODAY = dt.date(2026, 12, 22)          # 화요일
 EMPTY = pd.DataFrame()
@@ -46,6 +46,7 @@ def market(monkeypatch, tmp_path):
     monkeypatch.setattr(stock_db, "quality_filter", lambda items, cfg, day: items)
     monkeypatch.setattr(core, "CACHE_DIR", tmp_path / "cache")
     monkeypatch.setattr(store, "DIR", tmp_path / "store")
+    monkeypatch.setattr(naver, "index", lambda headers=None, refresh=False: {})
     monkeypatch.setattr(core.dt, "datetime", Clock)
     monkeypatch.setattr(core, "_KRX_READY", [])
     monkeypatch.setattr(Clock, "at", dt.datetime(2026, 12, 22, 17, 0, tzinfo=core.KST))

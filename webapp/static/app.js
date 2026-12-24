@@ -575,6 +575,7 @@ function render() {
       </div>
       ${x.buy ? `<div class="buy-row">${buyBadge(x.buy)}<span class="buy-r">${x.buy.rr ? `<span class="rr" title="손익비 1:${x.buy.rr}">지금 사면 목표 +${x.buy.reward_pct}% · 손절 -${x.buy.risk_pct}%${detail ? ` · 손익비 1:${x.buy.rr}` : ''}</span>` : ''}<button type="button" class="split-copy" data-split="${i}" title="종목명·코드·현재가·3분할 매수가 복사 후 공유">📤 매수가 복사</button></span></div>` : ''}
       ${reasons}
+      <button type="button" class="ghost small ana-btn" data-analyze="${esc(x.code)}" data-name="${esc(x.name || '')}">분석 <span class="muted">테마·뉴스·재무</span></button>
       ${detail ? `<div class="meta">${isMa5 ? ma5Tags(x) : `
         <span class="tag surge">급등 ${fmt.md(x.surge_day)} ${fmt.pct(x.pct)}</span>
         <span class="tag">${x.after}일 경과</span>
@@ -776,6 +777,7 @@ function renderCheck() {
     <p class="check-msg"><b>${fmt.won(r.close)}</b>원 ${r.pct != null ? `(${fmt.pct(r.pct)})` : ''} <span class="muted">${fmt.md(r.day)} 시세 · 지금 조회 조건 기준</span></p>
     ${r.provisional ? '<div class="provisional"><b>장중 잠정</b> 장이 끝나면 결과가 달라질 수 있어요.</div>' : ''}
     ${notes.map((t) => `<p class="hint">${t}</p>`).join('')}
+    <button type="button" class="primary small ana-btn" data-analyze="${esc(r.code)}" data-name="${esc(r.name || '')}">분석 보기 · 테마·뉴스·재무</button>
     <div class="check-blocks">${checkBlock('pb', '눌림목')}${checkBlock('ma5', '5일선 지지')}</div>`;
 }
 checkEl.form.addEventListener('submit', (e) => { e.preventDefault(); checkEl.q.blur(); checkStock(checkEl.q.value); });

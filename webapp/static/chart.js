@@ -55,6 +55,9 @@ function syncMetaControls() {
   updateStarBtn();
   if (code) {
     btnNaver.href = naverUrl(code);
+    const an = document.getElementById('btnAnalyze');
+    an.dataset.analyze = code;
+    an.dataset.name = name;
     memoInput.value = Memos.get(code);
   }
   btnFixOne.hidden = !features.fixed || !code;
@@ -391,7 +394,7 @@ async function load(fresh = false) {
   try {
     const d = await api(chartUrl(code, name, surgeDay, fresh), { timeout: 30000 });
     if (my !== seq) return;
-    if (d.name) { name = d.name; setTitle(name); }
+    if (d.name) { name = d.name; setTitle(name); document.getElementById('btnAnalyze').dataset.name = name; }
     lastData = d;
     info(d);
     draw(d);

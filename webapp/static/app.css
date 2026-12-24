@@ -394,3 +394,33 @@ dialog.help[open] { display: flex; flex-direction: column; }
   .tools select { min-width: 0; flex: 0 1 auto; }
   dialog.help { margin: auto 0 0; border-radius: 16px 16px 0 0; width: 100vw; max-height: 90dvh; }
 }
+
+/* [분석] 창 */
+.ana-btn { white-space: nowrap; }
+.card .ana-btn { margin-bottom: 8px; }
+dialog.ana .help-body section { scroll-margin-top: 0; padding-bottom: 14px; border-bottom: 1px solid var(--line); margin-bottom: 14px; }
+.ana .help-body h3 { margin: 0 0 8px; }
+.ana .help-body h4 { margin: 14px 0 6px; font-size: 14px; color: var(--text); }
+.ana .check-list, .ana .ana-news, .ana .ana-themes { padding: 0; list-style: none; }
+.ana .check-list .wait i { color: var(--muted); }
+.ana .check-list small { white-space: normal; }
+.ana .check-list .ok i { color: var(--c-green); } .ana .check-list .no i { color: var(--c-red); }
+.ana-nums { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; }
+.ana-ind { margin-top: 10px !important; }
+.ana-themes { margin-top: 10px !important; }
+.ana-themes li { border: 1px solid var(--line2); border-radius: 10px; padding: 8px 12px; }
+.ana-themes .hint { margin: 4px 0 0; }
+.ana-th { display: flex; justify-content: space-between; gap: 8px; }
+.ana-th small { white-space: nowrap; }
+.ana-news a { color: inherit; text-decoration: none; display: block; padding: 6px 0; }
+.ana-news a:hover b { text-decoration: underline; }
+.ana-news b { display: block; font-weight: 500; }
+.ana-more { display: inline-block; margin-top: 8px; font-size: 13px; color: var(--c-blue); }
+.ana-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 8px; margin-bottom: 10px; }
+.ana-facts span { display: grid; }
+.ana-scroll { overflow-x: auto; margin-top: 12px; }
+.ana-table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; color: var(--text); }
+.ana-table th, .ana-table td { padding: 6px 8px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--line); }
+.ana-table th:first-child { text-align: left; }
+.ana-table thead small { display: block; font-weight: 400; color: var(--muted); }
+.ana-table .down { color: var(--down); }

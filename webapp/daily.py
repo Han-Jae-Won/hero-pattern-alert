@@ -9,7 +9,7 @@ from __future__ import annotations
 import datetime as dt
 import logging
 
-from webapp import core, ma5, store
+from webapp import core, ma5, naver, store
 
 TOP = 5
 KINDS = {"zone": "매수 구간", "near": "1차 임박", "deep": "3차 아래", "broken": "손절선 이탈"}
@@ -122,6 +122,11 @@ def _run(cfg: dict | None, headers=None) -> dict:
             found[key] = {"items": [], "error": str(e)}
     if all(r.get("error") for r in found.values()):
         raise RuntimeError(found["pb"]["error"])
+    if can_store:
+        try:
+            naver.index(headers, refresh=True)       # [분석] 에 쓰는 테마별 종목 표
+        except Exception as e:
+            logging.warning("테마 표 만들기 실패: %s", e)
     stars = star_rows(cfg, store.load("state", headers)) if can_store else []
     if can_store:
         store.save("daily", {"day": day, **found, "stars": stars}, headers)
