@@ -18,6 +18,12 @@
   </header>
 
   <main class="wrap">
+    <section id="market" class="market" aria-label="시장 상황" hidden></section>
+    <nav class="mylinks" aria-label="기록">
+      <a href="my.html#record">📈 추천 성적표</a>
+      <a href="my.html#journal">📒 매매 일지</a>
+    </nav>
+    <section id="top3" class="panel top3" aria-label="오늘의 3종목" hidden></section>
     <section class="panel check" aria-label="종목 직접 확인">
       <form id="checkForm" class="check-form">
         <label for="checkQ">내 종목 확인 <small>눌림목인지, 5일선 지지인지 바로 알려 줘요</small></label>
@@ -159,6 +165,7 @@
   <script src="common.js"></script>
   <script src="help.js"></script>
   <script src="analysis.js"></script>
+  <script src="trade.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

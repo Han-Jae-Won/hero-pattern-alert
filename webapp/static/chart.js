@@ -133,6 +133,7 @@ function buyPanel(d) {
       <button type="button" class="lv tg" data-price="${b.target}" data-label="목표가"><em>목표</em>${fmt.won(b.target)} ${gap(b.target)}</button>
     </div>
     <button type="button" class="split-copy wide" data-split="1">📤 3분할 매수가 복사·공유</button>
+    <div class="buy-acts"><button type="button" class="ghost small" data-size>몇 주 살까</button><button type="button" class="ghost small" data-log>매매 일지에 적기</button></div>
     <details class="rule"><summary>어떻게 정했나요? (가격을 누르면 복사됩니다)</summary>
       ${isMa5 ? '5일선을 1차, 5일선보다 1.5% 아래를 3차, 그 가운데를 2차 매수가로 잡았습니다 (호가 단위로 내림). 5일선보다 3% 내려가면 지지가 깨진 것으로 보고 손절가, 최근 20일 고가를 목표가로 둡니다 (고가가 1차에서 5% 안쪽이면 +10%). 5일선은 매일 바뀌니 매수가도 매일 바뀝니다. 투자 판단은 직접 하세요.' : `급등 전날 종가에서 급등 뒤 고점까지 오른 폭을 기준으로, 그 폭의 38.2%만큼 내려온 값을 1차, 절반(50%) 내려온 값을 3차, 그 가운데를 2차 매수가로 잡았습니다 (호가 단위로 내림).
       급등 전 종가를 깨면 급등분을 다 반납한 것이라 손절가, 급등 뒤 고점을 목표가로 둡니다. 투자 판단은 직접 하세요.`}
@@ -140,6 +141,12 @@ function buyPanel(d) {
 }
 
 document.getElementById('buy').addEventListener('click', async (e) => {
+  if (e.target.closest('[data-size], [data-log]')) {
+    const z = lastData.pullback || lastData.support;
+    const x = { code, name, mode: isMa5 ? 'ma5' : 'pb', surge_day: lastData.pullback ? lastData.pullback.surge_day : '', close: z.close, buy: z.buy };
+    if (e.target.closest('[data-size]')) Size.open(x); else Journal.edit(null, x);
+    return;
+  }
   if (e.target.closest('button[data-split]')) {
     const z = lastData && (lastData.pullback || lastData.support);
     if (z) copySplit(name, code, z.close, z.buy);

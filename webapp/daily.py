@@ -12,7 +12,7 @@ import logging
 from concurrent.futures import ThreadPoolExecutor
 
 import market_days
-from webapp import core, ma5, naver, store
+from webapp import core, ma5, naver, record, store, top3
 from webapp.backtest import split3
 
 TOP = 5
@@ -90,6 +90,10 @@ def message(day: str, found: dict, stars: list[dict]) -> str:
             b = x.get("buy")
             pos = "" if not b else " · 매수 구간" if b["state"] == "zone" else f" · 1차 {b['buy1']:,}원"
             lines.append(f"{x['rank']}위 {x['name'] or x['code']} {x['close']:,}원{pos}")
+    picks = (found.get("top3") or {}).get("items") or []
+    if picks:
+        lines.append("\n오늘의 3종목 (시험 중인 기준)")
+        lines += [f"{x['rank']}. {x['name'] or x['code']} {x['close']:,}원 · {x['why']} 조심: {x['caution']}" for x in picks]
     if stars:
         lines.append("\n★ 찜")
         lines += [f"{r['name'] or r['code']} {KINDS[r['kind']]} · 현재 {r['close']:,.0f}원 · 1차 {r['buy1']:,}원" for r in stars]
@@ -118,13 +122,16 @@ def _run(cfg: dict | None, headers=None) -> dict:
     if dt.date.fromisoformat(day).weekday() >= 5:
         return {"skipped": "주말"}
     can_store = store.available()
-    doc = store.load("daily", headers) if can_store else None
+    docs = store.load_many(["daily", "record", "state"], headers) if can_store else {}
+    doc, before = docs.get("daily"), None
     if not doc or doc.get("day") != day:
+        before = doc
         doc = {"day": day, "pb": None, "ma5": None, "stars": [], "sent": []}
     # sent 가 없는 것은 이 기능이 생기기 전에 저장한 결과 (이미 보냄)
     sent = doc.setdefault("sent", [n for n, _ in channels(cfg)])
     todo = [k for k in ("pb", "ma5") if not doc.get(k) or doc[k].get("error")]
-    if not todo and all(n in sent for n, _ in channels(cfg)):
+    unrecorded = can_store and not doc.get("recorded")
+    if not todo and not unrecorded and all(n in sent for n, _ in channels(cfg)):
         return {"done": True, "skipped": "오늘은 이미 했습니다"}
     if todo:
         if not core.ensure_krx(cfg):
@@ -148,15 +155,30 @@ def _run(cfg: dict | None, headers=None) -> dict:
                 logging.warning("테마 표 만들기 실패: %s", e)
         if fixed:
             doc["sent"] = sent = []            # 새로 성공한 조회가 있으면 (다시) 보냄
-            doc["stars"] = star_rows(cfg, store.load("state", headers)) if can_store else []
-        if can_store:
-            store.save("daily", doc, headers)
+            doc["stars"] = star_rows(cfg, docs.get("state")) if can_store else []
+            try:
+                doc["top3"] = top3.build(cfg, doc, headers)
+            except Exception as e:
+                logging.exception("오늘의 3종목 실패")
+                doc["top3"] = {"items": [], "error": str(e)}
+            unrecorded = can_store
+    if unrecorded:                             # 추천 성적표. 실패해도 조회 결과와 알림은 나가고, 다음 재시도에서 다시 적음
+        try:
+            if not core.ensure_krx(cfg):
+                raise RuntimeError("KRX 준비 실패")
+            store.save("record", record.update(docs.get("record"), cfg, doc, before), headers)
+            doc["recorded"], doc["record_error"] = True, None
+        except Exception as e:
+            logging.exception("추천 성적표 기록 실패")
+            doc["recorded"], doc["record_error"] = False, str(e)
+    if can_store and (todo or unrecorded):
+        store.save("daily", doc, headers)
     res = notify(cfg, message(day, doc, doc["stars"]), skip=sent)
     if res["sent"] and can_store:
         doc["sent"] = sent + res["sent"]
         store.save("daily", doc, headers)
     return {"day": day, "pb": len(doc["pb"]["items"]), "ma5": len(doc["ma5"]["items"]), "stars": len(doc["stars"]),
-            "notify": res}
+            "record_error": doc.get("record_error"), "notify": res}
 
 
 # ------------------------------------------------------------------ 장중 찜 종목 확인

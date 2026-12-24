@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#111827">
+  <title>성적표 · 매매 일지</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="app.css">
+  <script>document.documentElement.dataset.theme = localStorage.getItem('pb.theme') === 'light' ? 'light' : 'dark';</script>
+</head>
+<body>
+  <header class="bar">
+    <a class="icon" href="index.html" id="btnBack" aria-label="목록으로">←</a>
+    <h1>성적표 · 매매 일지</h1>
+    <button class="icon help-btn" data-help="record" title="도움말" aria-label="도움말">?</button>
+  </header>
+  <main class="wrap">
+    <nav class="modes" aria-label="화면 고르기">
+      <button type="button" data-tab="record">추천 성적표<small>앱이 고른 종목의 결과</small></button>
+      <button type="button" data-tab="journal">매매 일지<small>내가 사고판 기록</small></button>
+    </nav>
+    <section id="record" hidden></section>
+    <section id="journal" hidden></section>
+  </main>
+  <script src="common.js"></script>
+  <script src="help.js"></script>
+  <script src="trade.js"></script>
+  <script src="my.js"></script>
+</body>
+</html>
