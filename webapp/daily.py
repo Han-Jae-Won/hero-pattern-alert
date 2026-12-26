@@ -12,6 +12,7 @@ import logging
 from webapp import alerts, core, naver, store
 from webapp.picks import ma5, pullback, record, top3
 
+
 def run(cfg: dict | None, headers=None) -> dict:
     """자동 조회 한 번. 언제 돌았고 어떻게 끝났는지도 저장해 설정 화면에서 볼 수 있게 한다."""
     at = dt.datetime.now(core.KST).strftime("%Y-%m-%d %H:%M")
@@ -34,7 +35,7 @@ def _run(cfg: dict | None, headers=None) -> dict:
     if dt.date.fromisoformat(day).weekday() >= 5:
         return {"skipped": "주말"}
     can_store = store.available()
-    docs = store.load_many(["daily", "record", "state"], headers) if can_store else {}
+    docs = store.load_many(["daily", "record", "state", "watch", "ended"], headers) if can_store else {}
     doc, before = docs.get("daily"), None
     if not doc or doc.get("day") != day:
         before = doc
@@ -50,11 +51,11 @@ def _run(cfg: dict | None, headers=None) -> dict:
             raise RuntimeError("KRX 준비 실패")
         if not core.has_prices(day, cfg):
             return {"skipped": "휴장일이거나 오늘 시세가 아직 없습니다"}
-        fixed = False
+        fixed = []
         for key in todo:
             try:
                 doc[key] = {"pb": pullback, "ma5": ma5}[key].search(cfg, day, {})
-                fixed = True
+                fixed.append(key)
             except Exception as e:
                 logging.exception("자동 조회 실패")
                 doc[key] = {"items": [], "error": str(e)}
@@ -66,7 +67,10 @@ def _run(cfg: dict | None, headers=None) -> dict:
             except Exception as e:
                 logging.warning("테마 표 만들기 실패: %s", e)
         if fixed:
-            doc["sent"] = sent = []            # 새로 성공한 조회가 있으면 (다시) 보냄
+            # 새로 성공한 조회가 있으면 보냄. 앞 글을 모두 받았으면 빠졌던 검색기만 (같은 종목을 두 번 알리지 않게)
+            had = [n for n, _ in alerts.channels(cfg)]
+            doc["only"] = fixed if had and sent and all(n in sent for n in had) else None
+            doc["sent"] = sent = []
             doc["stars"] = alerts.star_rows(cfg, docs.get("state")) if can_store else []
             try:
                 doc["top3"] = top3.build(cfg, doc, headers)
@@ -78,14 +82,23 @@ def _run(cfg: dict | None, headers=None) -> dict:
         try:
             if not core.ensure_krx(cfg):
                 raise RuntimeError("KRX 준비 실패")
-            store.save("record", record.update(docs.get("record"), cfg, doc, before), headers)
+            docs["record"] = record.update(docs.get("record"), cfg, doc, before)
+            store.save("record", docs["record"], headers)
+            record.mark_first(docs["record"], doc)
             doc["recorded"], doc["record_error"] = True, None
         except Exception as e:
             logging.exception("추천 성적표 기록 실패")
             doc["recorded"], doc["record_error"] = False, str(e)
     if can_store and (todo or unrecorded):
+        told = (docs.get("ended") or {}).get("told") or {}
+        doc["ended"], now = alerts.ended_rows(doc["stars"], docs.get("state"), docs.get("record"), told, day)
+        if now != told:
+            store.save("ended", {"told": now}, headers)
+            docs["ended"] = {"told": now}
         store.save("daily", doc, headers)
-    res = alerts.send(cfg, alerts.message(day, doc, doc["stars"]), skip=sent)
+    watch = docs.get("watch") or {}
+    log = (watch.get("log") or {}) if watch.get("day") == day else {}         # 장중에 이미 알린 찜 종목
+    res = alerts.send(cfg, alerts.message(day, doc, doc["stars"], log, doc.get("only")), skip=sent)
     if res["sent"] and can_store:
         doc["sent"] = sent + res["sent"]
         store.save("daily", doc, headers)

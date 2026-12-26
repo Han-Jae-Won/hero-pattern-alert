@@ -109,8 +109,21 @@ def follow(doc: dict, cfg: dict | None, day: str, idx: dict[str, list[dict]]) ->
         if got is None:                            # 거래정지·액면분할: 더 비교할 수 없음
             e.update(done=True, bars=[], res={"result": "skip", "ret": None, "days": 0, "fills": 0, "mkt": None})
             continue
+        gone = next((b["time"] for b in got if b["close"] <= e["buy"]["stop"]), None)
+        if gone and not e.get("ended"):
+            e["ended"] = gone                      # 종가가 손절가까지 내려옴 = 추천한 근거가 사라진 날
         e["bars"] += [[b["time"], b["open"], b["high"], b["low"], b["close"]] for b in got]
         settle(e, closes.get(e["market"], {}))
+
+
+def mark_first(doc: dict, daily: dict) -> None:
+    """자동 조회 결과의 종목마다 처음 추천한 날(first_day)을 붙인다."""
+    first = {(e["k"], e["code"], e["since"]): e["day"] for e in doc["items"]}
+    for k in KINDS:
+        for x in (daily.get(k) or {}).get("items") or []:
+            day = first.get((x.get("mode") or k, x["code"], x.get("surge_day") or x.get("start_day") or ""))
+            if day:
+                x["first_day"] = day
 
 
 def missed_days(doc: dict, cfg: dict | None, day: str) -> list[str]:
@@ -177,6 +190,14 @@ def groups(items: list[dict]) -> list[dict]:
     return [{"title": t, "rows": [{"name": n, **stat(l)} for n, l in rows if l]} for t, rows in out]
 
 
+def now_of(e: dict) -> dict:
+    """추천한 날 종가에서 지금까지: 마지막으로 확인한 날·종가·등락률 %. 20일이 차면 그날 등락률만."""
+    if e["bars"]:
+        day, close = e["bars"][-1][0], e["bars"][-1][4]
+        return {"now": round((close / e["close"] - 1) * 100, 1), "now_day": day, "last": close}
+    return {"now": e["r"].get(str(LAST)), "now_day": None, "last": None if e.get("done") else e["close"]}
+
+
 def report(doc: dict | None) -> dict:
     """성적표 화면에 보낼 내용."""
     doc = doc or new_doc()
@@ -184,7 +205,7 @@ def report(doc: dict | None) -> dict:
     for k, title in KINDS.items():
         mine = [e for e in doc["items"] if e["k"] == k]
         kinds[k] = {"title": title, "all": stat(mine), "groups": groups(mine),
-                    "items": [{**{f: e[f] for f in ("day", "code", "name", "rank", "score", "close", "surge_day", "mode", "r", "m", "res")},
+                    "items": [{**{f: e[f] for f in ("day", "code", "name", "rank", "score", "close", "surge_day", "mode", "r", "m", "res", "buy")}, **now_of(e),
                                "seen": LAST if e.get("done") else len(e["bars"])}
                               for e in sorted(mine, key=lambda e: (e["day"], -e["rank"]), reverse=True)[:100]]}
     return {"days": len(doc["days"]), "first": doc["days"][0] if doc["days"] else None, "last": doc["last"],

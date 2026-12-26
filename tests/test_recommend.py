@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from test_webapp import fill, market  # noqa: F401
+from webapp import core
 from webapp.picks import ma5, pullback
 
 SAVED = Path(__file__).parent / "data" / "recommend.json"
@@ -78,3 +79,20 @@ def test_same_picks_as_saved(market, request):  # noqa: F811
         rows = [f'"{k}": [\n' + ",\n".join(json.dumps(x, ensure_ascii=False) for x in v) + "\n]" for k, v in got.items()]
         SAVED.write_text("{" + ",\n".join(rows) + "}\n", encoding="utf-8")
     assert got == json.loads(SAVED.read_text(encoding="utf-8"))
+
+
+def test_spark_and_time(market):  # noqa: F811
+    """목록의 작은 그래프(최근 종가)와 추천한 때. 액면분할이 끼어도 그래프가 꺾이지 않는다."""
+    fill(market, REST, QUIET)
+    r = pullback.search({}, None, {})
+    assert r["items"][0]["spark"][-3:] == [12000, 11300, 11400] and len(r["items"][0]["spark"]) == 15 and r["at"] == "2026-12-22 17:00"
+    for ymd in sorted(market)[:-2]:                      # 마지막 이틀 전까지 값이 두 배였던 것으로 (2:1 분할)
+        o, h, lo, c, pct, v = market[ymd]["000001"]
+        market[ymd]["000001"] = (o * 2, h * 2, lo * 2, c * 2, pct, v)
+    x = {"code": "000001", "market": "KOSPI"}
+    core.clear_cache()
+    core.add_spark({}, "2026-12-22", [x], 15)
+    assert x["spark"][-3:] == [12000, 11300, 11400] and x["spark"][0] == 10000
+    fill(market, UP, MANY, code="000002")
+    core.clear_cache()
+    assert ma5.search({}, None, {})["items"][0]["spark"] == UP[-20:]

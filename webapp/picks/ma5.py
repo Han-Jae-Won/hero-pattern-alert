@@ -231,6 +231,7 @@ def search(cfg: dict | None, day: str | None, over: dict) -> dict:
             if x and matches(x, p):
                 x.pop("touch_days")
                 x.update(code=norm_code(code), name="", market=mk, close=int(x["close"]), high=int(round(x["high"])),
+                         spark=[round(b["close"]) for b in bars[-core.SPARK:]],
                          pct=round((bars[-1]["close"] / bars[-2]["close"] - 1) * 100, 1))
                 items.append(x)
         from pykrx import stock
@@ -252,7 +253,7 @@ def search(cfg: dict | None, day: str | None, over: dict) -> dict:
         x["rank"] = k
     res = {"mode": "ma5", "day": last_day, "params": p, "items": items,
            "filter_notes": notes, "seconds": round(time.time() - t0, 1), "cached": False,
-           "provisional": provisional}
+           "provisional": provisional, "at": core.now_text()}
     core.remember_result(key, res)
     return res
 

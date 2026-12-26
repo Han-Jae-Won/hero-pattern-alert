@@ -197,6 +197,43 @@ def _today_kst() -> dt.date:
     return dt.datetime.now(KST).date()
 
 
+def now_text() -> str:
+    """지금 (한국 시간). 추천한 때로 저장한다."""
+    return dt.datetime.now(KST).strftime("%Y-%m-%d %H:%M")
+
+
+SPARK = 20               # 목록의 작은 그래프에 쓸 종가 수
+
+
+def add_spark(cfg: dict | None, last_day: str, items: list[dict], days: int) -> None:
+    """목록의 작은 그래프: 조회할 때 받아 둔 시세에서 종목마다 최근 종가를 꺼내 붙인다 (새로 받지 않게 days 거래일까지만).
+    액면분할처럼 기준가가 바뀐 날 앞은 등락률에 맞춰 고친다 (ma5._series 와 같은 방법)."""
+    if not items:
+        return
+    d, tries, got = dt.date.fromisoformat(last_day), 0, 0
+    back: dict[str, list[float]] = {x["code"]: [] for x in items}          # 최신 → 과거
+    scale = dict.fromkeys(back, 1.0)
+    pct = dict.fromkeys(back, None)
+    while got < min(days, SPARK) and tries < days + 15:
+        tries += 1
+        frames = {mk: frame(d.isoformat(), mk) for mk in {x["market"] for x in items}} if d.weekday() < 5 else {}
+        got += any(f is not None for f in frames.values())
+        for x in items:
+            f, c = frames.get(x["market"]), x["code"]
+            if f is None or c not in f.index or float(f.at[c, "종가"]) <= 0:
+                continue
+            close, line = float(f.at[c, "종가"]), back[c]
+            if line and pct[c] is not None and pct[c] > -100:
+                want = line[-1] / (1 + pct[c] / 100)             # 다음 날 등락률로 본 이날 종가
+                if abs(want / (close * scale[c]) - 1) > 0.02:
+                    scale[c] = want / close
+            line.append(close * scale[c])
+            pct[c] = float(f.at[c, "등락률"])
+        d = stock_db.prev_weekday(d)
+    for x in items:
+        x["spark"] = [round(v) for v in reversed(back[x["code"]])]
+
+
 def stale(res: dict) -> bool:
     """장중에 만든 결과인데 이제 장이 끝났으면 다시 계산해야 함."""
     return bool(res.get("provisional")) and _final(res["day"])

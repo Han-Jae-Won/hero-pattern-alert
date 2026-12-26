@@ -15,11 +15,12 @@ from webapp.fields import name_of, won
 from webapp.picks.backtest import split3
 
 TOP = 5
+RISK_NOTE = "수익이 보장되지 않고 손실이 날 수 있어요. 투자 판단은 직접 하세요."
 KINDS = {"zone": "매수 구간", "near": "1차 임박", "deep": "3차 아래", "broken": "손절선 이탈"}
 
 
 def alert_kind(buy: dict | None) -> str | None:
-    """알릴 상태 (app.js alertKind 와 같음)."""
+    """알릴 상태 (static/alerts.js alertKind 와 같음)."""
     if not buy:
         return None
     if buy["state"] != "wait":
@@ -57,7 +58,7 @@ def send(cfg: dict | None, text: str, skip: list[str] = ()) -> dict:
 
 
 def star_rows(cfg: dict | None, state: dict | None, day: str | None = None) -> list[dict]:
-    """알릴 상태인 찜 종목. day 를 주면 마지막 시세가 그날 것인 종목만."""
+    """알릴 상태인 찜 종목 (알림을 끈 종목은 뺌). day 를 주면 마지막 시세가 그날 것인 종목만."""
     def one(item):
         code, m = item
         try:
@@ -71,16 +72,52 @@ def star_rows(cfg: dict | None, state: dict | None, day: str | None = None) -> l
         z = d["pullback"] or d.get("support")
         kind = alert_kind(z and z["buy"])
         return kind and {"code": code, "name": d["name"], "kind": kind, "close": z["close"],
-                         "buy1": z["buy"]["buy1"], "buy": z["buy"]}
-    on = [(c, m) for c, m in ((state or {}).get("stars") or {}).items() if m.get("on")]
+                         "buy1": z["buy"]["buy1"], "buy": z["buy"], "mode": m.get("mode") or "pb",
+                         "surge_day": m.get("surge_day") or ""}
+    on = [(c, m) for c, m in ((state or {}).get("stars") or {}).items() if m.get("on") and not m.get("mute")]
     with ThreadPoolExecutor(4) as ex:
         out = [r for r in ex.map(one, on) if r]
     return sorted(out, key=lambda r: list(KINDS).index(r["kind"]))
 
 
-def message(day: str, found: dict, stars: list[dict]) -> str:
-    lines = [f"[눌림목 검색기] {day[5:].replace('-', '/')} 장 마감 결과"]
-    for title, res in (("눌림목", found["pb"]), ("5일선 지지", found["ma5"])):
+def ended_rows(stars: list[dict], state: dict | None, record: dict | None, told: dict, day: str) -> tuple[list[dict], dict]:
+    """추천 근거가 사라진 종목(찜 + 오늘의 3종목이었던 것)과, 알린 날을 적은 새 told. 종목마다 한 번만 알린다."""
+    marks = (state or {}).get("stars") or {}
+    on = {f"{c}:{m.get('surge_day') or ''}" for c, m in marks.items() if m.get("on")}
+    told = {k: d for k, d in (told or {}).items() if k in on}       # 찜에서 뺐다 다시 넣으면 새로 셈
+    out = []
+    for r in stars:
+        key = f"{r['code']}:{r['surge_day']}"
+        if r["kind"] == "broken" and told.setdefault(key, day) == day:       # 같은 날 다시 만드는 알림에는 그대로 넣음
+            out.append({"code": r["code"], "name": r["name"], "close": r["close"], "stop": r["buy"]["stop"], "from": ""})
+    seen = {r["code"] for r in out} | {c for c, m in marks.items() if m.get("mute")}
+    for e in (record or {}).get("items") or []:
+        if e["k"] == "top3" and e.get("ended") == day and e["code"] not in seen:
+            seen.add(e["code"])
+            out.append({"code": e["code"], "name": e["name"], "close": e["bars"][-1][4] if e["bars"] else e["buy"]["stop"],
+                        "stop": e["buy"]["stop"], "from": e["day"]})
+    return out, told
+
+
+def star_lines(stars: list[dict], log: dict) -> list[str]:
+    """장 마감 글의 찜 부분. 장중에 이미 알린 종목은 따로 한 줄씩 모은다. 손절선을 깬 종목은 ended_rows 가 맡는다."""
+    new = [r for r in stars if r["kind"] != "broken" and r["code"] not in log]
+    lines = ["\n★ 찜", *(f"{name_of(r)} {KINDS[r['kind']]} · 현재 {won(r['close'])} · 1차 {won(r['buy1'])}" for r in new)] if new else []
+    if log:
+        close = {r["code"]: won(r["close"]) for r in stars}
+        lines.append("\n장중에 이미 알린 찜 종목")
+        lines += [f"{name_of({**v, 'code': c})} {v['at']} 알림" + (f" · 뒤로 {v['again']}번 더 들어옴" if v["again"] else "")
+                  + (f" · 마감 {close[c]}" if c in close else "") for c, v in log.items()]
+    return lines
+
+
+def message(day: str, found: dict, stars: list[dict], log: dict | None = None, only: list[str] | None = None) -> str:
+    """장 마감 글. log: 장중에 이미 알린 종목. only: 앞 글에서 빠졌던 검색기만 다시 보낼 때."""
+    lines = [f"[눌림목 검색기] {day[5:].replace('-', '/')} 장 마감 결과" + (" (빠졌던 것만)" if only else "")]
+    for key, title in (("pb", "눌림목"), ("ma5", "5일선 지지")):
+        if only and key not in only:
+            continue
+        res = found[key]
         if res.get("error"):
             lines.append(f"\n{title}: 조회 실패 ({res['error']})")
             continue
@@ -93,9 +130,13 @@ def message(day: str, found: dict, stars: list[dict]) -> str:
     if picks:
         lines.append("\n오늘의 3종목 (시험 중인 기준)")
         lines += [f"{x['rank']}. {name_of(x)} {won(x['close'])} · {x['why']} 조심: {x['caution']}" for x in picks]
-    if stars:
-        lines.append("\n★ 찜")
-        lines += [f"{name_of(r)} {KINDS[r['kind']]} · 현재 {won(r['close'])} · 1차 {won(r['buy1'])}" for r in stars]
+    if not only:
+        lines += star_lines(stars, log or {})
+        if found.get("ended"):
+            lines.append("\n추천이 끝난 종목 (손절가 아래로 내려와 근거가 사라짐)")
+            lines += [f"{name_of(r)} 현재 {won(r['close'])} · 손절 {won(r['stop'])}" + (f" · {r['from'][5:].replace('-', '/')} 오늘의 3종목" if r["from"] else "")
+                      for r in found["ended"]]
+    lines.append("\n" + RISK_NOTE)
     return "\n".join(lines)
 
 
@@ -110,7 +151,8 @@ def watch_message(rows: list[dict], at: str) -> str:
 
 
 def watch(cfg: dict | None, headers=None) -> dict:
-    """장중 15분마다: 찜 종목이 매수 구간에 새로 들어오면 알린다. 같은 종목은 하루 한 번."""
+    """장중 15분마다: 찜 종목이 매수 구간에 새로 들어오면 알린다. 같은 종목은 하루 한 번만 보내고,
+    그 뒤에 다시 들어온 횟수는 모아 두었다가 장 마감 글에 한 줄로 적는다."""
     now = dt.datetime.now(core.KST)
     today = now.date()
     start = dt.datetime.combine(today, dt.time(9), core.KST) + market_days.open_delay(today, cfg)
@@ -126,10 +168,15 @@ def watch(cfg: dict | None, headers=None) -> dict:
     told = old.get("told") or [] if old.get("day") == day else []
     was = old.get("zone") or []                  # 지난번(어제 포함)에 이미 매수 구간이던 종목
     zone = [r for r in star_rows(cfg, docs["state"], day) if r["kind"] == "zone"]
+    log = {c: dict(v) for c, v in (old.get("log") or {}).items()} if old.get("day") == day else {}
+    for r in zone:
+        if r["code"] in log and r["code"] not in was:
+            log[r["code"]]["again"] += 1
     new = [r for r in zone if r["code"] not in was and r["code"] not in told]
     res = send(cfg, watch_message(new, now.strftime("%H:%M"))) if new else {"sent": [], "failed": []}
     failed = {r["code"] for r in new} if new and not res["sent"] else set()     # 못 보냈으면 다음에 다시
-    doc = {"day": day, "zone": sorted(r["code"] for r in zone if r["code"] not in failed),
+    log.update({r["code"]: {"name": r["name"], "at": now.strftime("%H:%M"), "again": 0} for r in new if r["code"] not in failed})
+    doc = {"day": day, "log": log, "zone": sorted(r["code"] for r in zone if r["code"] not in failed),
            "told": sorted({*told, *(r["code"] for r in new)} - failed)}
     if {k: old.get(k) for k in doc} != doc:
         store.save("watch", doc, headers)

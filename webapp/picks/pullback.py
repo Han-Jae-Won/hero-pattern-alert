@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import logging
 import time
 
 import stock_db
@@ -198,6 +199,10 @@ def search(cfg: dict | None, day: str | None, over: dict) -> dict:
         items = stock_db.find_pullback(cfg, day, **over)
         notes = list(stock_db.LAST_FILTER)
         target = day or today_iso
+        try:
+            core.add_spark(cfg, target, items, p["days"] + p["base_days"])
+        except Exception as e:                 # 작은 그래프가 없어도 추천은 보여 줌
+            logging.warning("작은 그래프 만들기 실패: %s", e)
         provisional = core.is_provisional(target) and core.has_prices(target, cfg)
     for x in items:
         x["summary"] = stock_db.vol_text(x)
@@ -213,7 +218,7 @@ def search(cfg: dict | None, day: str | None, over: dict) -> dict:
     params = defaults(cfg)
     params.update(over)
     res = {"day": day or today_iso, "params": params, "items": items, "filter_notes": notes,
-           "seconds": round(time.time() - t0, 1), "cached": False, "provisional": provisional}
+           "seconds": round(time.time() - t0, 1), "cached": False, "provisional": provisional, "at": core.now_text()}
     core.remember_result(key, res)
     return res
 

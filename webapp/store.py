@@ -89,7 +89,7 @@ def _clean(doc) -> dict:
             except (TypeError, ValueError):
                 continue
             if kind == "stars":
-                out[kind][code] = {"t": t, "on": bool(v.get("on")),
+                out[kind][code] = {"t": t, "on": bool(v.get("on")), **({"mute": True} if v.get("mute") else {}),       # mute: 찜은 두고 알림만 끔
                                    **{k: str(v.get(k) or "")[:40] for k in ("name", "surge_day", "mode")}}
             else:
                 out[kind][code] = {"t": t, "text": str(v.get("text") or "")[:500]}
@@ -120,8 +120,8 @@ def sync_state(mine: dict, headers=None) -> dict:
 
 
 # ------------------------------------------------------------------ 매매 일지
-# {"trades": {id: 한 건}}. 찜과 같이 건마다 나중에 고친 쪽(t)을 따르고, 지운 것(on: false)도 남겨 둔다.
-_TEXT = {"code": 6, "name": 40, "mode": 4, "surge_day": 10, "market": 5, "buy_day": 10, "sell_day": 10, "why": 500, "review": 500}
+# {"trades": {id: 한 건}}. paper 는 돈을 쓰지 않은 가상 매매. 찜과 같이 건마다 나중에 고친 쪽(t)을 따르고, 지운 것(on: false)도 남겨 둔다.
+_TEXT = {"code": 6, "name": 40, "mode": 4, "surge_day": 10, "market": 5, "buy_day": 10, "sell_day": 10, "pick_day": 10, "why": 500, "review": 500}
 _NUMS = ("buy", "qty", "stop", "target", "sell")
 
 
@@ -143,7 +143,7 @@ def _clean_trades(doc) -> dict:
             continue
         tags = v.get("tags") if isinstance(v.get("tags"), list) else []
         out[key] = {"t": t, "on": True, **{k: str(v.get(k) or "")[:n] for k, n in _TEXT.items()}, **nums,
-                    "tags": [str(x)[:20] for x in tags[:10]]}
+                    **({"paper": True} if v.get("paper") else {}), "tags": [str(x)[:20] for x in tags[:10]]}
     return {"trades": out}
 
 

@@ -90,6 +90,13 @@ def test_daily_records_and_follows(market, monkeypatch):  # noqa: F811
     assert x["r"]["5"] == round((11400 / 11300 - 1) * 100, 1) and x["seen"] == 5
     assert x["m"]["5"] == round(7 / INDEX_AT("2026-12-15") * 100, 1)
     assert r["kinds"]["top3"]["all"]["n"] == 1 and "bars" not in x
+    assert (x["now"], x["now_day"], x["last"]) == (x["r"]["5"], "2026-12-22", 11400)          # 추천한 뒤 지금까지
+
+
+def test_mark_first():
+    x = {"code": "1", "surge_day": "s"}
+    record.mark_first({"items": [entry(day="2026-12-18")]}, {"pb": {"items": [x]}, "ma5": None})
+    assert x["first_day"] == "2026-12-18"
 
 
 def INDEX_AT(day):
@@ -163,6 +170,7 @@ def test_journal_sync(tmp_path, monkeypatch):
     r = post(aaaaaa=trade(t=5), bbbbbb={"t": 30, "on": False}, **{"나쁜": trade()}, cccccc=trade(buy="x"), dddddd=trade(qty=0), eeeeee=trade(buy=float("1e13")))
     assert set(r) == {"aaaaaa", "bbbbbb"} and r["aaaaaa"]["sell"] == 110 and r["bbbbbb"] == {"t": 30, "on": False}
     assert set(post()) == {"aaaaaa", "bbbbbb"}
+    assert post(ffffff=trade(paper=True, pick_day="2026-12-21"))["ffffff"]["paper"] is True and "paper" not in post()["aaaaaa"]
 
 
 @pytest.mark.parametrize("path", ["/api/market", "/api/record", "/api/daily"])
