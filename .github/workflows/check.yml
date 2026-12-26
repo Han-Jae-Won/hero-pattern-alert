@@ -1,0 +1,46 @@
+# 코드를 올릴 때마다 자동 점검 (합치기 전에 문제를 알아차리게). 인터넷 시세나 계정은 쓰지 않는다.
+name: 자동 점검
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: webapp/requirements*.txt
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - run: pip install -r webapp/requirements.txt -r webapp/requirements-dev.txt
+
+      - name: 파이썬 기본 검사 (문법 오류, 없는 이름, 안 쓰는 import)
+        run: ruff check --select E9,F webapp tests
+
+      - name: 화면 파일 문법 검사
+        run: for f in webapp/static/*.js; do node --check "$f" || exit 1; done
+
+      - name: 화면 계산 테스트
+        run: node --test tests/fields.test.js
+
+      - name: 추천·알림·기록 테스트
+        run: python -m pytest tests
