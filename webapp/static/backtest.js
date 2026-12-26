@@ -35,7 +35,7 @@ function btRender(note) {
   </table></div>
   <p class="hint">3분할 매수가에 닿은 만큼만 산 것으로 계산했어요. 같은 날 목표와 손절에 모두 닿으면 손절로 봐요. 수익률은 세금·수수료 약 0.23%를 뺀 평균이고, 시장은 같은 기간 코스피·코스닥 지수가 움직인 폭이에요. <b>차이</b>가 +면 시장보다 나았다는 뜻이고, 종목 수가 적으면 우연일 수 있어요.</p>
   <details><summary>종목별 결과 ${items.length}개</summary><ul class="bt-list">${[...items].reverse().map((x) =>
-    `<li data-code="${esc(x.code)}" data-name="${esc(x.name)}" data-surge="${esc(x.surge_day)}"><span>${fmt.md(x.day)} <b>${esc(x.name || x.code)}</b> <span class="muted">${x.rank}위</span></span><span>${BT_TXT[x.result]}${x.ret != null ? ' ' + pct(x.ret) : ''}</span></li>`).join('')}</ul></details>` : '');
+    `<li data-code="${esc(x.code)}" data-name="${esc(x.name)}" data-surge="${esc(x.surge_day)}"><span>${fmt.md(x.day)} <b>${esc(nameOf(x))}</b> <span class="muted">${x.rank}위</span></span><span>${BT_TXT[x.result]}${x.ret != null ? ' ' + pct(x.ret) : ''}</span></li>`).join('')}</ul></details>` : '');
 }
 btEl.go.onclick = async () => {
   if (btCtl) return;

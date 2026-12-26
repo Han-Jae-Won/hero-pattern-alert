@@ -69,13 +69,29 @@ function updatePresetState() {
   });
 }
 
+// 위험 정도: 고른 정도보다 위험한 종목은 목록에서 감춤 (두 검색기에 같이 씀. 조회 조건과 성적 기록은 그대로)
+let riskCap = localStorage.getItem('pb.riskCap') in RISKS ? localStorage.getItem('pb.riskCap') : 'high';
+function setRisk(v) {
+  riskCap = v;
+  localStorage.setItem('pb.riskCap', v);
+  drawRisk();
+  updateCondSummary();
+  if (last) render();
+  renderTop3();
+}
+function drawRisk() {
+  document.querySelectorAll('#riskPick button').forEach((b) => { b.classList.toggle('on', b.dataset.risk === riskCap); b.setAttribute('aria-pressed', b.dataset.risk === riskCap); });
+}
+document.getElementById('riskPick').addEventListener('click', (e) => { const b = e.target.closest('[data-risk]'); if (b) setRisk(b.dataset.risk); });
+drawRisk();
+
 // 지금 조건을 한 문장으로 (펼쳤을 때) · 고른 프리셋 이름만 (접었을 때)
 function updateCondSummary() {
   const q = readForm();
   updatePresetState();
   const on = document.querySelector('.presets button.on');
   const name = on ? M.presetNames.find(([k]) => k === on.dataset.preset)[1] : defaults ? '직접 고친 조건' : '';
-  condSummary.textContent = [q.day ? `${fmt.md(q.day)} 기준` : '', name].filter(Boolean).join(' · ');
+  condSummary.textContent = [q.day ? `${fmt.md(q.day)} 기준` : '', name, riskCap === 'high' ? '' : `위험 ${RISKS[riskCap]}${riskCap === 'mid' ? '까지' : '만'}`].filter(Boolean).join(' · ');
   const parts = [];
   if (mode === 'ma5') {
     if (+q.hold) parts.push(`5일선을 ${q.hold}일 이상 지키고`);
@@ -87,7 +103,7 @@ function updateCondSummary() {
   }
   const extra = mode === 'ma5' ? q.obv_sig : +q.vol_mult > 0 || +q.vol_dry > 0 || +q.obv_keep > 0;
   document.getElementById('condText').innerHTML = (q.day ? `<b>${fmt.md(q.day)} 기준</b> <button type="button" class="mini" data-day-clear>최근 날짜로</button><br>` : '') +
-    esc(parts.join(' ')) + ' 종목을 찾아요.' + (extra ? ' 거래량 흐름도 함께 봐요.' : '');
+    termText(parts.join(' ')) + ' 종목을 찾아요.' + (extra ? ' 거래량 흐름도 함께 봐요.' : '');
 }
 document.getElementById('condText').addEventListener('click', (e) => {
   if (e.target.closest('[data-day-clear]')) { form.elements.day.value = ''; saveForm(); updateCondSummary(); }

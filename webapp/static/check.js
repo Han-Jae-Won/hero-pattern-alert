@@ -11,7 +11,7 @@ const Recent = {
 function renderRecent() {
   const l = Recent.all();
   checkEl.recent.hidden = !l.length;
-  checkEl.recent.innerHTML = '<span class="muted">최근</span>' + l.map((x) => `<button type="button" class="chip" data-check="${esc(x.code)}">${esc(x.name || x.code)}</button>`).join('');
+  checkEl.recent.innerHTML = '<span class="muted">최근</span>' + l.map((x) => `<button type="button" class="chip" data-check="${esc(x.code)}">${esc(nameOf(x))}</button>`).join('');
 }
 // 두 검색기의 지금 조건 (보고 있지 않은 검색기는 마지막에 저장한 조건)
 function condsOf(m) {
@@ -47,7 +47,7 @@ async function checkStock(q) {
 }
 function checkBlock(k, title) {
   const v = checked[k], bad = v.conds.filter((c) => !c.ok);
-  const row = (c) => `<li class="${c.ok ? 'ok' : 'no'}"><i>${c.ok ? '✓' : '✗'}</i><span><b>${esc(c.name)}</b> ${esc(c.now)} <small class="muted">기준 ${esc(c.need)}</small></span></li>`;
+  const row = (c) => `<li class="${c.ok ? 'ok' : 'no'}"><i>${c.ok ? '✓' : '✗'}</i><span><b>${termText(c.name)}</b> ${esc(c.now)} <small class="muted">기준 ${esc(c.need)}</small></span></li>`;
   const head = !v.match ? (k === 'pb' && !v.surge_day ? '아니에요 · 최근 급등한 날이 없어요' : `아니에요 · 조건 ${v.conds.length}개 중 ${bad.length}개가 안 맞아요`)
     : checked.excluded.length ? '조건은 맞지만 조회에서 빼는 종목이에요' : `맞아요 · 조건 ${v.conds.length}개를 모두 갖췄어요`;
   const cls = !v.match ? 'no' : checked.excluded.length ? 'warn' : 'yes';
@@ -65,7 +65,7 @@ function renderCheck() {
   const on = Stars.has(r.code);
   const notes = [r.excluded.length ? `조회에서 빼는 이유: ${esc(r.excluded.join(', '))}` : '',
     r.unknown.length ? `${esc(r.unknown.join('·'))} 여부는 확인하지 못했어요.` : ''].filter(Boolean);
-  checkEl.out.innerHTML = `<div class="check-top"><span class="name">${esc(r.name || r.code)}</span>
+  checkEl.out.innerHTML = `<div class="check-top"><span class="name">${esc(nameOf(r))}</span>
       <span class="muted">${esc(r.code)}${r.market ? ' · ' + esc(r.market) : ''}</span>
       <button type="button" class="star${on ? ' on' : ''}" data-check-star aria-label="찜" title="찜">${on ? '★' : '☆'}</button>
       <button type="button" class="icon" data-check-close aria-label="결과 닫기" title="닫기">✕</button></div>
@@ -73,7 +73,7 @@ function renderCheck() {
     ${r.provisional ? '<div class="provisional"><b>장중 잠정</b> 장이 끝나면 결과가 달라질 수 있어요.</div>' : ''}
     ${notes.map((t) => `<p class="hint">${t}</p>`).join('')}
     <button type="button" class="primary small ana-btn" data-analyze="${esc(r.code)}" data-name="${esc(r.name || '')}">분석 보기 · 테마·뉴스·재무</button>
-    <div class="check-blocks">${checkBlock('pb', '눌림목')}${checkBlock('ma5', '5일선 지지')}</div>`;
+    <div class="check-blocks">${checkBlock('pb', '눌림목')}${checkBlock('ma5', '5일선 지지')}</div>${riskNote()}`;
 }
 checkEl.form.addEventListener('submit', (e) => { e.preventDefault(); checkEl.q.blur(); checkStock(checkEl.q.value); });
 document.querySelector('.check').addEventListener('click', (e) => {

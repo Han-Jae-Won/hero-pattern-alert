@@ -63,13 +63,13 @@ const Hist = {
 
 function ma5Tags(x) {
   return [
-    hasReason(x, /지지$/) ? '' : `<span class="tag zone">${x.hold}일째 지지</span>`,
-    hasReason(x, /터치/) ? '' : `<span class="tag">터치 ${x.touch}번</span>`,
-    `<span class="tag surge">지지 기간 ${fmt.pct(x.gain)}</span>`,
-    `<span class="tag">거래대금 ${fmt.won(x.value)}억</span>`,
-    x.vol_ratio != null && !hasReason(x, /거래량/) ? `<span class="tag">거래량 ${x.vol_ratio}%</span>` : '',
-    hasReason(x, /OBV/) ? '' : `<span class="tag obv">OBV ${x.obv_up ? '신호선 위' : '신호선 아래'}</span>`,
-  ].join('');
+    hasReason(x, /지지$/) ? '' : ['zone', `${x.hold}일째 지지`],
+    hasReason(x, /터치/) ? '' : ['', `터치 ${x.touch}번`],
+    ['surge', `지지 기간 ${fmt.pct(x.gain)}`],
+    ['', `거래대금 ${fmt.won(x.value)}억`],
+    x.vol_ratio != null && !hasReason(x, /거래량/) ? ['', `거래량 ${x.vol_ratio}%`] : '',
+    hasReason(x, /OBV/) ? '' : ['obv', `OBV ${x.obv_up ? '신호선 위' : '신호선 아래'}`],
+  ].filter(Boolean).map(([c, s]) => `<span class="tag ${c}">${termText(s)}</span>`).join('');
 }
 
 // 간단히 보기(기본): 카드의 숫자 표시·시장 구분·목록 복사 버튼을 감추고, 추천 이유를 쉬운 말로
@@ -84,38 +84,31 @@ applyDetail();
 btnDetail.onclick = () => {
   detail = !detail;
   localStorage.setItem('pb.detail', detail ? '1' : '0');
-  if (!detail) filterEl.value = '';      // 휴대폰에서는 찾기 칸이 [자세히] 에만 있음
   applyDetail();
   render();
   renderTop3();
 };
-const EASY_REASONS = [
-  [/^강한 거래량\((.+?)배\)/, '급등일 거래량 $1배'],
-  [/^거래량 ([\d.]+)배/, '급등일 거래량 $1배'],
-  [/^거래량 건조\(.+?\)/, '내려올 때 거래 줄어듦'],
-  [/^OBV 100%↑ 유지/, '산 물량 그대로'],
-  [/^OBV (.+?)% 유지/, '산 물량 $1% 남음'],
-  [/^OBV 상승 전환/, '사는 힘 늘어남'],
-  [/^5일선 터치 (\d+)번/, '5일선에서 $1번 버팀'],
-  [/^(\d+)일째 지지/, '$1일째 5일선 지킴'],
-  [/^OBV 신호선 위/, '사는 힘이 더 셈'],
-  [/^거래량 조용\(.+?\)/, '아직 거래 조용함'],
-];
-function reasonText(t) {
-  const m = !detail && EASY_REASONS.find(([re]) => re.test(t));
-  return m ? t.replace(m[0], m[1]) : t;
+// 처음 추천한 날: 자동 조회 기록에 있으면 그날, 없으면 이번 조회 날
+function firstDay(x) {
+  if (x.first_day) return x.first_day;
+  const d = ((daily && daily[mode] && daily[mode].items) || []).find((y) => y.code === x.code && (y.surge_day || '') === (x.surge_day || ''));
+  return (d && d.first_day) || '';
 }
+const pickDayOf = (x) => { const f = firstDay(x); return f && f < last.day ? f : last.day; };
 
 function hasReason(x, re) { return (x.reasons || []).some((t) => re.test(t)); }
 
+const nearBuy = (x) => !!x.buy && (x.buy.state === 'zone' || (x.buy.state === 'wait' && x.buy.gap_b1 <= 3));
 function renderChips(items, seen, stars, fresh) {
   const defs = [
     ['all', '전체', () => true],
-    ['buy', '매수구간', (x) => x.buy && (x.buy.state === 'zone' || (x.buy.state === 'wait' && x.buy.gap_b1 <= 3))],
+    ['buy', '매수구간', nearBuy],
+    ['wait', '기다리기', (x) => x.buy && x.buy.state === 'wait' && !nearBuy(x)],
     ...(fresh ? [['new', '🆕 새로', (x) => fresh.codes.has(x.code)]] : []),
     ['star', '★ 찜', (x) => stars.has(x.code)],
     ['unseen', '안 봄', (x) => !seen.has(x.code)],
-    ...(detail ? [['KOSPI', 'KOSPI', (x) => x.market === 'KOSPI'], ['KOSDAQ', 'KOSDAQ', (x) => x.market === 'KOSDAQ']] : []),
+    ['KOSPI', '코스피', (x) => x.market === 'KOSPI'],
+    ['KOSDAQ', '코스닥', (x) => x.market === 'KOSDAQ'],
   ];
   if (!defs.some(([k]) => k === activeChip)) activeChip = 'all';
   chipsEl.hidden = !items.length;
@@ -131,10 +124,12 @@ function render() {
   const r = last;
   if (!r) return;
   const notes = r.filter_notes && r.filter_notes.length ? ` · 제외: ${esc(r.filter_notes.join(', '))}` : '';
+  const items = r.items.filter((x) => riskOk(x, riskCap)), hid = r.items.length - items.length;
   const how = r.auto ? '장 마감 자동 조회 · 기본 조건' : !detail ? '' : r.cached ? '방금 조회 결과' : r.seconds + '초';
   const fr = Hist.newOf(r);
   const newTxt = fr ? ` · <span title="${esc(fr.prevDay)} 조회와 비교">새로 <b>${fr.codes.size}</b></span>` : '';
   showStatus(`<b>${fmt.md(r.day)}</b> 기준 <b>${r.items.length}</b>종목${newTxt}${detail ? notes : ''}` +
+    (hid && items.length ? ` · <button type="button" class="link" data-act="risk">위험해서 감춘 ${hid}종목 보기</button>` : '') +
     (how ? ` <span class="muted">(${how})</span>` : '') +
     ` <span class="status-acts">${detail ? '<button type="button" class="ghost small" data-act="cond">조건 바꾸기</button>' : ''}` +
     `<button type="button" class="ghost small" data-act="again">↻ 다시 조회</button></span>` +
@@ -145,25 +140,33 @@ function render() {
   if (!r.items.length) {
     chipsEl.hidden = true;
     shown = [];
-    results.innerHTML = '<p class="empty">조건에 맞는 종목이 없어요. <button type="button" class="primary small" id="btnWide">넓게 보기로 다시 조회</button></p>';
-    document.getElementById('btnWide').onclick = () => { fillForm(M.presets.wide); search(); };
+    const wide = M.num.every((k) => Number((r.params || {})[k]) === Number(M.presets.wide[k]));      // 이미 넓게 찾았으면 다른 검색기로
+    const none = mode === 'ma5' ? '이날은 5일선을 지키며 천천히 오르는 종목이 없었어요.' : '이날은 크게 오른 뒤 쉬고 있는 종목이 없었어요.';
+    results.innerHTML = wide ? emptyBox(`${none} 조건을 넓혀도 나오지 않았어요.`, mode === 'ma5' ? '눌림목 보기' : '5일선 지지 보기', 'mode')
+      : emptyBox(`${none} 고장이 아니라 조건에 맞는 종목이 없는 날이에요.`, '조건을 넓혀 다시 찾기', 'wide');
+    return;
+  }
+  if (!items.length) {
+    chipsEl.hidden = tools.hidden = true;
+    shown = [];
+    results.innerHTML = emptyBox(`찾은 ${hid}종목이 모두 고른 위험(${RISKS[riskCap]})보다 위험해서 감췄어요.`, '위험한 종목도 보기', 'risk');
     return;
   }
   const seen = Seen.all();
   const stars = Stars.all();
   const memos = Memos.all();
   const fresh = Hist.newOf(r);
-  const chipFns = renderChips(r.items, seen, stars, fresh);
+  const chipFns = renderChips(items, seen, stars, fresh);
   const chipFn = chipFns[activeChip] || chipFns.all;
 
   const rawF = filterEl.value.trim();
   const btnClear = document.getElementById('btnFilterClear');
   if (btnClear) btnClear.hidden = !filterEl.value;
   const f = rawF.toLowerCase();
-  shown = r.items.filter((x) => chipFn(x) && (!f || (x.name || '').toLowerCase().includes(f) ||
+  shown = items.filter((x) => chipFn(x) && (!f || (x.name || '').toLowerCase().includes(f) ||
     x.code.includes(f) || (memos[x.code] || '').toLowerCase().includes(f)));
   shown.sort(SORTS[sortEl.value] || SORTS.rank);
-  ResultList.set(shown, r.params);
+  ResultList.set(shown.map((x) => ({ ...x, pick_day: pickDayOf(x) })), r.params);
 
   const anySeen = r.items.some((x) => seen.has(x.code));
   document.getElementById('btnClearSeen').hidden = !anySeen;
@@ -180,10 +183,8 @@ function render() {
   }
 
   if (!shown.length) {
-    results.innerHTML = '<p class="empty">찾는 종목이 없습니다.' +
-      (rawF ? ` <button type="button" class="primary small" id="btnDirect">'${esc(rawF)}' 직접 확인하기</button>` : '') + '</p>';
-    const dc = document.getElementById('btnDirect');
-    if (dc) dc.onclick = () => { checkEl.q.value = rawF; checkStock(rawF); showView('check'); window.scrollTo(0, 0); };
+    results.innerHTML = rawF ? emptyBox(`추천 목록에 '${esc(rawF)}' 종목이 없어요. 조건에 맞지 않아 빠졌을 수 있어요.`, '이 종목 직접 확인하기', 'direct')
+      : emptyBox('이 단추에 맞는 종목이 지금은 없어요.', '전체 보기', 'all');
     return;
   }
 
@@ -193,54 +194,71 @@ function render() {
     const isStar = stars.has(x.code);
     const memo = memos[x.code] || '';
     const isFirst = heroTop && i === 0;
-    const reasons = x.reasons && x.reasons.length ? `<div class="reasons">${x.reasons.map((t) => `<span>✓ ${esc(reasonText(t))}</span>`).join('')}</div>` : '';
+    const why = reasonLine(x, !detail);
+    const line = `<div class="pick-line">${pickWhen(r, firstDay(x))}${why ? ' · ' + termText(why) : ''}</div>`;
+    const off = isStar && Stars.muted(x.code);
+    const risk = `<span class="risk ${riskOf(x)}" data-help="risk">위험 ${RISKS[riskOf(x)]}</span>`;
     const top = `<div class="top">
         <span class="top-l">
           ${rankBadge(x)}
-          <span class="name">${esc(x.name || x.code)}</span>
+          <span class="name">${esc(nameOf(x))}</span>
+          ${sparkSvg(x.spark)}
           ${fresh && fresh.codes.has(x.code) ? `<span class="new-badge" title="${esc(fresh.prevDay)} 조회 결과에 없던 종목">NEW</span>` : ''}
         </span>
         <span class="top-r">
           ${detail ? `<span class="code">${esc(x.code)} · ${esc(x.market)}</span>` : ''}
+          ${isStar ? `<button type="button" class="bell" data-bell="${esc(x.code)}" aria-pressed="${!off}" aria-label="이 종목 알림 ${off ? '켜기' : '끄기'}" title="이 종목 알림 ${off ? '켜기' : '끄기'}">${off ? '🔕' : '🔔'}</button>` : ''}
           <button type="button" class="star${isStar ? ' on' : ''}" data-star="${esc(x.code)}" aria-label="찜" title="찜">${isStar ? '★' : '☆'}</button>
         </span>
       </div>`;
     const memoRow = memo ? `<div class="card-memo">📝 ${esc(memo)}</div>` : '';
-    const attrs = `class="card${detail ? '' : ' easy'}${seen.has(x.code) ? ' seen' : ''}${isStar ? ' starred' : ''}${isFirst ? ' top1' : ''}" data-i="${i}" tabindex="0" role="button"`;
+    const attrs = `class="card${detail ? '' : ' easy'}${seen.has(x.code) ? ' seen' : ''}${isStar ? ' starred' : ''}${isFirst ? ' top1' : ''}${Compare.on && Compare.has(x) ? ' cmp-on' : ''}" data-i="${i}" tabindex="0" role="button"`;
     // 간단히: 순위·이름·가격·매수 위치·이유 한 줄만. 나머지는 눌러서 차트에서
     if (!detail) {
-      const why = (x.reasons || []).filter((t) => !/^매수 구간/.test(t)).map((t) => esc(reasonText(t))).join(' · ');
-      return `<article ${attrs}>${top}<div class="easy-row"><span class="close">${fmt.won(x.close)}</span>${buyBadge(x.buy)}</div>` +
-        `${why ? `<div class="easy-why">${why}</div>` : ''}${memoRow}</article>`;
+      return `<article ${attrs}>${top}${line}<div class="easy-row"><span class="close">${fmt.won(x.close)}</span>${buyBadge(x.buy)}${risk}</div>${memoRow}</article>`;
     }
     return `
     <article ${attrs}>
-      ${top}
+      ${top}${line}
       <div class="price">
         <span class="close">${fmt.won(x.close)}</span>
         ${isMa5 ? `<span class="drop">오늘 ${fmt.pct(x.pct)} · 5일선 ${fmt.won(x.ma5)} 대비 <b class="ma5">${fmt.pct(x.gap)}</b></span>`
     : `<span class="drop">고가 ${fmt.won(x.high)} 대비 <b>-${x.drop}%</b></span>`}
       </div>
-      ${x.buy ? `<div class="buy-row">${buyBadge(x.buy)}<span class="buy-r">${x.buy.rr ? `<span class="rr" title="손익비 1:${x.buy.rr}">지금 사면 목표 +${x.buy.reward_pct}% · 손절 -${x.buy.risk_pct}% · 손익비 1:${x.buy.rr}</span>` : ''}<button type="button" class="split-copy" data-split="${i}" title="종목명·코드·현재가·3분할 매수가 복사 후 공유">📤 매수가 복사</button></span></div>` : ''}
-      ${reasons}
+      ${x.buy ? `<div class="buy-row">${buyBadge(x.buy)}${risk}<span class="buy-r">${x.buy.rr ? `<span class="rr" title="손익비 1:${x.buy.rr}">지금 사면 목표 +${x.buy.reward_pct}% · 손절 -${x.buy.risk_pct}% · ${termText('손익비')} 1:${x.buy.rr}</span>` : ''}<button type="button" class="split-copy" data-split="${i}" title="종목명·코드·현재가·3분할 매수가 복사 후 공유">📤 매수가 복사</button></span></div>` : ''}
       <div class="card-acts"><button type="button" class="ghost small ana-btn" data-analyze="${esc(x.code)}" data-name="${esc(x.name || '')}">분석 <span class="muted">테마·뉴스·재무</span></button>
-        ${x.buy && x.buy.state !== 'broken' ? `<button type="button" class="ghost small" data-size="${i}">몇 주 살까</button>` : ''}</div>
+        ${x.buy && x.buy.state !== 'broken' ? `<button type="button" class="ghost small" data-size="${i}">몇 주 살까</button>` : ''}
+        <button type="button" class="ghost small" data-paper="${i}">가상으로 담기</button></div>
       <div class="meta">${isMa5 ? ma5Tags(x) : `
-        <span class="tag surge">급등 ${fmt.md(x.surge_day)} ${fmt.pct(x.pct)}</span>
+        <span class="tag surge">${termText('급등')} ${fmt.md(x.surge_day)} ${fmt.pct(x.pct)}</span>
         <span class="tag">${x.after}일 경과</span>
-        ${x.vol_mult != null && !hasReason(x, /거래량.*배/) ? `<span class="tag">거래량 ${x.vol_mult}배</span>` : ''}
+        ${x.vol_mult != null && !hasReason(x, /거래량.*배/) ? `<span class="tag">${termText('거래량')} ${x.vol_mult}배</span>` : ''}
         ${x.vol_dry != null && !hasReason(x, /건조/) ? `<span class="tag">조정 ${x.vol_dry}%</span>` : ''}
-        ${x.obv_keep != null && !hasReason(x, /OBV.*유지/) ? `<span class="tag obv">OBV ${x.obv_keep}%</span>` : ''}`}
+        ${x.obv_keep != null && !hasReason(x, /OBV.*유지/) ? `<span class="tag obv">${termText('OBV')} ${x.obv_keep}%</span>` : ''}`}
       </div>
       ${memoRow}
     </article>`;
-  }).join('') + '</div>';
+  }).join('') + '</div>' + riskNote();
 }
+// 빈 자리 단추
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-empty]');
+  if (!b) return;
+  const act = b.dataset.empty, q = filterEl.value.trim();
+  if (act === 'wide') { fillForm(M.presets.wide); search(); }
+  else if (act === 'mode') setMode(mode === 'ma5' ? 'pb' : 'ma5');
+  else if (act === 'risk') setRisk('high');
+  else if (act === 'all') { activeChip = 'all'; localStorage.setItem('pb.chip', 'all'); render(); }
+  else if (act === 'search') search();
+  else if (act === 'direct') { checkEl.q.value = q; checkStock(q); showView('check'); window.scrollTo(0, 0); }
+  else if (act === 'find') { showView('find'); window.scrollTo(0, 0); }
+});
 
 statusEl.addEventListener('click', (e) => {
   const b = e.target.closest('button[data-act]');
   if (!b) return;
   if (b.dataset.act === 'again') search();
+  else if (b.dataset.act === 'risk') setRisk('high');
   else if (b.dataset.act === 'prev') { form.elements.day.value = prevWeekdayKST(todayKST()); updateCondSummary(); search(); }
   else if (b.dataset.act === 'cond') {
     condBox.open = true;
@@ -311,6 +329,7 @@ function openChart(x, m = mode, top3 = false) {
   const q = new URLSearchParams({ code: x.code, name: x.name || '', surge_day: x.surge_day || '',
     surge_pct: p.surge_pct ?? '', days: p.days ?? '', drop_min: p.drop_min ?? '', drop_max: p.drop_max ?? '' });
   if (m === 'ma5') q.set('mode', 'ma5');
+  if (x.pick_day) q.set('pick_day', x.pick_day);
   if (top3) q.set('top3', x.code);      // 일지에 적을 때 산 이유로 '오늘의 3종목' 이 골라지게
   const url = 'chart.html?' + q;
   const wide = window.matchMedia('(min-width: 900px) and (pointer: fine)').matches;
@@ -331,23 +350,30 @@ results.addEventListener('click', (e) => {
   }
   const zb = e.target.closest('button[data-size]');
   if (zb) { Size.open({ ...shown[+zb.dataset.size], mode }); return; }
+  const pb = e.target.closest('button[data-paper]');
+  if (pb) { const x = shown[+pb.dataset.paper]; Journal.paper({ ...x, mode, pick_day: pickDayOf(x) }); return; }
+  const bell = e.target.closest('button[data-bell]');
+  if (bell) { setMute(bell.dataset.bell, !Stars.muted(bell.dataset.bell)); return; }
   const sb = e.target.closest('button[data-star]');
   if (sb) {
     e.stopPropagation();
     const it = shown.find((x) => x.code === sb.dataset.star);
     const on = Stars.toggle(sb.dataset.star, it ? { name: it.name, surge_day: it.surge_day || '', mode } : null);
-    if (on) checkAlerts();
+    if (on) checkAlerts(); else renderAlerts();
     render();
     toast(on ? '★ 찜에 추가했습니다' : '찜에서 뺐습니다', 1400);
     return;
   }
   const card = e.target.closest('.card');
-  if (card && shown[+card.dataset.i]) openChart(shown[+card.dataset.i]);
+  if (card && shown[+card.dataset.i]) openCard(shown[+card.dataset.i]);
 });
+function openCard(x) {
+  if (Compare.on) Compare.pick(x); else openChart({ ...x, pick_day: pickDayOf(x) });
+}
 results.addEventListener('keydown', (e) => {
   if (e.target.closest('button')) return;
   const card = e.target.closest('.card');
-  if (card && e.key === 'Enter' && shown[+card.dataset.i]) openChart(shown[+card.dataset.i]);
+  if (card && e.key === 'Enter' && shown[+card.dataset.i]) openCard(shown[+card.dataset.i]);
 });
 
 // 차트 창에서 본 종목·찜·메모 바뀐 것 바로 반영 (PC 별도 창)

@@ -503,7 +503,60 @@ a.primary { display: inline-block; margin-top: 12px; text-decoration: none; }
 .card.easy .card-memo { margin-top: 6px; }
 .t3-b { display: block; margin-top: 6px; }
 .tools.easy select { flex: 1; }
-@media (max-width: 600px) { .tools.easy .search-wrap { display: none; } }
 .go-title { margin: 16px 2px 8px; font-size: 15px; }
 #goModes button { color: var(--text); min-height: 60px; justify-content: center; }
 .go-n { font-size: 12px; font-weight: 600; color: var(--c-blue); }
+
+/* 추천한 때와 이유 한 줄 · 작은 그래프 · 어려운 말 · 위험 · 주의 문구 */
+.pick-line { display: block; margin-top: 4px; font-size: 13px; line-height: 1.6; color: var(--text2); word-break: keep-all; }
+.spark { width: 56px; height: 20px; flex: none; overflow: visible; }
+.spark polyline { fill: none; stroke: var(--muted); stroke-width: 1.6; stroke-linejoin: round; } .spark circle { fill: var(--muted); }
+.spark.up polyline { stroke: var(--up); } .spark.up circle { fill: var(--up); }
+.spark.down polyline { stroke: var(--down); } .spark.down circle { fill: var(--down); }
+.t3-h { align-items: center; } .t3-h .spark { margin-right: auto; }
+.term { text-decoration: underline dotted; text-underline-offset: 3px; text-decoration-color: var(--line3); cursor: pointer; padding: 5px 0; }
+.term:hover { text-decoration-color: currentColor; }
+.risk { font-size: 12px; color: var(--muted); cursor: pointer; } .risk.high { color: var(--c-orange); } .risk.low { color: var(--c-teal); }
+.risk-note { margin: 12px 2px 4px; font-size: 12px; color: var(--muted); word-break: keep-all; }
+.buy .risk-note { margin: 6px 0 0; }
+.risk-pick { display: grid; grid-template-columns: auto 1fr 1fr 1.3fr; align-items: center; gap: 6px; margin-bottom: 10px; font-size: 13px; }
+.risk-pick button { min-height: 38px; padding: 4px 6px; background: var(--panel); border: 1px solid var(--line2); border-radius: 8px; color: var(--muted); cursor: pointer; }
+.risk-pick button.on { border-color: var(--accent); background: rgba(59,130,246,.16); color: var(--text); font-weight: 600; }
+.link { padding: 0; background: none; border: 0; color: var(--c-blue); text-decoration: underline; cursor: pointer; }
+.empty p { max-width: 340px; margin: 0 auto 14px; word-break: keep-all; }
+
+/* 알림 켜기·끄기, 모아 보기 */
+.bell { background: none; border: 0; padding: 2px 4px; font-size: 15px; line-height: 1; cursor: pointer; }
+.al-more { margin-top: 8px; font-size: 13px; }
+.alerts .al-log { gap: 4px; } .alerts .al-log li { display: block; cursor: default; }
+label.al-row { flex-direction: row; align-items: center; justify-content: space-between; min-height: 40px; font-size: 14px; color: var(--text); cursor: pointer; }
+.sw-on { appearance: none; position: relative; flex: none; width: 42px; height: 24px; margin: 0; border-radius: 12px; background: var(--line3); cursor: pointer; transition: background .15s; }
+.sw-on::after { content: ""; position: absolute; left: 3px; top: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform .15s; }
+.sw-on:checked { background: var(--accent); } .sw-on:checked::after { transform: translateX(18px); }
+.ended { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 13px; word-break: keep-all; } .ended li { border: 0; padding: 2px 0; } .ended ul { margin: 4px 0 0; padding-left: 18px; }
+
+/* 거르는 단추 한 줄 · 비교 */
+.chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; } .chips .chip { flex: none; white-space: nowrap; }
+#chips { position: sticky; top: calc(49px + env(safe-area-inset-top)); z-index: 4; padding: 8px 0; margin-bottom: 4px; background: var(--bg); }
+.tools .search-wrap { flex-basis: 100%; }
+.tools select { flex: 1; }
+.tools .on { border-color: var(--accent); background: rgba(59,130,246,.16); }
+.cmp-bar { position: sticky; top: calc(97px + env(safe-area-inset-top)); z-index: 4; display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; padding: 8px 12px;
+  background: var(--panel); border: 1px solid var(--accent); border-radius: 10px; font-size: 13px; }
+.cmp-bar button { flex: none; }
+.comparing .term, .comparing .risk { pointer-events: none; }
+.card.cmp-on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.cmp-t { table-layout: fixed; white-space: normal; } .cmp-t th:first-child { width: 27%; } .cmp-t tr:first-child th { font-size: 14px; font-weight: 700; color: var(--text); }
+.cmp-t td, .cmp-t th { text-align: left; vertical-align: top; word-break: keep-all; overflow-wrap: anywhere; }
+.cmp-t .bstat { display: inline-block; }
+.cmp-t .win { font-weight: 700; } .cmp-t .win::after { content: " ✓"; color: var(--c-green); }
+.modes.three { grid-template-columns: repeat(3, 1fr); } .modes.three button { padding: 6px 2px; font-size: 14px; }
+.rec-now { font-weight: 700; } #past { scroll-margin-top: 60px; }
+.rec-sec .bt-list li button { margin-top: 6px; }
+.sw.pick { background: #3b82f6; border-radius: 50%; }
+@media (max-width: 600px) {
+  dialog.help[open] { animation: sheet .22s ease-out; }
+  @keyframes sheet { from { transform: translateY(100%); } }
+}
+@media (prefers-reduced-motion: reduce) { dialog.help[open] { animation: none; } }
+.card:not(.easy) .top-l { flex-wrap: wrap; }      /* 자세히에서는 코드까지 나와 좁으니, 이름을 줄이지 않고 그래프를 아래로 */

@@ -80,7 +80,7 @@ function showEmpty() {
   renderDaily();
   tools.hidden = chipsEl.hidden = true;
   shown = [];
-  results.innerHTML = `<p class="empty">조건은 그대로 두고 <b>${M.button}</b>를 누르면 돼요.${mode === 'ma5' ? '<br>첫 조회는 눌림목보다 오래 걸려요.' : ''}</p>`;
+  results.innerHTML = emptyBox(`아직 찾아보지 않았어요. 조건은 그대로 두고 찾으면 돼요.${mode === 'ma5' ? ' 첫 조회는 조금 오래 걸려요.' : ''}`, M.button, 'search');
 }
 if (!last) showEmpty();
 window.addEventListener('pageshow', (e) => { if (e.persisted && last) render(); });

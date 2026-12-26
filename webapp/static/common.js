@@ -65,23 +65,13 @@ async function api(path, opts = {}) {
   return body;
 }
 
-const fmt = {
-  won: (v) => (v == null ? '-' : Math.round(v).toLocaleString('ko-KR')),
-  pct: (v, sign = true) => (v == null ? '-' : (sign && v > 0 ? '+' : '') + Number(v).toFixed(1) + '%'),
-  md: (d) => (d ? d.slice(5).replace('-', '/') : ''),
-};
-
-function esc(s) {
-  return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-}
-
 // 조회 결과 목록 (차트 화면의 이전·다음 종목 이동 및 순위 표시용)
 const ResultList = {
   get() { try { return JSON.parse(localStorage.getItem('pb.list') || '[]'); } catch (_) { return []; } },
   set(items, params) {
     localStorage.setItem('pb.list', JSON.stringify(items.map((x) => ({
       code: x.code, name: x.name, surge_day: x.surge_day,
-      rank: x.rank ?? null, score: x.score ?? null, reasons: x.reasons || [],
+      rank: x.rank ?? null, pick_day: x.pick_day || '', score: x.score ?? null, reasons: x.reasons || [],
     }))));
     localStorage.setItem('pb.params', JSON.stringify(params || {}));
   },
@@ -104,11 +94,14 @@ const Stars = {
     const s = this.all();
     const on = !s.has(code);
     if (on) s.add(code); else s.delete(code);
-    if (on && meta) this.setMeta(code, meta);
+    if (on) this.setMeta(code, { ...meta, mute: false });
     localStorage.setItem('pb.stars', JSON.stringify([...s].slice(-500)));
     Sync.touch('stars', code);
     return on;
   },
+  // 찜은 두고 알림만 끄고 켬
+  muted(code) { return !!(this.meta()[code] || {}).mute; },
+  setMute(code, mute) { this.setMeta(code, { mute }); Sync.touch('stars', code); },
 };
 // 종목별 한 줄 메모 (차트 화면 입력 → 목록 카드 표시)
 const Memos = {
@@ -147,7 +140,7 @@ const Sync = {
     const d = { stars: {}, memos: {} };
     for (const c of new Set([...stars, ...Object.keys(t.stars)])) {
       const m = meta[c] || {};
-      d.stars[c] = { t: t.stars[c] || 1, on: stars.has(c), name: m.name || '', surge_day: m.surge_day || '', mode: m.mode || '' };
+      d.stars[c] = { t: t.stars[c] || 1, on: stars.has(c), name: m.name || '', surge_day: m.surge_day || '', mode: m.mode || '', mute: !!m.mute };
     }
     for (const c of new Set([...Object.keys(memos), ...Object.keys(t.memos)])) d.memos[c] = { t: t.memos[c] || 1, text: memos[c] || '' };
     return d;
@@ -159,15 +152,15 @@ const Sync = {
       for (const [c, v] of Object.entries(mine[k])) if (!out[c] || v.t > out[c].t) out[c] = v;
       return Object.entries(out).sort((a, b) => a[1].t - b[1].t);
     };
-    const before = localStorage.getItem('pb.stars') + localStorage.getItem('pb.memos');
+    const before = localStorage.getItem('pb.starMeta') + localStorage.getItem('pb.stars') + localStorage.getItem('pb.memos');
     const stars = newer('stars'), memos = newer('memos'), meta = Stars.meta();
-    for (const [c, v] of stars) if (v.on) meta[c] = { name: v.name, surge_day: v.surge_day, mode: v.mode || 'pb' };
+    for (const [c, v] of stars) if (v.on) meta[c] = { name: v.name, surge_day: v.surge_day, mode: v.mode || 'pb', mute: !!v.mute };
     localStorage.setItem('pb.starMeta', JSON.stringify(meta));
     localStorage.setItem('pb.stars', JSON.stringify(stars.filter(([, v]) => v.on).map(([c]) => c)));
     localStorage.setItem('pb.memos', JSON.stringify(Object.fromEntries(memos.filter(([, v]) => v.text).map(([c, v]) => [c, v.text]))));
     localStorage.setItem('pb.syncT', JSON.stringify({
       stars: Object.fromEntries(stars.map(([c, v]) => [c, v.t])), memos: Object.fromEntries(memos.map(([c, v]) => [c, v.t])) }));
-    if (this.onChange && before !== localStorage.getItem('pb.stars') + localStorage.getItem('pb.memos')) this.onChange();
+    if (this.onChange && before !== localStorage.getItem('pb.starMeta') + localStorage.getItem('pb.stars') + localStorage.getItem('pb.memos')) this.onChange();
   },
   async run() {
     if (!this.on || !Settings.ready) return;
@@ -186,35 +179,6 @@ function prevWeekdayKST(fromIso) {
 }
 function naverUrl(code) {
   return `https://finance.naver.com/item/main.naver?code=${encodeURIComponent(code)}`;
-}
-
-// 한국 주식 호가 단위 (core.tick 과 같음)
-function krxTick(price) {
-  for (const [lim, t] of [[2000, 1], [5000, 5], [20000, 10], [50000, 50], [200000, 100], [500000, 500]]) {
-    if (price < lim) return t;
-  }
-  return 1000;
-}
-
-// 3분할 매수가: [1차 = buy1, 2차 = 가운데(호가 단위로 내림), 3차 = buy2]. 화면·복사 모두 이 값을 씀
-function buySplit3(b) {
-  if (!b || !b.buy1 || !b.buy2) return null;
-  const mid = (b.buy1 + b.buy2) / 2;
-  const t = krxTick(mid);
-  return [b.buy1, Math.floor(mid / t) * t, b.buy2];
-}
-
-// 클립보드용 글: 종목명·코드·현재가·3분할 매수가
-function buySplitText(name, code, close, b) {
-  const s = buySplit3(b);
-  if (!s) return '';
-  return [
-    `${name || code} (${code})`,
-    `현재가 ${fmt.won(close)}원`,
-    `1차 매수 ${fmt.won(s[0])}원`,
-    `2차 매수 ${fmt.won(s[1])}원`,
-    `3차 매수 ${fmt.won(s[2])}원`,
-  ].join('\n');
 }
 
 // 공유 창 열기: 앱(APK)은 Capacitor Share 플러그인, 휴대폰 브라우저는 Web Share API.
