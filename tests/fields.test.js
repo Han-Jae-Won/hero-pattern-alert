@@ -47,3 +47,51 @@ test('작은 그래프: 값이 두 개는 있어야 하고 오르내림을 구�
   assert.match(F.sparkSvg([110, 100]), /spark down/);
   assert.doesNotMatch(F.sparkSvg([100, 100]), /NaN/);
 });
+
+test('발견 당시 가격 대비 차이 및 등락률', () => {
+  assert.deepEqual(F.priceDiff(10000, 10500), { diff: 500, pct: 5.0 });
+  assert.deepEqual(F.priceDiff(10000, 9500), { diff: -500, pct: -5.0 });
+  assert.deepEqual(F.priceDiff(10000, 10000), { diff: 0, pct: 0 });
+  assert.equal(F.priceDiff(0, 10000), null);
+  assert.equal(F.priceDiff(null, 10000), null);
+  assert.equal(F.priceDiff(10000, null), null);
+});
+
+test('가격 마지막 확인 시각과 오래된 정보 판정', () => {
+  const freshNow = Date.parse('2026-12-26T17:00:00+09:00');
+  const s1 = F.staleStatus({ day: '2026-12-26', at: '2026-12-26 16:30' }, freshNow);
+  assert.equal(s1.stale, false);
+  assert.equal(s1.atText, '12/26 16:30');
+  assert.equal(s1.ageText, '30분 전');
+
+  const oldNow = Date.parse('2026-12-28T17:00:00+09:00');
+  const s2 = F.staleStatus({ day: '2026-12-26', at: '2026-12-26 16:30' }, oldNow);
+  assert.equal(s2.stale, true);
+  assert.equal(s2.ageText, '2일 전');
+
+  const fallback = F.staleStatus({ day: '2026-12-26' }, freshNow);
+  assert.equal(fallback.atText, '12/26 장 마감');
+  assert.equal(F.staleStatus(null), null);
+});
+
+test('추천 종목 원클릭 복사 글 (이름·현재가·추천 이유)', () => {
+  const txt = F.pickCopyText({ code: '005930', name: '삼성전자', close: 75000, pct: 2.5, first_close: 70000, reasons: ['강한 거래량(5배)'] }, true);
+  assert.match(txt, /삼성전자 \(005930\)/);
+  assert.match(txt, /현재가 75,000원 \(\+2\.5%\)/);
+  assert.match(txt, /발견 대비 \+5,000원 \(\+7\.1%\)/);
+  assert.match(txt, /추천 이유: 급등일 거래량 5배/);
+});
+
+test('종목별 알림 시간대 확인', () => {
+  assert.equal(F.inAlertWindow('09:30', '', ''), true);
+  assert.equal(F.inAlertWindow('09:30', '09:00', '10:00'), true);
+  assert.equal(F.inAlertWindow('10:01', '09:00', '10:00'), false);
+  assert.equal(F.inAlertWindow('15:00', '14:00', ''), true);
+  assert.equal(F.inAlertWindow('13:59', '14:00', ''), false);
+});
+
+test('패턴 한 줄 쉬운 뜻', () => {
+  assert.equal(F.patternBrief('pb')[0], '눌림목');
+  assert.equal(F.patternBrief('ma5')[0], '5일선 지지');
+});
+

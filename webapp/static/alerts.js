@@ -30,7 +30,13 @@ function alertKind(b) {
 }
 async function checkAlerts() {
   if (alertBusy || !Settings.ready) return;
-  const codes = [...Stars.all()].filter((c) => !Stars.muted(c)).slice(-30);
+  const nowK = new Date(Date.now() + 9 * 3600e3);
+  const nowHHMM = `${String(nowK.getUTCHours()).padStart(2, '0')}:${String(nowK.getUTCMinutes()).padStart(2, '0')}`;
+  const codes = [...Stars.all()].filter((c) => {
+    if (Stars.muted(c)) return false;
+    const w = Stars.alertWindow(c);
+    return inAlertWindow(nowHHMM, w.from, w.to);
+  }).slice(-30);
   if (!codes.length) { alertRows = []; renderAlerts(0); return; }
   alertBusy = true;
   const meta = Stars.meta();
@@ -53,7 +59,7 @@ async function checkAlerts() {
         const d = await api(`/api/chart/${encodeURIComponent(code)}?${q}`, { timeout: 30000 });
         const z = d.pullback || d.support;
         const b = z && z.buy;
-        rows.push({ code, name: d.name || m.name || code, mode: m.mode || 'pb', surge_day: d.pullback ? d.pullback.surge_day : '', close: z ? z.close : null, b, kind: alertKind(b) });
+        rows.push({ code, name: d.name || m.name || code, mode: m.mode || 'pb', surge_day: d.pullback ? d.pullback.surge_day : (m.surge_day || ''), pick_day: m.pick_day || '', close: z ? z.close : null, b, kind: alertKind(b) });
       } catch (_) { /* 이 종목은 건너뜀 */ }
     }
   }
@@ -79,7 +85,7 @@ function renderAlerts(total = alertCount) {
   const again = Object.values(AlertLog.get().rows).filter((r) => r.again);
   const canAsk = !IN_APP && 'Notification' in window && Notification.permission === 'default';
   alertsEl.hidden = false;
-  alertsEl.innerHTML = `<div class="alerts-head">★ 찜 알림 <span class="muted" style="font-weight:400">${total ? `${total}종목${alertRows.length ? '' : ' · 매수가에 온 종목 없음'} · ${new Date().toTimeString().slice(0, 5)}` : '모두 꺼 둠'}</span>
+  alertsEl.innerHTML = `<div class="alerts-head">★ 찜 알림 <span class="muted" style="font-weight:400">${total ? `${total}종목${alertRows.length ? '' : ' · 매수가에 온 종목 없음'} · ${new Date().toTimeString().slice(0, 5)}` : '모두 꺼 둠/시간 외'}</span>
       <span class="sp"></span>
       ${canAsk ? '<button type="button" class="ghost small" data-al="perm">🔔 알림 켜기</button>' : ''}
       <button type="button" class="ghost small" data-al="again" title="다시 확인">↻</button></div>` +
@@ -91,8 +97,14 @@ function renderAlerts(total = alertCount) {
     }).join('') + '</ul>' : '') +
     (again.length ? `<details class="al-more"><summary>오늘 되풀이된 알림 ${again.reduce((s, r) => s + r.again, 0)}번 모아 보기</summary><ul class="al-log">${again.map((r) =>
       `<li><b>${esc(r.name)}</b> ${ALERT_TXT[r.kind][1]} · ${r.at} 알림 · 뒤로 ${r.again}번 더 (마지막 ${r.last})</li>`).join('')}</ul></details>` : '') +
-    `<details class="al-more al-set"${alertOpts ? ' open' : ''}><summary>종목별 알림 켜기·끄기</summary>${stars.reverse().map((c) =>
-      `<label class="al-row"><span>${esc((meta[c] || {}).name || c)}</span><input type="checkbox" role="switch" class="sw-on" data-mute="${esc(c)}"${Stars.muted(c) ? '' : ' checked'}></label>`).join('')}</details>`;
+    `<details class="al-more al-set"${alertOpts ? ' open' : ''}><summary>종목별 알림 켜기·끄기 · 받을 시간대</summary>${stars.reverse().map((c) => {
+      const w = Stars.alertWindow(c);
+      return `<div class="al-item"><label class="al-row"><span>${esc((meta[c] || {}).name || c)}</span><input type="checkbox" role="switch" class="sw-on" data-mute="${esc(c)}"${Stars.muted(c) ? '' : ' checked'}></label>` +
+        `<div class="al-win"><span class="muted">받을 시간</span>` +
+        `<input type="time" data-win-from="${esc(c)}" value="${esc(w.from)}" aria-label="${esc((meta[c] || {}).name || c)} 알림 시작 시각"> ~ ` +
+        `<input type="time" data-win-to="${esc(c)}" value="${esc(w.to)}" aria-label="${esc((meta[c] || {}).name || c)} 알림 끝 시각">` +
+        `${w.from || w.to ? `<button type="button" class="mini" data-win-clear="${esc(c)}">전체</button>` : '<span class="muted small-txt">장중 전체</span>'}</div></div>`;
+    }).join('')}</details>`;
   alertsEl.querySelector('.al-set').addEventListener('toggle', (e) => { alertOpts = e.target.open; });
 }
 // 알림 끄기: 찜은 그대로 두고 이 화면과 서버(슬랙·디스코드) 알림에서만 뺌
@@ -102,7 +114,18 @@ function setMute(code, mute) {
   if (last) render();
   toast(mute ? '🔕 이 종목 알림을 껐습니다' : '🔔 이 종목 알림을 켰습니다', 1600);
 }
-alertsEl.addEventListener('change', (e) => { if (e.target.dataset.mute) setMute(e.target.dataset.mute, !e.target.checked); });
+alertsEl.addEventListener('change', (e) => {
+  if (e.target.dataset.mute) { setMute(e.target.dataset.mute, !e.target.checked); return; }
+  const code = e.target.dataset.winFrom || e.target.dataset.winTo;
+  if (code) {
+    const row = e.target.closest('.al-win');
+    const from = row.querySelector(`[data-win-from="${code}"]`).value;
+    const to = row.querySelector(`[data-win-to="${code}"]`).value;
+    Stars.setAlertWindow(code, from, to);
+    toast(from || to ? `알림 시간대 ${from || '시작'} ~ ${to || '끝'} 저장` : '장중 전체 시간으로 설정', 1600);
+    renderAlerts();
+  }
+});
 function notifyAlerts(list) {
   const body = list.map((r) => `${r.name}: ${ALERT_TXT[r.kind][1]} (현재 ${fmt.won(r.close)})`).join('\n');
   toast(`★ ${list[0].name} ${ALERT_TXT[list[0].kind][1]}${list.length > 1 ? ` 외 ${list.length - 1}` : ''}`, 3000);
@@ -113,6 +136,13 @@ function notifyAlerts(list) {
   } catch (_) { /* 알림 못 띄움 */ }
 }
 alertsEl.addEventListener('click', async (e) => {
+  const wc = e.target.closest('button[data-win-clear]');
+  if (wc) {
+    Stars.setAlertWindow(wc.dataset.winClear, '', '');
+    toast('장중 전체 시간으로 설정했습니다', 1500);
+    renderAlerts();
+    return;
+  }
   const b = e.target.closest('button[data-al]');
   if (b) {
     if (b.dataset.al === 'again') checkAlerts();
@@ -121,7 +151,10 @@ alertsEl.addEventListener('click', async (e) => {
   }
   const li = e.target.closest('li[data-al-i]');
   const r = li && alertRows[+li.dataset.alI];
-  if (r) openChart({ code: r.code, name: r.name, surge_day: r.surge_day }, r.mode);
+  if (r) {
+    const pickDay = r.pick_day || r.surge_day || '';
+    openChart({ code: r.code, name: r.name, surge_day: r.surge_day, pick_day: pickDay, focus: true }, r.mode);
+  }
 });
 // 화면을 켜 둔 동안 10분마다 다시 확인 (평일 장중 09:00~15:40 KST)
 setInterval(() => {

@@ -24,3 +24,37 @@ def name_of(x: dict) -> str:
 
 def won(v: float) -> str:
     return f"{v:,.0f}원"
+
+
+def price_diff(base: float | None, now: float | None) -> dict | None:
+    """발견 당시 가격(base)과 지금 가격(now)의 차이(diff)와 등락률(pct)."""
+    if base is None or now is None or base <= 0:
+        return None
+    diff = now - base
+    return {"diff": round(diff), "pct": round(diff / base * 100, 1)}
+
+
+def _hhmm_to_min(s: str | None) -> int | None:
+    if not s or not isinstance(s, str):
+        return None
+    m = re.fullmatch(r"(\d{1,2}):(\d{2})", s.strip())
+    if not m:
+        return None
+    h, mi = int(m.group(1)), int(m.group(2))
+    return h * 60 + mi if 0 <= h <= 23 and 0 <= mi <= 59 else None
+
+
+def in_alert_window(now_hhmm: str, start: str | None = None, end: str | None = None) -> bool:
+    """현재 시각(HH:MM)이 종목별 알림 받을 시간대(start~end) 안인지 확인."""
+    cur = _hhmm_to_min(now_hhmm)
+    s, e = _hhmm_to_min(start), _hhmm_to_min(end)
+    if cur is None or (s is None and e is None):
+        return True
+    if s is None:
+        return cur <= e
+    if e is None:
+        return cur >= s
+    if s <= e:
+        return s <= cur <= e
+    return cur >= s or cur <= e
+

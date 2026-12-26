@@ -6,6 +6,7 @@ let code = qs.get('code');
 let name = qs.get('name') || '';
 let surgeDay = qs.get('surge_day') || '';
 let pickDay = qs.get('pick_day') || '';      // 추천한 날 (차트에 점으로 표시)
+const focusPattern = qs.get('focus') === 'pattern';
 const isMa5 = qs.get('mode') === 'ma5';      // 5일선 지지 검색기에서 연 차트
 const UP = '#e53935', DOWN = '#1e88e5', SURGE = '#f59e0b', ZONE = '#10b981', OBVC = '#a855f7';
 const PICK = '#3b82f6';
@@ -90,11 +91,18 @@ function setRange(n) {
   applyRange();
 }
 
-function applyRange() {
+function applyRange(focusDay = '') {
   if (!chart || !bars) return;
   const ts = chart.timeScale();
-  if (count >= bars) ts.fitContent();
-  else ts.setVisibleLogicalRange({ from: bars - count, to: bars - 1 + Math.max(RIGHT, count * 0.12) });
+  if (count >= bars) { ts.fitContent(); return; }
+  let from = bars - count;
+  if (focusDay && lastData && lastData.candles) {
+    const idx = lastData.candles.findIndex((c) => c.time === focusDay);
+    if (idx >= 0 && idx < from + 3) {
+      from = Math.max(0, idx - 5);
+    }
+  }
+  ts.setVisibleLogicalRange({ from, to: bars - 1 + Math.max(RIGHT, (bars - from) * 0.12) });
 }
 document.querySelectorAll('.ranges button').forEach((b) => {
   b.classList.toggle('on', +b.dataset.count === count);
@@ -289,17 +297,17 @@ function draw(d) {
   }
   const marks = [];
   if (p) {
-    marks.push({ time: p.surge_day, position: 'belowBar', shape: 'arrowUp', color: SURGE, text: `급등 ${fmt.pct(p.surge_pct)}` });
+    marks.push({ time: p.surge_day, position: 'belowBar', shape: 'arrowUp', color: SURGE, text: `급등 ${fmt.md(p.surge_day)} ${fmt.pct(p.surge_pct)}` });
     if (opt.zone || !p.buy) {
       candle.createPriceLine({ price: p.zone_top, color: ZONE, lineStyle: LC.LineStyle.SparseDotted, lineWidth: 1, title: '눌림 상단', axisLabelVisible: false });
       candle.createPriceLine({ price: p.zone_bottom, color: ZONE, lineStyle: LC.LineStyle.SparseDotted, lineWidth: 1, title: '눌림 하단', axisLabelVisible: false });
     }
   }
-  // 추천이 나온 자리: 점과 짧은 이름표 (그날 봉이 없으면 표시하지 않음)
-  if (pickDay && d.candles.some((c) => c.time === pickDay)) marks.push({ time: pickDay, position: 'belowBar', shape: 'circle', color: PICK, text: '추천' });
+  // 추천이 나온 자리: 점과 발견한 날짜 표시 (그날 봉이 없으면 표시하지 않음)
+  if (pickDay && d.candles.some((c) => c.time === pickDay)) marks.push({ time: pickDay, position: 'belowBar', shape: 'circle', color: PICK, text: `추천 ${fmt.md(pickDay)}` });
   const s5 = d.support;
   if (s5) {
-    if (s5.hold) marks.push({ time: s5.start_day, position: 'belowBar', shape: 'arrowUp', color: ZONE, text: '지지 시작' });
+    if (s5.hold) marks.push({ time: s5.start_day, position: 'belowBar', shape: 'arrowUp', color: ZONE, text: `지지 시작 ${fmt.md(s5.start_day)}` });
     else marks.push({ time: d.candles[bars - 1].time, position: 'aboveBar', shape: 'arrowDown', color: STOP, text: '5일선 아래' });
   }
   // 화면에 보이는 구간의 최고가·최저가 표시 (증권사 차트처럼). 밀거나 확대하면 다시 계산
@@ -380,7 +388,8 @@ function draw(d) {
   panes[0].setStretchFactor(3);
   panes[1].setStretchFactor(1);
   panes[2].setStretchFactor(1);
-  applyRange();
+  const focusDay = focusPattern ? (p && p.surge_day ? p.surge_day : (s5 && s5.start_day ? s5.start_day : pickDay)) : '';
+  applyRange(focusDay);
   showHiLo(chart.timeScale().getVisibleLogicalRange());
 }
 

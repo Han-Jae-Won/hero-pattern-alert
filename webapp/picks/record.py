@@ -117,13 +117,15 @@ def follow(doc: dict, cfg: dict | None, day: str, idx: dict[str, list[dict]]) ->
 
 
 def mark_first(doc: dict, daily: dict) -> None:
-    """자동 조회 결과의 종목마다 처음 추천한 날(first_day)을 붙인다."""
-    first = {(e["k"], e["code"], e["since"]): e["day"] for e in doc["items"]}
+    """자동 조회 결과의 종목마다 처음 추천한 날(first_day)과 발견 당시 가격(first_close)을 붙인다."""
+    first = {(e["k"], e["code"], e["since"]): (e["day"], e.get("close")) for e in doc["items"]}
     for k in KINDS:
         for x in (daily.get(k) or {}).get("items") or []:
-            day = first.get((x.get("mode") or k, x["code"], x.get("surge_day") or x.get("start_day") or ""))
-            if day:
-                x["first_day"] = day
+            hit = first.get((x.get("mode") or k, x["code"], x.get("surge_day") or x.get("start_day") or ""))
+            if hit:
+                x["first_day"] = hit[0]
+                if hit[1] is not None:
+                    x["first_close"] = hit[1]
 
 
 def missed_days(doc: dict, cfg: dict | None, day: str) -> list[str]:

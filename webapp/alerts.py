@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import market_days
 from webapp import chart, core, store
-from webapp.fields import name_of, won
+from webapp.fields import in_alert_window, name_of, won
 from webapp.picks.backtest import split3
 
 TOP = 5
@@ -172,10 +172,13 @@ def watch(cfg: dict | None, headers=None) -> dict:
     for r in zone:
         if r["code"] in log and r["code"] not in was:
             log[r["code"]]["again"] += 1
-    new = [r for r in zone if r["code"] not in was and r["code"] not in told]
-    res = send(cfg, watch_message(new, now.strftime("%H:%M"))) if new else {"sent": [], "failed": []}
+    marks = (docs["state"] or {}).get("stars") or {}
+    now_hhmm = now.strftime("%H:%M")
+    new = [r for r in zone if r["code"] not in was and r["code"] not in told
+           and in_alert_window(now_hhmm, (marks.get(r["code"]) or {}).get("alertFrom"), (marks.get(r["code"]) or {}).get("alertTo"))]
+    res = send(cfg, watch_message(new, now_hhmm)) if new else {"sent": [], "failed": []}
     failed = {r["code"] for r in new} if new and not res["sent"] else set()     # 못 보냈으면 다음에 다시
-    log.update({r["code"]: {"name": r["name"], "at": now.strftime("%H:%M"), "again": 0} for r in new if r["code"] not in failed})
+    log.update({r["code"]: {"name": r["name"], "at": now_hhmm, "again": 0} for r in new if r["code"] not in failed})
     doc = {"day": day, "log": log, "zone": sorted(r["code"] for r in zone if r["code"] not in failed),
            "told": sorted({*told, *(r["code"] for r in new)} - failed)}
     if {k: old.get(k) for k in doc} != doc:

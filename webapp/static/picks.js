@@ -42,7 +42,8 @@ const MODES = {
     num: ['surge_pct', 'days', 'drop_min', 'drop_max', 'min_days_after', 'max_days_after', 'vol_mult', 'vol_dry', 'obv_keep'],
     bool: ['obv_slope', 'keep_base'],
     presets: PB_PRESETS, presetNames: [['default', '단타 기본', '며칠만 짧게 쉰 종목'], ['swing', '스윙 여유', '10일까지 넉넉히'], ['wide', '넓게 보기', '조건을 풀어 많이']],
-    sorts: [['rank', '추천 순위순'], ['buy_near', '매수가 가까운순'], ['recent', '최근 급등순'], ['pct', '급등률 높은순'],
+    sorts: [['rank', '추천 순위순'], ['pct', '등락률 높은순'], ['pct_asc', '등락률 낮은순'], ['first_day', '최근 발견순'],
+      ['first_day_asc', '오래된 발견순'], ['buy_near', '매수가 가까운순'], ['recent', '최근 급등순'],
       ['drop', '많이 눌린순'], ['drop_asc', '덜 눌린순'], ['vol', '거래량 배수순'], ['obv', 'OBV 유지율순']],
   },
   ma5: {
@@ -50,7 +51,8 @@ const MODES = {
     num: ['hold', 'rise_days', 'gap_max', 'touch_min', 'max_day', 'vol_max', 'value_min'],
     bool: ['above_ma20', 'obv_sig'],
     presets: MA5_PRESETS, presetNames: [['default', '기본', '보통 기준'], ['tight', '엄격하게', '더 확실한 것만'], ['wide', '넓게 보기', '조건을 풀어 많이']],
-    sorts: [['rank', '추천 순위순'], ['buy_near', '매수가 가까운순'], ['hold', '오래 지지한순'], ['hold_asc', '막 시작한순'],
+    sorts: [['rank', '추천 순위순'], ['pct', '등락률 높은순'], ['pct_asc', '등락률 낮은순'], ['first_day', '최근 발견순'],
+      ['first_day_asc', '오래된 발견순'], ['buy_near', '매수가 가까운순'], ['hold', '오래 지지한순'], ['hold_asc', '막 시작한순'],
       ['value', '거래대금 많은순']],
   },
 };

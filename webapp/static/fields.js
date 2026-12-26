@@ -96,7 +96,95 @@ function sparkSvg(vals) {
     `<polyline points="${pts.join(' ')}"/><circle cx="${pts[n].split(',')[0]}" cy="${pts[n].split(',')[1]}" r="2"/></svg>`;
 }
 
+// ------------------------------------------------------------------ 발견 당시 가격 대비 변화
+// 발견 당시 가격(base)과 지금 가격(now)의 차이(diff)와 등락률(pct)
+function priceDiff(base, now) {
+  if (base == null || now == null || !(base > 0)) return null;
+  const diff = now - base;
+  return { diff: Math.round(diff), pct: Math.round(diff / base * 1000) / 10 };
+}
+
+// ------------------------------------------------------------------ 가격 마지막 확인 시각 · 오래된 정보 경고
+// r: 조회 결과 { day, at }, nowMs: 비교할 시각(ms, 기본 현재). 24시간 이상 지났거나 기준일이 3일 이상 오래됐으면 stale=true
+function staleStatus(r, nowMs = Date.now()) {
+  if (!r) return null;
+  const rawAt = r.at && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(r.at) ? r.at.slice(0, 16) : '';
+  let checkedMs = null;
+  if (rawAt) {
+    // r.at 은 KST(+09:00)
+    const parsed = Date.parse(rawAt.replace(' ', 'T') + ':00+09:00');
+    if (Number.isFinite(parsed)) checkedMs = parsed;
+  } else if (r.day && /^\d{4}-\d{2}-\d{2}$/.test(r.day)) {
+    const parsed = Date.parse(r.day + 'T15:30:00+09:00');
+    if (Number.isFinite(parsed)) checkedMs = parsed;
+  }
+  const atText = rawAt ? `${fmt.md(rawAt.slice(0, 10))} ${rawAt.slice(11)}` : r.day ? `${fmt.md(r.day)} 장 마감` : '확인 시각 없음';
+  let stale = false;
+  let ageText = '';
+  if (checkedMs != null) {
+    const diffMin = Math.floor((nowMs - checkedMs) / 60000);
+    if (diffMin >= 60 * 24) {
+      const days = Math.floor(diffMin / (60 * 24));
+      ageText = `${days}일 전`;
+      stale = true;
+    } else if (diffMin >= 60) {
+      const hrs = Math.floor(diffMin / 60);
+      ageText = `${hrs}시간 전`;
+      stale = hrs >= 24;
+    } else if (diffMin >= 1) {
+      ageText = `${diffMin}분 전`;
+    } else if (diffMin >= 0) {
+      ageText = '방금';
+    }
+  }
+  if (!stale && r.day && /^\d{4}-\d{2}-\d{2}$/.test(r.day)) {
+    const dayMs = Date.parse(r.day + 'T15:30:00+09:00');
+    if (Number.isFinite(dayMs) && nowMs - dayMs >= 4 * 24 * 3600 * 1000) stale = true;
+  }
+  return { atText, ageText, stale };
+}
+
+// ------------------------------------------------------------------ 한 번에 복사 (이름 · 현재가 · 추천 이유)
+function pickCopyText(x, easy = true) {
+  const lines = [`${nameOf(x)}${x.code ? ` (${x.code})` : ''}`];
+  const pct = x.pct != null ? ` (${fmt.pct(x.pct)})` : '';
+  lines.push(`현재가 ${fmt.won(x.close)}원${pct}`);
+  const pd = priceDiff(x.first_close, x.close);
+  if (pd) lines.push(`발견 대비 ${pd.diff >= 0 ? '+' : ''}${fmt.won(pd.diff)}원 (${fmt.pct(pd.pct)})`);
+  const why = reasonLine(x, easy);
+  if (why) lines.push(`추천 이유: ${why}`);
+  return lines.join('\n');
+}
+
+// ------------------------------------------------------------------ 패턴 한 줄 쉬운 뜻
+const PATTERN_BRIEF = {
+  pb: ['눌림목', '크게 오른 뒤 잠시 쉬는 자리', 'pullback'],
+  ma5: ['5일선 지지', '5일 평균 가격 위에서 버티는 자리', 'support'],
+};
+const patternBrief = (m) => PATTERN_BRIEF[m === 'ma5' ? 'ma5' : 'pb'];
+
+// ------------------------------------------------------------------ 종목별 알림 시간대 (webapp/fields.py in_alert_window 와 같음)
+function hhmmToMin(s) {
+  if (!s || typeof s !== 'string') return null;
+  const m = s.trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return null;
+  const h = +m[1], mi = +m[2];
+  return h >= 0 && h <= 23 && mi >= 0 && mi <= 59 ? h * 60 + mi : null;
+}
+function inAlertWindow(nowHHMM, start, end) {
+  const cur = hhmmToMin(nowHHMM), s = hhmmToMin(start), e = hhmmToMin(end);
+  if (cur == null || (s == null && e == null)) return true;
+  if (s == null) return cur <= e;
+  if (e == null) return cur >= s;
+  return s <= e ? cur >= s && cur <= e : cur >= s || cur <= e;
+}
+
 // 비어 있는 자리: 왜 비었는지 한 문장 + 다음에 할 일 단추 하나 (act 는 누른 쪽에서 data-empty 로 받음)
 const emptyBox = (why, label, act) => `<div class="empty"><p>${why}</p><button type="button" class="primary" data-empty="${act}">${label}</button></div>`;
 const riskNote = () => `<p class="risk-note">${RISK_NOTE}</p>`;
-if (typeof module !== 'undefined') module.exports = { fmt, esc, nameOf, buySplit3, buySplitText, pickWhen, easyReason, reasonLine, lossPct, riskOf, riskOk, sparkSvg };
+if (typeof module !== 'undefined') {
+  module.exports = {
+    fmt, esc, nameOf, buySplit3, buySplitText, pickWhen, easyReason, reasonLine,
+    lossPct, riskOf, riskOk, sparkSvg, priceDiff, staleStatus, pickCopyText, patternBrief, inAlertWindow,
+  };
+}

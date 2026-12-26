@@ -140,7 +140,7 @@ const Sync = {
     const d = { stars: {}, memos: {} };
     for (const c of new Set([...stars, ...Object.keys(t.stars)])) {
       const m = meta[c] || {};
-      d.stars[c] = { t: t.stars[c] || 1, on: stars.has(c), name: m.name || '', surge_day: m.surge_day || '', mode: m.mode || '', mute: !!m.mute };
+      d.stars[c] = { t: t.stars[c] || 1, on: stars.has(c), name: m.name || '', surge_day: m.surge_day || '', mode: m.mode || '', mute: !!m.mute, alertFrom: m.alertFrom || '', alertTo: m.alertTo || '' };
     }
     for (const c of new Set([...Object.keys(memos), ...Object.keys(t.memos)])) d.memos[c] = { t: t.memos[c] || 1, text: memos[c] || '' };
     return d;
@@ -154,7 +154,7 @@ const Sync = {
     };
     const before = localStorage.getItem('pb.starMeta') + localStorage.getItem('pb.stars') + localStorage.getItem('pb.memos');
     const stars = newer('stars'), memos = newer('memos'), meta = Stars.meta();
-    for (const [c, v] of stars) if (v.on) meta[c] = { name: v.name, surge_day: v.surge_day, mode: v.mode || 'pb', mute: !!v.mute };
+    for (const [c, v] of stars) if (v.on) meta[c] = { name: v.name, surge_day: v.surge_day, mode: v.mode || 'pb', mute: !!v.mute, alertFrom: v.alertFrom || '', alertTo: v.alertTo || '' };
     localStorage.setItem('pb.starMeta', JSON.stringify(meta));
     localStorage.setItem('pb.stars', JSON.stringify(stars.filter(([, v]) => v.on).map(([c]) => c)));
     localStorage.setItem('pb.memos', JSON.stringify(Object.fromEntries(memos.filter(([, v]) => v.text).map(([c, v]) => [c, v.text]))));

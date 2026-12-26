@@ -560,3 +560,32 @@ label.al-row { flex-direction: row; align-items: center; justify-content: space-
 }
 @media (prefers-reduced-motion: reduce) { dialog.help[open] { animation: none; } }
 .card:not(.easy) .top-l { flex-wrap: wrap; }      /* 자세히에서는 코드까지 나와 좁으니, 이름을 줄이지 않고 그래프를 아래로 */
+
+/* 가격 마지막 확인 시각 · 오래된 정보 경고 */
+.checked-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  padding: 6px 10px; margin-bottom: 8px; border-radius: 8px; background: var(--chip); font-size: 13px; color: var(--text2); }
+.checked-bar.stale { background: rgba(245,158,11,.16); border: 1px solid rgba(245,158,11,.55); color: var(--c-amber); font-weight: 600; }
+.checked-bar small { font-weight: 400; color: var(--muted); }
+
+/* 토스증권 스타일 맨 위 한 줄 (이름 · 현재가 · 등락률) */
+.toss-top .toss-px { display: flex; align-items: center; gap: 6px; flex: none; }
+.toss-px .close { font-size: 16px; font-weight: 700; }
+.chg { font-size: 13px; font-weight: 600; color: var(--muted); }
+.chg.up, .diff-chip.up { color: var(--c-red); }
+.chg.down, .diff-chip.down { color: var(--c-blue); }
+
+/* 발견 당시 가격 대비 변화 · 새 추천 · 빠른 버튼(복사·메모) */
+.diff-chip { font-size: 12px; font-weight: 600; padding: 1px 6px; border-radius: 6px; background: var(--chip); }
+.fresh-badge { background: rgba(59,130,246,.22); color: var(--c-blue2); border: 1px solid rgba(59,130,246,.5);
+  font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 999px; flex: none; }
+.quick-acts { display: inline-flex; gap: 4px; margin-left: auto; }
+.pat-tag { font-size: 12px; font-weight: 600; color: var(--text); }
+.pat-desc { font-size: 12px; }
+
+/* 종목별 알림 시간대 설정 */
+.al-item { padding: 6px 0; border-top: 1px solid var(--line); }
+.al-item:first-of-type { border-top: 0; }
+.al-win { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; padding: 2px 0 4px; }
+.al-win input[type=time] { width: auto; padding: 3px 6px; font-size: 12px; min-height: 28px; border-radius: 6px; background: var(--bg); border: 1px solid var(--line2); }
+.small-txt { font-size: 11px; }
+

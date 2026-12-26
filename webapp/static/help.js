@@ -178,6 +178,40 @@ const HELP_TERMS = {
   day: ['기준일', '어느 날 시세로 찾을지예요. 비워 두면 가장 최근 거래일이에요.'],
 };
 
+const TERM_PICS = {
+  pullback: HELP_PIC,
+  support: `<svg class="help-pic" viewBox="0 0 320 150" role="img" aria-label="5일선 지지 예시 그림: 주가가 5일 평균선 위에서 천천히 오르는 모습">
+    <path d="M18 118 Q90 100 160 80 T302 42" fill="none" stroke="#facc15" stroke-width="2.5"/>
+    <g class="p-up">
+      <rect x="44" y="96" width="12" height="14"/><rect x="92" y="84" width="12" height="16"/>
+      <rect x="140" y="68" width="12" height="18"/><rect x="188" y="58" width="12" height="16"/>
+      <rect x="236" y="42" width="12" height="18"/>
+    </g>
+    <g class="p-down"><rect x="68" y="90" width="12" height="12"/><rect x="164" y="66" width="12" height="11"/></g>
+    <g class="p-txt"><text x="160" y="136" text-anchor="middle">5일선(노란 선) 위에서 내려올 때마다 버팀</text></g>
+  </svg>`,
+  surge: `<svg class="help-pic" viewBox="0 0 320 140" role="img" aria-label="급등 예시 그림: 하루에 거래량과 함께 크게 오른 모습">
+    <g class="p-down"><rect x="44" y="88" width="14" height="14"/><rect x="74" y="90" width="14" height="12"/></g>
+    <g class="p-surge"><path d="M126 24v78"/><rect x="118" y="30" width="16" height="68"/></g>
+    <g class="p-up"><rect x="164" y="36" width="14" height="18"/><rect x="194" y="42" width="14" height="14"/></g>
+    <g class="p-txt"><text x="126" y="124" text-anchor="middle">하루 +15% 이상 급등</text></g>
+  </svg>`,
+  obv: `<svg class="help-pic" viewBox="0 0 320 140" role="img" aria-label="OBV 예시 그림: 가격은 내려와도 OBV 선은 높게 유지되는 모습">
+    <path d="M24 96 L96 42 L180 68 L280 58" fill="none" stroke="#94a3b8" stroke-width="2" stroke-dasharray="4 3"/>
+    <path d="M24 102 L96 36 L180 42 L280 34" fill="none" stroke="#a855f7" stroke-width="2.5"/>
+    <g class="p-txt"><text x="24" y="128">가격(점선): 내려옴</text><text x="180" y="128" fill="#a855f7">OBV(보라 선): 버팀</text></g>
+  </svg>`,
+  voldry: `<svg class="help-pic" viewBox="0 0 320 140" role="img" aria-label="조정 거래량 감소 예시 그림: 급등일 뒤 거래량 막대가 크게 줄어든 모습">
+    <rect x="34" y="90" width="18" height="22" fill="#64748b"/>
+    <rect x="68" y="24" width="22" height="88" fill="#f59e0b"/>
+    <rect x="108" y="80" width="18" height="32" fill="#3b82f6"/>
+    <rect x="142" y="92" width="18" height="20" fill="#3b82f6"/>
+    <rect x="176" y="98" width="18" height="14" fill="#3b82f6"/>
+    <rect x="210" y="100" width="18" height="12" fill="#3b82f6"/>
+    <g class="p-txt"><text x="79" y="130" text-anchor="middle">급등일</text><text x="178" y="130" text-anchor="middle">내려올 때 거래 줄어듦</text></g>
+  </svg>`,
+};
+
 const Help = {
   dlg: null,
   build() {
@@ -198,7 +232,8 @@ const Help = {
     const tab = term ? '' : HELP_TABS[key] ? key : 'start';
     d.classList.toggle('one', !!term);
     d.querySelector('#helpTitle').textContent = term ? term[0] : '도움말';
-    body.innerHTML = term ? `<p>${term[1]}</p><button type="button" class="ghost small" data-help="terms">다른 용어 보기</button>`
+    const pic = TERM_PICS[key] || '';
+    body.innerHTML = term ? `${pic}<p>${term[1]}</p><button type="button" class="ghost small" data-help="terms">다른 용어 보기</button>`
       : tab === 'terms' ? `<dl>${Object.values(HELP_TERMS).map(([t, s]) => `<dt>${t}</dt><dd>${s}</dd>`).join('')}</dl>` : HELP_TABS[tab][1];
     d.querySelectorAll('.help-tabs button').forEach((b) => {
       b.classList.toggle('on', b.dataset.help === tab);
