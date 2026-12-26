@@ -12,7 +12,7 @@ config.yaml (없으면 기본값)
 API (모든 /api 요청에 X-Token 헤더 필요, 응답 JSON)
   GET  /api/ping                      연결 확인 + 기본 조건
   GET  /api/pullback?day=&surge_pct=..  눌림목 조회 (조건을 안 주면 config 의 stock_db.pullback)
-  GET  /api/ma5?day=&hold=..          5일선 지지 조회 (기본 조건은 webapp/ma5.py 의 PARAMS)
+  GET  /api/ma5?day=&hold=..          5일선 지지 조회 (기본 조건은 webapp/picks/ma5.py 의 PARAMS)
   GET  /api/check?q=이름·코드            종목 하나가 눌림목인지·5일선 지지인지 (조건은 두 조회와 같은 이름)
   GET  /api/analyze/{code}            종목 분석 (주목도, 테마·트렌드, 뉴스, 재무)
   GET  /api/chart/{code}?count=120&surge_day=   캔들·거래량·OBV·눌림 구간 (mode=ma5 면 5일선 지지)
@@ -52,7 +52,8 @@ from fastapi.responses import JSONResponse  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 
 from stock_db import SurgeError  # noqa: E402
-from webapp import analyze, backtest, check, core, daily, ma5, market, record, store, top3  # noqa: E402
+from webapp import alerts, analyze, chart as chart_data, core, daily, market, store  # noqa: E402
+from webapp.picks import backtest, check, ma5, pullback as pb_pick, record, top3  # noqa: E402
 
 STATIC = Path(__file__).resolve().parent / "static"
 TOKEN_FILE = ROOT / "captures" / "webapp.json"
@@ -105,10 +106,10 @@ async def _any_err(_req: Request, e: Exception):
 @app.get("/api/ping", dependencies=[Depends(need_token)])
 def ping():
     cfg = core.load_cfg()
-    return {"ok": True, "defaults": core.defaults(cfg), "defaults_ma5": ma5.defaults(cfg),
+    return {"ok": True, "defaults": pb_pick.defaults(cfg), "defaults_ma5": ma5.defaults(cfg),
             "markets": core.markets(cfg),
             "server": "vercel" if ON_VERCEL else "pc", "features": {"fixed": not ON_VERCEL, "sync": store.available(),
-                                                                      "notify": [n for n, _ in daily.channels(cfg)]}}
+                                                                      "notify": [n for n, _ in alerts.channels(cfg)]}}
 
 
 @app.get("/api/pullback", dependencies=[Depends(need_token)])
@@ -121,7 +122,7 @@ def pullback(day: str | None = None, days: int | None = None, surge_pct: float |
                 min_days_after=min_days_after, max_days_after=max_days_after, vol_mult=vol_mult,
                 vol_dry=vol_dry, obv_keep=obv_keep, obv_slope=obv_slope)
     try:
-        return core.search(core.load_cfg(), day or None, over)
+        return pb_pick.search(core.load_cfg(), day or None, over)
     except ValueError as e:
         raise HTTPException(400, str(e))
 
@@ -146,7 +147,7 @@ def chart(response: Response, code: str, count: int = Query(120, ge=30, le=500),
           fresh: bool = False, mode: str = Query("pb", pattern="^(pb|ma5)$")):
     over = dict(surge_pct=surge_pct, days=days, drop_min=drop_min, drop_max=drop_max)
     try:
-        d = core.chart(code, core.load_cfg(), count, surge_day or None, over, name=name, fresh=fresh, mode=mode)
+        d = chart_data.build(code, core.load_cfg(), count, surge_day or None, over, name=name, fresh=fresh, mode=mode)
         response.headers["Cache-Control"] = "no-store" if fresh else "private, max-age=300"
         return d
     except ValueError as e:
@@ -177,7 +178,7 @@ def _conds(req: Request, kinds: dict) -> dict:
 @app.get("/api/check", dependencies=[Depends(need_token)])
 def check_one(req: Request, q: str = Query(max_length=40)):
     try:
-        return check.run(q, core.load_cfg(), _conds(req, {**core.defaults({}), **ma5.PARAMS}))
+        return check.run(q, core.load_cfg(), _conds(req, {**pb_pick.defaults({}), **ma5.PARAMS}))
     except ValueError as e:
         raise HTTPException(400, str(e))
 
@@ -193,7 +194,7 @@ def analyze_one(req: Request, code: str, name: str = Query(default="", max_lengt
 @app.get("/api/backtest", dependencies=[Depends(need_token)])
 def backtest_day(req: Request, day: str, mode: str = Query("pb", pattern="^(pb|ma5)$"), horizon: int = backtest.HORIZON):
     try:
-        over = _conds(req, ma5.PARAMS if mode == "ma5" else core.defaults({}))
+        over = _conds(req, ma5.PARAMS if mode == "ma5" else pb_pick.defaults({}))
         return backtest.run_day(core.load_cfg(), mode, day, horizon, over)
     except ValueError as e:
         raise HTTPException(400, str(e))
@@ -249,7 +250,7 @@ def market_now():
 
 @app.post("/api/notify/test", dependencies=[Depends(need_token)])
 def notify_test():
-    return daily.notify(core.load_cfg(), "[눌림목 검색기] 알림 시험입니다. 평일 장 마감 뒤 조회 결과를 여기로 보냅니다.")
+    return alerts.send(core.load_cfg(), "[눌림목 검색기] 알림 시험입니다. 평일 장 마감 뒤 조회 결과를 여기로 보냅니다.")
 
 
 def need_cron(authorization: str = Header(default="")):
@@ -265,7 +266,7 @@ def cron_daily(req: Request, _=Depends(need_cron)):
 
 @app.get("/api/cron/watch", include_in_schema=False)
 def cron_watch(req: Request, _=Depends(need_cron)):
-    return daily.watch(core.load_cfg(), req.headers)
+    return alerts.watch(core.load_cfg(), req.headers)
 
 
 @app.post("/api/cache/clear", dependencies=[Depends(need_token)])

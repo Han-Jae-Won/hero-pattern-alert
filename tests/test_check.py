@@ -5,7 +5,8 @@ import pytest
 
 from test_webapp import PB_CLOSE, fill, market  # noqa: F401
 import stock_db
-from webapp import check, core, ma5, server
+from webapp import core, server
+from webapp.picks import check, ma5, pullback
 
 
 def bars_of(frames, code):
@@ -39,7 +40,7 @@ def test_same_verdict_as_search(one):
             closes.append(round(closes[-1] * up))
             vols.append(rnd.randint(500000, 900000) if k % 2 and d == surge else rnd.randint(50000, 300000))
         fill(one, closes, vols, code=code)
-    for kind, sets, search in (("pb", PB_SETS, core.search), ("ma5", MA_SETS, ma5.search)):
+    for kind, sets, search in (("pb", PB_SETS, pullback.search), ("ma5", MA_SETS, ma5.search)):
         for over in sets:
             want = {x["code"] for x in search({}, None, over)["items"]}
             got = {c for c in codes if check.run(c, {}, over)[kind]["match"]}

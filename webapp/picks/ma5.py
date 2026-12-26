@@ -12,6 +12,7 @@ import netcert
 import stock_db
 from stock_db import SurgeError, norm_code, scfg
 from webapp import core
+from webapp.fields import won
 
 BARS = 30                # 전 종목 시세를 받을 거래일 수 (20일선 + 지지일). 조건을 바꿔도 같아서 캐시를 그대로 씀
 HOLD_TOL = 0.5           # 종가가 5일선보다 이 % 까지 아래면 지지로 봄 (호가 한두 칸 차이)
@@ -100,11 +101,11 @@ def why(x: dict, provisional: bool = False) -> list[dict]:
     b, md = x["buy"], (x["start_day"] or "")[5:].replace("-", "/")
     near = b["state"] == "zone"
     if near:
-        pos = ("매수가 근처", f"지금 값이 5일선({b['buy1']:,}원) 바로 옆이에요.")
+        pos = ("매수가 근처", f"지금 값이 5일선({won(b['buy1'])}) 바로 옆이에요.")
     elif b["state"] == "wait":
-        pos = (f"매수가까지 {b['gap_b1']}%", f"지금은 5일선보다 {x['gap']}% 위예요. {b['buy1']:,}원 근처까지 내려오길 기다리는 자리예요.")
+        pos = (f"매수가까지 {b['gap_b1']}%", f"지금은 5일선보다 {x['gap']}% 위예요. {won(b['buy1'])} 근처까지 내려오길 기다리는 자리예요.")
     else:
-        pos = ("5일선 아래", f"지금 값이 5일선({b['buy1']:,}원)보다 아래예요. {b['stop']:,}원까지 내려가면 손절 자리예요.")
+        pos = ("5일선 아래", f"지금 값이 5일선({won(b['buy1'])})보다 아래예요. {won(b['stop'])}까지 내려가면 손절 자리예요.")
     vr = x["vol_ratio"]
     return [
         {"ok": x["hold"] >= PARAMS["hold"], "short": f"5일선 지지 {x['hold']}일",
@@ -115,7 +116,7 @@ def why(x: dict, provisional: bool = False) -> list[dict]:
          "text": f"지지 기간에 값이 5일선 근처까지 내려왔다가 지켜 낸 날이 {x['touch']}번 있어요." if x["touch"]
          else "아직 5일선까지 내려와 지지를 확인한 날이 없어요."},
         {"ok": x["above_ma20"], "short": "20일선 위" if x["above_ma20"] else "20일선 아래",
-         "text": f"한 달 평균 값(20일선 {x['ma20']:,.0f}원)보다 {'위' if x['above_ma20'] else '아래'}예요."},
+         "text": f"한 달 평균 값(20일선 {won(x['ma20'])})보다 {'위' if x['above_ma20'] else '아래'}예요."},
         {"ok": x["obv_up"], "short": "OBV 상승" if x["obv_up"] else "OBV 약함",
          "text": "OBV가 신호선 위예요. 최근 오른 날의 거래량이 내린 날보다 많았다는 뜻이에요." if x["obv_up"]
          else "OBV가 신호선 아래예요. 최근 내린 날의 거래량이 더 많았다는 뜻이에요."},

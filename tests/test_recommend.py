@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from test_webapp import fill, market  # noqa: F401
-from webapp import core, ma5
+from webapp.picks import ma5, pullback
 
 SAVED = Path(__file__).parent / "data" / "recommend.json"
 REST = [10000] * 13 + [12000, 11300, 11400]       # 급등 → 하루 내림 → 조금 오름
@@ -31,7 +31,7 @@ def codes(search, over=None):
 ])
 def test_pullback_yes_or_no(market, why, closes, vols, want):  # noqa: F811
     fill(market, closes, vols)
-    assert codes(core.search) == (["000001"] if want else []), why
+    assert codes(pullback.search) == (["000001"] if want else []), why
 
 
 UP = [round(10000 * 1.01 ** k) for k in range(30)]
@@ -64,7 +64,7 @@ def snapshot(frames):
             vols.append(rnd.randint(500000, 900000) if hot else rnd.randint(20000, 200000))
         fill(frames, closes, vols, code=f"{k:06d}")
     out = {}
-    for name, search, over in (("pb", core.search, LOOSE), ("ma5", ma5.search, {})):
+    for name, search, over in (("pb", pullback.search, LOOSE), ("ma5", ma5.search, {})):
         out[name] = [{"code": x["code"], "rank": x["rank"], "score": x["score"], "reasons": x["reasons"],
                       "buy": {k: x["buy"][k] for k in ("buy1", "buy2", "stop", "target", "state")}}
                      for x in search({}, None, over)["items"]]

@@ -13,10 +13,12 @@ from urllib.parse import quote
 
 import stock_db
 from stock_db import norm_code, pb_cfg
-from webapp import core, ma5
+from webapp import core
+from webapp.fields import typed_code, won
+from webapp.picks import ma5
+from webapp.picks import pullback as pb_pick
 
 BARS = 250               # 차트 화면과 같은 개수 (받아 둔 일봉을 같이 씀)
-CODE = re.compile(r"[0-9][0-9A-Z]{5}")
 MAX_CANDIDATES = 10
 _LISTED: dict = {}       # KRX 상장 종목 목록 (하루 한 번)
 
@@ -27,7 +29,7 @@ def _naver_find(q: str) -> list[dict]:
     raw = json.loads(stock_db._get(f"https://ac.stock.naver.com/ac?q={quote(q)}&target=stock", timeout=5))
     return [{"code": str(x["code"]), "name": str(x.get("name") or ""), "market": str(x.get("typeCode") or "")}
             for x in raw.get("items") or []
-            if x.get("nationCode", "KOR") == "KOR" and CODE.fullmatch(str(x.get("code") or ""))]
+            if x.get("nationCode", "KOR") == "KOR" and typed_code(str(x.get("code") or ""))]
 
 
 def _krx_find(q: str, cfg: dict | None) -> list[dict]:
@@ -55,8 +57,9 @@ def find(q: str, cfg: dict | None) -> list[dict]:
     q = q.strip()
     if not q:
         raise ValueError("종목명이나 6자리 코드를 입력하세요")
-    if CODE.fullmatch(q.upper()):
-        return [{"code": q.upper(), "name": "", "market": ""}]
+    code = typed_code(q)
+    if code:
+        return [{"code": code, "name": "", "market": ""}]
     out, failed = [], 0
     for fn in (lambda: _naver_find(q), lambda: _krx_find(q, cfg)):
         try:
@@ -105,7 +108,7 @@ def pullback(bars: list[dict], p: dict) -> dict:
     conds.append(_c(p["drop_min"] <= drop <= p["drop_max"], "고점에서 내려온 폭", f"{drop:.1f}%",
                     f"{_num(p['drop_min'])}~{_num(p['drop_max'])}%"))
     if p["keep_base"]:
-        conds.append(_c(close > base, "급등 전날 종가 위", f"{close:,.0f}원", f"{base:,.0f}원보다 위"))
+        conds.append(_c(close > base, "급등 전날 종가 위", won(close), f"{won(base)}보다 위"))
     prev = [b["volume"] for b in bars[max(0, i - p["base_days"]):i] if b["volume"] > 0]
     mult = sv / (sum(prev) / len(prev)) if prev and sv > 0 else None
     if p["vol_mult"] > 0 and mult is not None:
@@ -125,7 +128,7 @@ def pullback(bars: list[dict], p: dict) -> dict:
         up = sum((k - mx) * (y - my) for k, y in enumerate(ys)) >= 0
         conds.append(_c(up, "OBV 흐름", "꺾이지 않음" if up else "내려가는 중", "꺾이지 않음"))
     return {"match": all(c["ok"] for c in conds), "surge_day": bars[i]["time"], "conds": conds,
-            "buy": core.buy_plan(base, high, close)}
+            "buy": pb_pick.buy_plan(base, high, close)}
 
 
 def _md(bar: dict) -> str:
@@ -164,7 +167,7 @@ def excluded(cfg: dict | None, code: str, name: str, close: float, day: str, ful
     if stock_db._skip({"name": name}, stock_db.scfg(cfg)):
         why.append("스팩·ETF·ETN·우선주")
     if f["min_price"] > 0 and close < f["min_price"]:
-        why.append(f"{f['min_price']:,}원 미만")
+        why.append(f"{won(f['min_price'])} 미만")
     if full and (f["managed"] or f["deficit"]):
         core.ensure_krx(cfg)
         for on, label, fn in ((f["managed"], "관리종목", lambda: stock_db.managed_codes(cfg)),
@@ -192,7 +195,7 @@ def run(q: str, cfg: dict | None, over: dict | None = None) -> dict:
     bars, _src = core.daily(code, BARS, cfg)
     name = found[0]["name"] or core.stock_name(code, cfg)
     p = pb_cfg(cfg)
-    p.update({k: v for k, v in over.items() if k in core.PARAM_KEYS})
+    p.update({k: v for k, v in over.items() if k in pb_pick.PARAM_KEYS})
     p["days"] = max(1, min(p["days"], 20))
     m = ma5.defaults(cfg)
     m.update({k: v for k, v in over.items() if k in ma5.PARAMS})

@@ -16,7 +16,8 @@ import logging
 from concurrent.futures import ThreadPoolExecutor
 
 import stock_db
-from webapp import core, ma5
+from webapp import core
+from webapp.picks import ma5, pullback
 
 HORIZON = 10
 COST = 0.23             # 사고파는 비용 %: 증권거래세 0.20 (2026년, 코스피는 농어촌특별세 포함) + 증권사 수수료 약 0.015씩 두 번
@@ -121,7 +122,7 @@ def run_day(cfg: dict | None, mode: str, day: str, horizon: int, over: dict) -> 
         raise stock_db.SurgeError(f"KRX(pykrx) 조회 실패: {e}")
     if len(fwd) < horizon:
         return {**empty, "too_recent": True}
-    res = (ma5 if mode == "ma5" else core).search(cfg, day, over)
+    res = (ma5 if mode == "ma5" else pullback).search(cfg, day, over)
     items, idx = [], {}
     for mk in {x["market"] for x in res["items"] if x.get("buy")}:
         try:

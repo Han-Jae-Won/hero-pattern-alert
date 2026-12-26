@@ -12,6 +12,7 @@ import threading
 import time
 
 import stock_db
+from webapp.fields import is_code
 
 DIR = stock_db.BASE / "captures" / "webapp_store"
 KEEP = 3                 # 남겨 둘 지난 저장본 수
@@ -81,7 +82,7 @@ def _clean(doc) -> dict:
     for kind in out:
         src = doc.get(kind)
         for code, v in list((src if isinstance(src, dict) else {}).items())[:2000]:
-            if not isinstance(v, dict) or not (len(str(code)) == 6 and str(code).isalnum()):
+            if not isinstance(v, dict) or not is_code(code):
                 continue
             try:
                 t = max(0, min(int(v.get("t") or 0), now))

@@ -11,7 +11,8 @@ import datetime as dt
 import logging
 
 import stock_db
-from webapp import backtest, core, ma5, market
+from webapp import core, market
+from webapp.picks import backtest, ma5, pullback
 
 SPANS = (5, 10, 20)
 LAST = SPANS[-1]
@@ -132,7 +133,7 @@ def update(doc: dict | None, cfg: dict | None, daily: dict, before: dict | None 
         add_day(doc, before, idx)
     for d in missed_days(doc, cfg, daily["day"]):
         try:
-            add_day(doc, {"day": d, "pb": core.search(cfg, d, {}), "ma5": ma5.search(cfg, d, {})}, idx)
+            add_day(doc, {"day": d, "pb": pullback.search(cfg, d, {}), "ma5": ma5.search(cfg, d, {})}, idx)
         except Exception as e:
             logging.warning("%s 추천을 나중에 적지 못함: %s", d, e)
     add_day(doc, daily, idx)

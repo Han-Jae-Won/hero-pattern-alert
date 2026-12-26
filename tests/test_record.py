@@ -5,8 +5,9 @@ import pytest
 from fastapi.testclient import TestClient
 from test_webapp import ANALYSIS, INDEX, PB_CLOSE, Clock, bar, fill, market, server, store  # noqa: F401
 
-from webapp import analyze, core, daily, ma5, naver, record, top3
+from webapp import analyze, core, daily, naver
 from webapp import market as mkt
+from webapp.picks import ma5, pullback, record, top3
 
 H = {"X-Token": "t"}
 VOLS = [100] * 13 + [1000, 300, 20]
@@ -64,7 +65,7 @@ def test_daily_records_and_follows(market, monkeypatch):  # noqa: F811
     fill(market, [10000] * 13 + [12000, 11250, 11300] + after, [100] * 13 + [1000, 50, 20] + [20] * 5)
     # 기록 기능이 생기기 전에 저장된 15일 결과
     at(monkeypatch, days[0])
-    store.save("daily", {"day": "2026-12-15", "pb": core.search({}, "2026-12-15", {}), "ma5": {"items": []}, "stars": [], "sent": []})
+    store.save("daily", {"day": "2026-12-15", "pb": pullback.search({}, "2026-12-15", {}), "ma5": {"items": []}, "stars": [], "sent": []})
     c = TestClient(server.app)
     r = c.get("/api/record", headers=H).json()
     assert r["days"] == 1 and r["kinds"]["pb"]["all"]["n"] == 1 and store.load("record") is None      # 보여 주기만 함
