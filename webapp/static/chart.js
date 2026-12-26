@@ -5,8 +5,10 @@ const qs = new URLSearchParams(location.search);
 let code = qs.get('code');
 let name = qs.get('name') || '';
 let surgeDay = qs.get('surge_day') || '';
+let pickDay = qs.get('pick_day') || '';      // 추천한 날 (차트에 점으로 표시)
 const isMa5 = qs.get('mode') === 'ma5';      // 5일선 지지 검색기에서 연 차트
 const UP = '#e53935', DOWN = '#1e88e5', SURGE = '#f59e0b', ZONE = '#10b981', OBVC = '#a855f7';
+const PICK = '#3b82f6';
 const STOP = '#f43f5e', SIGC = '#60a5fa';
 const opt = {
   ma: localStorage.getItem('pb.optMa') !== '0',
@@ -133,19 +135,20 @@ function buyPanel(d) {
       <button type="button" class="lv tg" data-price="${b.target}" data-label="목표가"><em>목표</em>${fmt.won(b.target)} ${gap(b.target)}</button>
     </div>
     <button type="button" class="split-copy wide" data-split="1">📤 3분할 매수가 복사·공유</button>
-    <div class="buy-acts"><button type="button" class="ghost small" data-size>몇 주 살까</button><button type="button" class="ghost small" data-log>매매 일지에 적기</button></div>
+    <div class="buy-acts"><button type="button" class="ghost small" data-size>몇 주 살까</button><button type="button" class="ghost small" data-paper>가상으로 담기</button><button type="button" class="ghost small" data-log>매매 일지에 적기</button></div>
     <details class="rule"><summary>어떻게 정했나요? (가격을 누르면 복사됩니다)</summary>
       ${isMa5 ? '5일선을 1차, 5일선보다 1.5% 아래를 3차, 그 가운데를 2차 매수가로 잡았습니다 (호가 단위로 내림). 5일선보다 3% 내려가면 지지가 깨진 것으로 보고 손절가, 최근 20일 고가를 목표가로 둡니다 (고가가 1차에서 5% 안쪽이면 +10%). 5일선은 매일 바뀌니 매수가도 매일 바뀝니다. 투자 판단은 직접 하세요.' : `급등 전날 종가에서 급등 뒤 고점까지 오른 폭을 기준으로, 그 폭의 38.2%만큼 내려온 값을 1차, 절반(50%) 내려온 값을 3차, 그 가운데를 2차 매수가로 잡았습니다 (호가 단위로 내림).
       급등 전 종가를 깨면 급등분을 다 반납한 것이라 손절가, 급등 뒤 고점을 목표가로 둡니다. 투자 판단은 직접 하세요.`}
-    </details>`;
+    </details>${riskNote()}`;
 }
 
 document.getElementById('buy').addEventListener('click', async (e) => {
-  if (e.target.closest('[data-size], [data-log]')) {
+  if (e.target.closest('[data-size], [data-log], [data-paper]')) {
     const z = lastData.pullback || lastData.support;
-    const x = { code, name, mode: isMa5 ? 'ma5' : 'pb', surge_day: lastData.pullback ? lastData.pullback.surge_day : '', close: z.close, buy: z.buy };
+    const x = { code, name, mode: isMa5 ? 'ma5' : 'pb', surge_day: lastData.pullback ? lastData.pullback.surge_day : '', close: z.close, buy: z.buy, pick_day: pickDay };
     if (qs.get('top3') === code) x.tags = [isMa5 ? '5일선 지지' : '눌림목', '오늘의 3종목'];
-    if (e.target.closest('[data-size]')) Size.open(x); else Journal.edit(null, x);
+    if (e.target.closest('[data-paper]')) Journal.paper(x);
+    else if (e.target.closest('[data-size]')) Size.open(x); else Journal.edit(null, x);
     return;
   }
   if (e.target.closest('button[data-split]')) {
@@ -167,8 +170,8 @@ function whyView(z) {
   const [n, all] = [w.filter((x) => x.ok).length, w.filter((x) => x.ok != null).length];
   const mark = (x) => (x.ok == null ? ['wait', '…'] : x.ok ? ['ok', '✓'] : ['no', '✗']);
   document.getElementById('whyLine').innerHTML = w.length
-    ? `<b>매수 근거 ${n}/${all}</b>${helpMark('why')}` + w.map((x) => `<span class="${mark(x)[0]}">${mark(x)[1]} ${esc(x.short)}</span>`).join('') : '';
-  document.getElementById('whyList').innerHTML = w.map((x) => `<li class="${mark(x)[0]}"><i>${mark(x)[1]}</i>${esc(x.text)}</li>`).join('') +
+    ? `<b>매수 근거 ${n}/${all}</b>${helpMark('why')}` + w.map((x) => `<span class="${mark(x)[0]}">${mark(x)[1]} ${termText(x.short)}</span>`).join('') : '';
+  document.getElementById('whyList').innerHTML = w.map((x) => `<li class="${mark(x)[0]}"><i>${mark(x)[1]}</i><span>${termText(x.text)}</span></li>`).join('') +
     (z && z.buy ? `<li class="price"><i>₩</i>${isMa5
       ? `1차 ${fmt.won(z.buy.buy1)}원은 오늘의 5일선 값, 3차 ${fmt.won(z.buy.buy2)}원은 5일선보다 1.5% 아래, 2차는 그 가운데예요. 손절가 ${fmt.won(z.buy.stop)}원은 5일선보다 3% 아래예요.`
       : `1차 ${fmt.won(z.buy.buy1)}원은 급등으로 오른 폭에서 38%쯤, 3차 ${fmt.won(z.buy.buy2)}원은 절반쯤 내려온 값이고, 2차는 그 가운데예요. 손절가 ${fmt.won(z.buy.stop)}원은 급등 전 종가예요.`}</li>` : '');
@@ -292,6 +295,8 @@ function draw(d) {
       candle.createPriceLine({ price: p.zone_bottom, color: ZONE, lineStyle: LC.LineStyle.SparseDotted, lineWidth: 1, title: '눌림 하단', axisLabelVisible: false });
     }
   }
+  // 추천이 나온 자리: 점과 짧은 이름표 (그날 봉이 없으면 표시하지 않음)
+  if (pickDay && d.candles.some((c) => c.time === pickDay)) marks.push({ time: pickDay, position: 'belowBar', shape: 'circle', color: PICK, text: '추천' });
   const s5 = d.support;
   if (s5) {
     if (s5.hold) marks.push({ time: s5.start_day, position: 'belowBar', shape: 'arrowUp', color: ZONE, text: '지지 시작' });
@@ -435,9 +440,9 @@ function go(step) {
   const i = index();
   const x = list[i + step];
   if (i < 0 || !x) return;
-  code = x.code; name = x.name || ''; surgeDay = x.surge_day || '';
+  code = x.code; name = x.name || ''; surgeDay = x.surge_day || ''; pickDay = x.pick_day || '';
   const q = new URLSearchParams(location.search);
-  q.set('code', code); q.set('name', name); q.set('surge_day', surgeDay);
+  q.set('code', code); q.set('name', name); q.set('surge_day', surgeDay); q.set('pick_day', pickDay);
   history.replaceState(null, '', '?' + q);
   load();
 }

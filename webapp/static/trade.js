@@ -1,5 +1,5 @@
 // 매수 수량 계산 창과 매매 일지 (목록·차트·기록 화면 공통)
-const COST_PCT = 0.23;       // 사고파는 비용 % (webapp/backtest.py 의 COST 와 같음)
+const COST_PCT = 0.23;       // 사고파는 비용 % (webapp/picks/backtest.py 의 COST 와 같음)
 const DIR_TXT = { up: ['zone', '상승'], down: ['broken', '하락'], flat: ['wait', '섞임'] };
 const pctTag = (v) => (v == null ? '-' : `<b class="${v > 0 ? 'up' : v < 0 ? 'down' : ''}">${fmt.pct(v)}</b>`);
 
@@ -39,7 +39,7 @@ const Size = {
     if (!x.buy) { toast('매수가가 없는 종목입니다'); return; }
     if (!this.dlg) this.build();
     this.x = x;
-    this.body.querySelector('.size-name').innerHTML = `<b>${esc(x.name || x.code)}</b> 현재 ${fmt.won(x.close)}원 · 손절 ${fmt.won(x.buy.stop)}원`;
+    this.body.querySelector('.size-name').innerHTML = `<b>${esc(nameOf(x))}</b> 현재 ${fmt.won(x.close)}원 · 손절 ${fmt.won(x.buy.stop)}원`;
     this.draw();
     this.dlg.showModal();
   },
@@ -108,6 +108,16 @@ const Journal = {
     localStorage.setItem('pb.journal', JSON.stringify(got));
     if (this.onChange) this.onChange();
   },
+  // 가상 매매: 돈을 쓰지 않고 한 주 산 것처럼 적음. 지난 값으로 유리하게 적지 않게 산 값은 늘 마지막 시세
+  paper(x) {
+    if (!x.close) { toast('시세가 없는 종목입니다'); return; }
+    if (this.held(x.code)) { toast('이미 가상으로 담은 종목입니다. 기록 → 가상 매매에 있어요', 2500); return; }
+    const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6).padEnd(4, '0');
+    this.put(id, { on: true, paper: true, code: x.code, name: x.name || '', mode: x.mode || '', surge_day: x.surge_day || '', market: '', pick_day: x.pick_day || '',
+      buy_day: todayKST(), buy: x.close, qty: 1, stop: x.buy ? x.buy.stop : null, target: x.buy ? x.buy.target : null, sell: null, sell_day: '', why: '', review: '', tags: [] });
+    toast(`${nameOf(x)} ${fmt.won(x.close)}원에 가상으로 담았습니다`, 2500);
+  },
+  held(code) { return this.list().find((v) => v.paper && !v.sell && v.code === code); },
   ret(v, price = v.sell) { return price && v.buy ? (price / v.buy - 1) * 100 - COST_PCT : null; },
   build() {
     const d = this.dlg = formDialog('trade', '매매 일지');
@@ -151,7 +161,7 @@ const Journal = {
     this.v = v;
     f.reset();
     f.querySelector('.trade-err').textContent = '';
-    f.querySelector('.trade-name').innerHTML = `<b>${esc(v.name || v.code)}</b> <span class="muted">${esc(v.code)}</span>`;
+    f.querySelector('.trade-name').innerHTML = `<b>${esc(nameOf(v))}</b> <span class="muted">${esc(v.code)}</span>`;
     for (const k of ['buy', 'qty', 'stop', 'sell']) set(k, v[k]);
     for (const k of ['buy_day', 'sell_day', 'why', 'review']) f.elements[k].value = v[k] || '';
     f.querySelectorAll('[name=tags]').forEach((c) => { c.checked = (v.tags || []).includes(c.value); });

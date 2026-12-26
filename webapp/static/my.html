@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#111827">
-  <title>성적표 · 매매 일지</title>
+  <title>성적표 · 가상 매매 · 매매 일지</title>
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="app.css">
   <script>document.documentElement.dataset.theme = localStorage.getItem('pb.theme') === 'light' ? 'light' : 'dark';</script>
@@ -15,11 +15,13 @@
     <button class="icon help-btn" data-help="record" title="도움말" aria-label="도움말">?</button>
   </header>
   <main class="wrap">
-    <nav class="modes" aria-label="화면 고르기">
-      <button type="button" data-tab="record">추천 성적표<small>앱이 고른 종목의 결과</small></button>
+    <nav class="modes three" aria-label="화면 고르기">
+      <button type="button" data-tab="record">추천 성적표<small>지난 추천과 결과</small></button>
+      <button type="button" data-tab="paper">가상 매매<small>돈 없이 골라 보기</small></button>
       <button type="button" data-tab="journal">매매 일지<small>내가 사고판 기록</small></button>
     </nav>
     <section id="record" hidden></section>
+    <section id="paper" hidden></section>
     <section id="journal" hidden></section>
   </main>
   <nav class="tabbar" aria-label="메뉴">
@@ -28,6 +30,7 @@
     <a href="index.html#check"><i aria-hidden="true">✅</i>종목 확인</a>
     <a href="my.html" class="on" aria-current="page"><i aria-hidden="true">📒</i>기록</a>
   </nav>
+  <script src="fields.js"></script>
   <script src="common.js"></script>
   <script src="help.js"></script>
   <script src="trade.js"></script>

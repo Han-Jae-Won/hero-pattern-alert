@@ -99,7 +99,7 @@ def build(cfg: dict | None, daily: dict, headers=None) -> dict:
             continue
         score, parts = total(x, a)
         rows.append({**{k: x.get(k) for k in ("code", "name", "market", "mode", "modes", "close", "buy")},
-                     "surge_day": x.get("surge_day") or "", "start_day": x.get("start_day") or "", "score": score, "parts": parts,
+                     "spark": x.get("spark") or [], "surge_day": x.get("surge_day") or "", "start_day": x.get("start_day") or "", "score": score, "parts": parts,
                      "why": why(x, a), "caution": caution(x, a, market.state(idx.get(x["market"], []), daily["day"]))})
     rows.sort(key=lambda r: -r["score"])
     for k, r in enumerate(rows, 1):

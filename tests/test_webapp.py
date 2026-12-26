@@ -12,7 +12,8 @@ os.environ["WEBAPP_TOKEN"] = "t"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import stock_db  # noqa: E402
-from webapp import analyze, backtest, core, daily, ma5, market as mkt, naver, server, store  # noqa: E402
+from webapp import alerts, analyze, core, daily, market as mkt, naver, server, store  # noqa: E402
+from webapp.picks import backtest, ma5, pullback  # noqa: E402
 
 TODAY = dt.date(2026, 12, 22)          # 화요일
 EMPTY = pd.DataFrame()
@@ -76,14 +77,14 @@ def fill(frames, closes, vols, end=TODAY, code="000001"):
 
 # ---------------------------------------------------------------- 손익비
 def test_rr_depends_on_price():
-    rr = [core.buy_plan(10000, 12000, c)["rr"] for c in (11500, 11200, 11000, 10500)]
+    rr = [pullback.buy_plan(10000, 12000, c)["rr"] for c in (11500, 11200, 11000, 10500)]
     assert rr == [0.33, 0.67, 1.0, 3.0]
-    assert core.buy_plan(10000, 12000, 9900)["rr"] is None        # 손절가 아래
+    assert pullback.buy_plan(10000, 12000, 9900)["rr"] is None        # 손절가 아래
 
 
 def test_score_max_is_100():
     x = {"buy": {"state": "zone"}, "vol_mult": 9, "vol_dry": 10, "obv_keep": 100, "obv_slope": 6, "pct": 29, "after": 3}
-    assert core.pullback_score(x)["score"] == 100
+    assert pullback.score(x)["score"] == 100
 
 
 # ---------------------------------------------------------------- 장중 잠정
@@ -94,7 +95,7 @@ PB_CLOSE = [10000] * 13 + [12000, 11500, 11300]
 def test_pullback_provisional(market, monkeypatch, hour, prov):
     monkeypatch.setattr(Clock, "at", dt.datetime(2026, 12, 22, hour, 0, tzinfo=core.KST))
     fill(market, PB_CLOSE, [100] * 13 + [1000, 300, 20])
-    r = core.search({}, None, {"obv_keep": 0, "obv_slope": False})
+    r = pullback.search({}, None, {"obv_keep": 0, "obv_slope": False})
     assert [x["code"] for x in r["items"]] == ["000001"]
     assert r["provisional"] is prov
     assert any(s.endswith("장중") for s in r["items"][0]["reasons"]) is prov
@@ -103,16 +104,16 @@ def test_pullback_provisional(market, monkeypatch, hour, prov):
 def test_provisional_result_is_recomputed_after_close(market, monkeypatch):
     fill(market, PB_CLOSE, [100] * 13 + [1000, 300, 20])
     monkeypatch.setattr(Clock, "at", dt.datetime(2026, 12, 22, 15, 55, tzinfo=core.KST))
-    assert core.search({}, None, {})["provisional"]
+    assert pullback.search({}, None, {})["provisional"]
     monkeypatch.setattr(Clock, "at", dt.datetime(2026, 12, 22, 16, 1, tzinfo=core.KST))
-    r = core.search({}, None, {})
+    r = pullback.search({}, None, {})
     assert not r["provisional"] and not r["cached"]
 
 
 def test_no_prices_yet_is_not_provisional(market, monkeypatch):
     monkeypatch.setattr(Clock, "at", dt.datetime(2026, 12, 22, 8, 0, tzinfo=core.KST))
     fill(market, PB_CLOSE, [100] * 13 + [1000, 300, 20], end=dt.date(2026, 12, 21))
-    assert core.search({}, None, {})["provisional"] is False
+    assert pullback.search({}, None, {})["provisional"] is False
 
 
 # ---------------------------------------------------------------- 과거 성적
@@ -149,7 +150,7 @@ def test_backtest_day(market, monkeypatch):
     assert [(x["code"], x["result"]) for x in r["items"]] == [("000001", "target")]
     x = r["items"][0]
     assert (x["days"], x["mkt"]) == (3, 4.0) and "first" not in x           # 15일 종가 100 → 18일 104
-    raw = backtest.simulate(core.buy_plan(10000, 12000, 11300), [bar(11300, 11300, 11000, 11000), bar(11000, 11300, 11000, 11300),
+    raw = backtest.simulate(pullback.buy_plan(10000, 12000, 11300), [bar(11300, 11300, 11000, 11000), bar(11000, 11300, 11000, 11300),
                                                                  bar(11300, 12100, 11300, 12100)])
     assert x["ret"] == round(raw["ret"] - backtest.COST, 1)
     assert backtest.run_day({}, "pb", "2026-12-13", 5, {})["holiday"]
@@ -188,7 +189,7 @@ def test_server_and_daily(market, monkeypatch):
             for d, p in zip(range(1, 23), [10000.0] * 19 + [12000.0, 11500.0, 11000.0])]
     monkeypatch.setattr(core, "_daily", lambda code, count, cfg: (bars, "가짜"))
     sent = []
-    monkeypatch.setattr(daily, "channels", lambda cfg: [("시험", types.SimpleNamespace(send=sent.append))])
+    monkeypatch.setattr(alerts, "channels", lambda cfg: [("시험", types.SimpleNamespace(send=sent.append))])
     monkeypatch.setenv("CRON_SECRET", "s")
     cron = {"Authorization": "Bearer s"}
     r = c.get("/api/cron/daily", headers=cron).json()
@@ -242,7 +243,7 @@ def test_daily_resends_only_failed_channel(market, monkeypatch):
     fill(market, PB_CLOSE, [100] * 13 + [1000, 300, 20])
     a, b = Channel(), Channel()
     b.down = True
-    monkeypatch.setattr(daily, "channels", lambda cfg: [("가", a), ("나", b)])
+    monkeypatch.setattr(alerts, "channels", lambda cfg: [("가", a), ("나", b)])
     assert daily.run({})["notify"]["failed"] == ["나: 끊김"]
     assert store.load("cron")["notify"]["failed"]
     b.down = False
@@ -254,7 +255,7 @@ def test_daily_resends_only_failed_channel(market, monkeypatch):
 def test_daily_retries_failed_search(market, monkeypatch):
     fill(market, PB_CLOSE, [100] * 13 + [1000, 300, 20])
     a, real = Channel(), ma5.search
-    monkeypatch.setattr(daily, "channels", lambda cfg: [("가", a)])
+    monkeypatch.setattr(alerts, "channels", lambda cfg: [("가", a)])
 
     def boom(*_):
         raise RuntimeError("KRX")
@@ -268,7 +269,7 @@ def test_daily_retries_failed_search(market, monkeypatch):
 
 def test_watch(market, monkeypatch):
     a = Channel()
-    monkeypatch.setattr(daily, "channels", lambda cfg: [("가", a)])
+    monkeypatch.setattr(alerts, "channels", lambda cfg: [("가", a)])
     price = {"now": 11800.0, "day": 22}
 
     def bars(code, count, cfg):
@@ -279,7 +280,7 @@ def test_watch(market, monkeypatch):
 
     def at(d, h, m=0):
         monkeypatch.setattr(Clock, "at", dt.datetime(2026, 12, d, h, m, tzinfo=core.KST))
-        return daily.watch({})
+        return alerts.watch({})
     assert "skipped" in at(22, 8) and "skipped" in at(22, 16)
     assert at(22, 9)["new"] == 0                             # 아직 1차 위
     price["now"] = 11100.0

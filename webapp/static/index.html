@@ -23,7 +23,7 @@
     <div id="runBad" class="provisional" hidden></div>
     <section id="alerts" class="panel alerts" hidden></section>
     <section id="top3" class="panel top3" aria-label="오늘의 3종목" hidden></section>
-    <div id="todayEmpty" class="empty" hidden>아직 장 마감 결과가 없어요.<br>아래에서 눌림목이나 5일선 지지를 골라 직접 찾아보세요.</div>
+    <div id="todayEmpty" class="empty" hidden><p>아직 장 마감 결과가 없어요. 평일 오후 4시 30분쯤 자동으로 채워져요.</p><button type="button" class="primary" data-empty="find">지금 직접 찾아보기</button></div>
     <h2 class="go-title">종목 더 찾기</h2>
     <nav id="goModes" class="modes" aria-label="검색기로 가기">
       <button type="button" data-go="pb">눌림목 <span class="go-n"></span><small>크게 오른 뒤 쉬는 중</small></button>
@@ -48,6 +48,8 @@
       <button type="button" data-mode="pb">눌림목<small>크게 오른 뒤 쉬는 중</small></button>
       <button type="button" data-mode="ma5">5일선 지지<small>천천히 오르는 중</small></button>
     </nav>
+    <div id="riskPick" class="risk-pick" role="group" aria-label="위험 정도"><span>위험 <span class="q" role="button" tabindex="0" data-help="risk" aria-label="위험 정도 설명">?</span></span>
+      <button type="button" data-risk="low">낮음</button><button type="button" data-risk="mid">보통</button><button type="button" data-risk="high">높음 (모두)</button></div>
     <section id="daily" class="panel daily" hidden></section>
     <details id="condBox" class="panel cond-box" open>
       <summary class="cond-head">
@@ -135,16 +137,18 @@
 
     <div id="tools" class="tools" hidden>
       <div class="search-wrap">
-        <input id="filter" type="text" placeholder="종목명·코드·메모 찾기 (/)" autocomplete="off">
+        <input id="filter" type="text" placeholder="종목 이름으로 찾기" aria-label="추천 목록에서 종목 이름·코드·메모로 찾기" autocomplete="off">
         <button type="button" id="btnFilterClear" class="search-clear" aria-label="검색어 지우기" title="지우기 (Esc)" hidden>×</button>
       </div>
       <select id="sort" aria-label="정렬"></select>
+      <button type="button" id="btnCompare" class="ghost" aria-pressed="false" title="두 종목을 나란히 비교">비교</button>
       <button type="button" id="btnDetail" class="ghost" aria-pressed="false" title="카드에 숫자를 더 보여 줌">자세히</button>
       <button type="button" id="btnCopy" class="ghost" title="지금 보이는 종목 목록 복사">목록 복사</button>
       <button type="button" id="btnClearSeen" class="ghost" hidden title="본 종목 표시 지우기">봄 초기화</button>
       <button type="button" id="btnFixAll" class="ghost" hidden>관심종목 등록</button>
     </div>
 
+    <div id="cmpBar" class="cmp-bar" aria-live="polite" hidden><span></span><button type="button" class="ghost small">그만하기</button></div>
     <section id="results"></section>
     </div>
   </main>
@@ -178,10 +182,19 @@
     </form>
   </dialog>
 
+  <script src="fields.js"></script>
   <script src="common.js"></script>
   <script src="help.js"></script>
   <script src="analysis.js"></script>
   <script src="trade.js"></script>
+  <script src="picks.js"></script>
+  <script src="today.js"></script>
+  <script src="alerts.js"></script>
+  <script src="compare.js"></script>
+  <script src="cards.js"></script>
+  <script src="check.js"></script>
+  <script src="settings.js"></script>
+  <script src="backtest.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

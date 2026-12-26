@@ -5,12 +5,12 @@
 from __future__ import annotations
 
 import logging
-import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 
 from stock_db import norm_code
 from webapp import core, naver
+from webapp.fields import is_code
 
 BARS = 250               # 차트 화면과 같은 개수 (받아 둔 일봉을 같이 씀)
 TTL = 300                # 같은 종목을 다시 누르면 5분 동안 받아 둔 것
@@ -131,7 +131,7 @@ def attention(tr: dict | None, themes: dict | None, news: dict | None, flow: dic
 # ------------------------------------------------------------------ 모으기
 def run(code: str, cfg: dict | None, name: str = "", headers=None) -> dict:
     code = norm_code(code)
-    if not re.fullmatch(r"[0-9A-Z]{6}", code):
+    if not is_code(code):
         raise ValueError(f"종목코드가 이상합니다: {code}")
     hit = _CACHE.get(code)
     if hit and time.time() - hit[0] < TTL:
