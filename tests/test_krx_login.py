@@ -1,4 +1,4 @@
-"""KRX 로그인이 거절됐을 때 다시 두드리지 않고 이유를 알려 주는지: python -m pytest tests/test_krx_login.py"""
+"""KRX 로그인이 거절됐을 때 다시 두드리지 않고 시세는 계속 받는지: python -m pytest tests/test_krx_login.py"""
 import json
 import os
 import sys
@@ -11,7 +11,6 @@ import requests
 os.environ["WEBAPP_TOKEN"] = "t"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from stock_db import SurgeError  # noqa: E402
 from webapp import core  # noqa: E402
 
 URL = "https://data.krx.co.kr/login"
@@ -54,16 +53,14 @@ def krx(monkeypatch):
 def test_refused_login_is_not_repeated(krx, body, said):
     krx.body = body
     for _ in range(5):
-        with pytest.raises(SurgeError) as e:
-            krx.login()
-        assert said in str(e.value)
+        assert krx.login() is False          # 오류가 아님: 시세는 로그인 없이도 받는다
+    assert said in core._LOGIN["why"]
     assert krx.calls == 1
 
 
 def test_login_again_after_wait(krx):
     krx.body = json.dumps({"_error_code": "CD999"})
-    with pytest.raises(SurgeError):
-        krx.login()
+    assert krx.login() is False
     core._LOGIN["at"] -= core.LOGIN_WAIT + 1
     krx.body = json.dumps({"_error_code": "CD001"})
     assert krx.login() is True and krx.login() is True
