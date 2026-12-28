@@ -154,8 +154,9 @@ _LOGIN_LOCK = threading.Lock()
 
 
 def guard_login() -> None:
-    """pykrx 는 로그인이 거절돼도 시세를 받을 때마다 다시 로그인해서, 조회 한 번에 수십 번 실패하고 시간도 다 쓴다.
-    한 번 거절되면 잠시 멈추고, KRX 가 알려 준 이유를 오류로 올린다 (화면에 그대로 보임)."""
+    """pykrx 는 로그인이 거절돼도 시세를 받을 때마다 다시 로그인해서, 조회 한 번에 수십 번 실패한다.
+    한 번 거절되면 잠시 다시 로그인하지 않고 이유를 로그에 남긴다.
+    오류로 올리면 안 된다: 시세는 로그인 없이도 받아지므로 (2026-12-28 확인) pykrx 가 그대로 이어서 받게 False 를 준다."""
     try:
         from pykrx.website.comm import auth
         login = auth.login_krx
@@ -168,7 +169,7 @@ def guard_login() -> None:
         import requests
         with _LOGIN_LOCK:
             if _LOGIN["why"] and time.time() - _LOGIN["at"] < LOGIN_WAIT:
-                raise SurgeError(_LOGIN["why"])
+                return False
             session, said = session or requests.Session(), {}
 
             def listen(resp, *a, **k):
@@ -191,7 +192,7 @@ def guard_login() -> None:
             why = f"KRX 로그인이 거절됐습니다{f' ({text})' if text else ''}. data.krx.co.kr 에서 아이디·비밀번호를 확인하세요"
             _LOGIN.update(at=time.time(), why=why)
             logging.warning(why)
-            raise SurgeError(why)
+            return False
     wrapper.__wrapped__ = login
     auth.login_krx = wrapper
 
