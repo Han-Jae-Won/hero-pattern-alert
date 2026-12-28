@@ -144,7 +144,56 @@ def install_cache(cfg: dict | None = None) -> bool:
         fn = getattr(stock, name)
         if not hasattr(fn, "__wrapped__"):
             setattr(stock, name, _cached(fn, kind))
+    guard_login()
     return True
+
+
+LOGIN_WAIT = 600         # KRX 로그인이 거절되면 이 시간(초) 동안 다시 로그인하지 않음
+_LOGIN = {"at": 0.0, "why": ""}
+_LOGIN_LOCK = threading.Lock()
+
+
+def guard_login() -> None:
+    """pykrx 는 로그인이 거절돼도 시세를 받을 때마다 다시 로그인해서, 조회 한 번에 수십 번 실패하고 시간도 다 쓴다.
+    한 번 거절되면 잠시 멈추고, KRX 가 알려 준 이유를 오류로 올린다 (화면에 그대로 보임)."""
+    try:
+        from pykrx.website.comm import auth
+        login = auth.login_krx
+    except (ImportError, AttributeError):
+        return
+    if hasattr(login, "__wrapped__"):
+        return
+
+    def wrapper(login_id, login_pw, session=None):
+        import requests
+        with _LOGIN_LOCK:
+            if _LOGIN["why"] and time.time() - _LOGIN["at"] < LOGIN_WAIT:
+                raise SurgeError(_LOGIN["why"])
+            session, said = session or requests.Session(), {}
+
+            def listen(resp, *a, **k):
+                if resp.url.split("?")[0] == auth.LOGIN_URL:
+                    try:
+                        said.update(resp.json())
+                    except ValueError:
+                        said["_error_message"] = f"HTTP {resp.status_code}"
+            session.hooks["response"].append(listen)
+            try:
+                ok = login(login_id, login_pw, session)
+            except ValueError:                       # 로그인 주소가 JSON 이 아닌 답을 줌
+                ok = False
+            finally:
+                session.hooks["response"].remove(listen)
+            if ok:
+                _LOGIN.update(at=0.0, why="")
+                return True
+            text = " ".join(str(said.get(k) or "") for k in ("_error_code", "_error_message")).strip()
+            why = f"KRX 로그인이 거절됐습니다{f' ({text})' if text else ''}. data.krx.co.kr 에서 아이디·비밀번호를 확인하세요"
+            _LOGIN.update(at=time.time(), why=why)
+            logging.warning(why)
+            raise SurgeError(why)
+    wrapper.__wrapped__ = login
+    auth.login_krx = wrapper
 
 
 def clear_cache() -> int:
