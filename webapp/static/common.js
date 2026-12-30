@@ -71,7 +71,7 @@ const ResultList = {
   set(items, params) {
     localStorage.setItem('pb.list', JSON.stringify(items.map((x) => ({
       code: x.code, name: x.name, surge_day: x.surge_day,
-      rank: x.rank ?? null, pick_day: x.pick_day || '', score: x.score ?? null, reasons: x.reasons || [],
+      rank: x.rank ?? null, pick_day: x.pick_day || '', score: x.score ?? null, reasons: x.reasons || [], sig: x.sig || null,
     }))));
     localStorage.setItem('pb.params', JSON.stringify(params || {}));
   },

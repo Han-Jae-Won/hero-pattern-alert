@@ -12,14 +12,15 @@ os.environ["WEBAPP_TOKEN"] = "t"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import stock_db  # noqa: E402
-from webapp import alerts, analyze, core, daily, market as mkt, naver, server, store  # noqa: E402
+from webapp import alerts, core, daily, market as mkt, naver, server, signals, store  # noqa: E402
 from webapp.picks import backtest, ma5, pullback  # noqa: E402
 
 TODAY = dt.date(2026, 12, 22)          # 화요일
 EMPTY = pd.DataFrame()
 INDEX = [{"time": (TODAY - dt.timedelta(days=99 - k)).isoformat(), "close": 1000.0 + k} for k in range(130)]      # 날마다 1씩 오르는 지수
-ANALYSIS = {"alert": "", "attention": {"met": 3, "seen": 6, "level": "mid"}, "trend": {"state": "up"},
-            "finance": {"checks": [{"ok": True, "name": "영업이익 흑자"}, {"ok": False, "name": "부채비율"}]}}
+SIG = {"at": "2026-12-22 16:30", "alert": "", "add": 25, "attention": {"pt": 5, "level": "mid", "met": 3, "seen": 6},
+       "theme": {"pt": 8, "name": "반도체", "rank": 3, "total": 100, "known": True, "trend": "up"},
+       "news": {"pt": 7, "recent": 6, "more": False, "bad": ""}, "finance": {"pt": 5, "met": 1, "seen": 2, "bad": ["부채비율"]}}
 
 
 class Clock(dt.datetime):
@@ -56,7 +57,7 @@ def market(monkeypatch, tmp_path):
     monkeypatch.setattr(Clock, "at", dt.datetime(2026, 12, 22, 17, 0, tzinfo=core.KST))
     monkeypatch.setattr(core, "markets", lambda cfg: ["KOSPI"])
     monkeypatch.setattr(mkt, "bars", lambda mk: INDEX)
-    monkeypatch.setattr(analyze, "run", lambda code, cfg, name="", headers=None: ANALYSIS)
+    monkeypatch.setattr(signals, "load", lambda items, cfg, headers=None: {x["code"]: SIG for x in items})
     core.clear_cache()
     yield frames
     core.clear_cache()
@@ -80,6 +81,15 @@ def test_rr_depends_on_price():
     rr = [pullback.buy_plan(10000, 12000, c)["rr"] for c in (11500, 11200, 11000, 10500)]
     assert rr == [0.33, 0.67, 1.0, 3.0]
     assert pullback.buy_plan(10000, 12000, 9900)["rr"] is None        # 손절가 아래
+
+
+def test_daily_ranks_with_signals(market):
+    """장 마감 자동 조회 결과에는 네 가지가 붙은 순위가 저장되고, 같은 조건 조회는 검색기 점수 그대로."""
+    fill(market, [10000] * 13 + [12000, 11300, 11400], [100] * 13 + [1000, 30, 40])
+    daily.run({})
+    x = store.load("daily")["pb"]["items"][0]
+    raw = pullback.search({}, "2026-12-22", {})["items"][0]
+    assert x["sig"]["add"] == 25 and x["base_score"] == raw["score"] and x["score"] == round(raw["score"] * 0.6 + 25, 1) and "sig" not in raw
 
 
 def test_score_max_is_100():

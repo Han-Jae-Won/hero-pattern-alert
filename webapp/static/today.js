@@ -14,7 +14,7 @@ async function checkDaily() {
   const bad = runProblem(daily && daily.run), badEl = document.getElementById('runBad');
   badEl.hidden = !bad;
   badEl.textContent = bad;
-  if (last || busy || condBox.contains(document.activeElement) || !showDaily()) renderDaily();      // 아직 조회한 것이 없으면 장 마감 결과를 바로 보여 줌
+  if (last || busy || condBox.contains(document.activeElement) || !showDaily()) { renderDaily(); if (!busy) fillSignals(); }      // 아직 조회한 것이 없으면 장 마감 결과를 바로 보여 줌
   checkTop3();
 }
 // 코스피·코스닥 흐름 한 줄
@@ -52,7 +52,7 @@ function renderTop3() {
     <p class="t3-warn">아직 시험 중인 기준이에요. <a href="my.html#record">성적 보기</a></p>` +
     (l.length ? `<ol>${l.map((x, i) => `<li><button type="button" class="t3-main" data-t3="${i}"><span class="t3-h"><b>${x.rank}. ${esc(nameOf(x))}</b>${sparkSvg(x.spark)}<span>${fmt.won(x.close)}원</span></span>
       <span class="t3-b">${buyBadge(x.buy)}</span>
-      <span class="pick-line">${pickWhen(daily, x.first_day)} · ${termText(x.why)}</span>${riskOk(x, riskCap) ? '' : `<span class="t3-why"><i class="no">!</i>고른 위험(${RISKS[riskCap]})보다 위험한 종목이에요</span>`}${x.caution ? `<span class="t3-why"><i class="no">!</i><span>${termText(x.caution)}</span></span>` : ''}</button>
+      <span class="pick-line">${pickWhen(daily, x.first_day)} · ${termText(x.why)}</span>${riskOk(x, riskCap) ? '' : `<span class="t3-why"><i class="no">!</i>고른 위험(${RISKS[riskCap]})보다 위험한 종목이에요</span>`}${x.caution ? `<span class="t3-why"><i class="no">!</i><span>${termText(x.caution)}</span></span>` : ''}</button>${sigChips(x, detail)}
       ${detail ? `<div class="t3-acts"><button type="button" class="ghost small" data-t3-size="${i}">몇 주 살까</button><button type="button" class="ghost small" data-analyze="${esc(x.code)}" data-name="${esc(x.name || '')}">분석</button></div>` : ''}</li>`).join('')}</ol>`
       : emptyBox('오늘은 매수가에 가까운 종목이 없어서 고르지 않았어요.', '다른 종목 둘러보기', 'find')) +
     (l.length && l.length < 3 ? `<p class="hint">조건에 맞는 종목이 ${l.length}개뿐이에요.</p>` : '') + (l.length ? riskNote() : '') + '</details>' + endedNote();
@@ -94,6 +94,7 @@ function showDaily() {
   activeChip = 'all';
   if (last.items.length && window.innerWidth < 700) condBox.open = false;
   render();
+  fillSignals();
   return true;
 }
 dailyEl.addEventListener('click', (e) => { if (e.target.closest('button') && !busy) showDaily(); });

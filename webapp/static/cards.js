@@ -36,9 +36,10 @@ function rankBadge(x) {
   const cls = x.rank === 1 ? 'r1' : x.rank === 2 ? 'r2' : x.rank === 3 ? 'r3' : 'rn';
   const label = x.rank <= 3 ? `${x.rank}순위` : `${x.rank}위`;
   const sp = x.score_parts;
-  const parts = sp && sp.hold != null ? `5일선 거리 ${sp.buy}/30 · 지지 ${sp.hold}/30 · OBV ${sp.obv}/20 · 거래량·20일선 ${sp.vol}/20`
-    : sp ? `매수 ${x.score_parts.buy}/30 · 거래량 ${x.score_parts.vol}/25 · OBV ${x.score_parts.obv}/25 · 기타 ${x.score_parts.etc}/20` : '';
-  const sc = x.score != null ? ` <small>${x.score}점</small>` : '';
+  const sig = x.sig;
+  const parts = (sig ? `검색기 ${x.base_score}점의 60% + 주목도·테마·뉴스·재무 ${sig.add}/40 · ` : '') + (sp && sp.hold != null ? `5일선 거리 ${sp.buy}/30 · 지지 ${sp.hold}/30 · OBV ${sp.obv}/20 · 거래량·20일선 ${sp.vol}/20`
+    : sp ? `매수 ${x.score_parts.buy}/30 · 거래량 ${x.score_parts.vol}/25 · OBV ${x.score_parts.obv}/25 · 기타 ${x.score_parts.etc}/20` : '');
+  const sc = x.score != null ? ` <small>${Math.round(x.score)}점</small>` : '';
   return `<span class="rk ${cls}" title="${esc(parts)}">${x.rank === 1 ? '★ ' : ''}${label}${sc}</span>`;
 }
 
@@ -139,7 +140,7 @@ function render() {
     `<span>${st.stale ? '⚠️ 오래된 정보 · ' : '🕒 '}가격 마지막 확인 <b>${esc(st.atText)}</b>${st.ageText ? ` <small>(${esc(st.ageText)})</small>` : ''}</span>` +
     (st.stale ? `<button type="button" class="ghost small" data-act="again">↻ 최신 가격 확인</button>` : '') +
     `</div>` : '';
-  showStatus(checkedBar +
+  showStatus(checkedBar + Signals.note(r) +
     `<b>${fmt.md(r.day)}</b> 기준 <b>${r.items.length}</b>종목${newTxt}${detail ? notes : ''}` +
     (hid && items.length ? ` · <button type="button" class="link" data-act="risk">위험해서 감춘 ${hid}종목 보기</button>` : '') +
     (how ? ` <span class="muted">(${how})</span>` : '') +
@@ -240,7 +241,7 @@ function render() {
     const attrs = `class="card${detail ? '' : ' easy'}${isSeen ? ' seen' : ''}${isStar ? ' starred' : ''}${isFirst ? ' top1' : ''}${Compare.on && Compare.has(x) ? ' cmp-on' : ''}" data-i="${i}" tabindex="0" role="button"`;
     // 간단히: 맨 위 한 줄(이름·현재가·등락률) → 바로 아래 추천 이유 → 매수 위치·발견가 대비·복사/메모
     if (!detail) {
-      return `<article ${attrs}>${top}${whyLine}<div class="easy-row">${buyBadge(x.buy)}${risk}${diffLine}${sparkSvg(x.spark)}${quickBtns}</div>${memoRow}</article>`;
+      return `<article ${attrs}>${top}${whyLine}<div class="easy-row">${buyBadge(x.buy)}${risk}${diffLine}${sparkSvg(x.spark)}${quickBtns}</div>${sigChips(x)}${memoRow}</article>`;
     }
     return `
     <article ${attrs}>
@@ -254,6 +255,7 @@ function render() {
     : `고가 ${fmt.won(x.high)} 대비 <b>-${x.drop}%</b>`}</span>
       </div>
       ${x.buy ? `<div class="buy-row">${buyBadge(x.buy)}${risk}<span class="buy-r">${x.buy.rr ? `<span class="rr" title="손익비 1:${x.buy.rr}">지금 사면 목표 +${x.buy.reward_pct}% · 손절 -${x.buy.risk_pct}% · ${termText('손익비')} 1:${x.buy.rr}</span>` : ''}<button type="button" class="split-copy" data-split="${i}" title="종목명·코드·현재가·3분할 매수가 복사 후 공유">📤 매수가 복사</button></span></div>` : ''}
+      ${sigChips(x, true)}
       <div class="card-acts">${quickBtns}<button type="button" class="ghost small ana-btn" data-analyze="${esc(x.code)}" data-name="${esc(x.name || '')}">분석 <span class="muted">테마·뉴스·재무</span></button>
         ${x.buy && x.buy.state !== 'broken' ? `<button type="button" class="ghost small" data-size="${i}">몇 주 살까</button>` : ''}
         <button type="button" class="ghost small" data-paper="${i}">가상으로 담기</button></div>
@@ -288,6 +290,7 @@ statusEl.addEventListener('click', (e) => {
   if (!b) return;
   if (b.dataset.act === 'again') search();
   else if (b.dataset.act === 'risk') setRisk('high');
+  else if (b.dataset.act === 'sig') { last.sig = ''; fillSignals(); }
   else if (b.dataset.act === 'prev') { form.elements.day.value = prevWeekdayKST(todayKST()); updateCondSummary(); search(); }
   else if (b.dataset.act === 'cond') {
     condBox.open = true;

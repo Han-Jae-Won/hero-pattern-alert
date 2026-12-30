@@ -34,7 +34,7 @@ _INDEX_LOCK = threading.Lock()
 
 
 def _json(url: str, timeout: float = 12):
-    return json.loads(stock_db._get(url, timeout=timeout))
+    return json.loads(core.http_get(url, timeout=timeout))
 
 
 def _num(v) -> float | None:
@@ -152,10 +152,25 @@ def _plain(s: str) -> str:
     return re.sub(r"\s+", "", s).upper()
 
 
-def news(code: str, name: str, days: int) -> dict:
-    """종목 뉴스. 시황 기사도 섞여 오므로, 제목이나 앞부분에 종목명이 나온 기사만 세고 제목에 나온 것을 먼저 보여 준다."""
+def _news_page(code: str, page: int) -> dict:
+    return _json(f"{NEW}/domestic/detail/news?itemCode={code}&page={page}&pageSize=20")
+
+
+def news(code: str, name: str, days: int, enough: int = 0) -> dict:
+    """종목 뉴스. 시황 기사도 섞여 오므로, 제목이나 앞부분에 종목명이 나온 기사만 세고 제목에 나온 것을 먼저 보여 준다.
+    enough 를 주면 첫 쪽만으로 그 건수가 차거나 기간이 끝날 때 나머지 쪽은 받지 않는다 (순위 매길 때)."""
+    if enough:
+        first = _news_page(code, 1)
+        got = _count_news([first], name, days)
+        if got["recent"] >= enough or not got["more"]:
+            return got
+        with ThreadPoolExecutor(NEWS_PAGES - 1) as ex:
+            return _count_news([first, *ex.map(lambda p: _news_page(code, p), range(2, NEWS_PAGES + 1))], name, days)
     with ThreadPoolExecutor(NEWS_PAGES) as ex:
-        pages = list(ex.map(lambda p: _json(f"{NEW}/domestic/detail/news?itemCode={code}&page={p}&pageSize=20"), range(1, NEWS_PAGES + 1)))
+        return _count_news(list(ex.map(lambda p: _news_page(code, p), range(1, NEWS_PAGES + 1))), name, days)
+
+
+def _count_news(pages: list[dict], name: str, days: int) -> dict:
     got = {}                # 받는 사이 새 기사가 들어와 겹친 것은 한 번만
     for d in pages:
         for c in d.get("clusters") or []:
@@ -170,7 +185,8 @@ def news(code: str, name: str, days: int) -> dict:
     rest = [x for x in arts if x not in title and x not in body]
     # 받은 기사가 모두 기간 안이면 더 있을 수 있음
     more = bool(arts) and str(arts[-1].get("datetime") or "") >= since and int(pages[0].get("total") or 0) > len(arts)
-    return {"items": [_article(x) for x in (title + body + rest)[:NEWS_SHOW]], "recent": recent, "more": more}
+    return {"items": [_article(x) for x in (title + body + rest)[:NEWS_SHOW]], "recent": recent, "more": more,
+            "titles": [x["title"] for x in title if str(x.get("datetime") or "") >= since]}
 
 
 def theme_news(theme: str) -> dict:
@@ -195,8 +211,8 @@ def finance(code: str) -> list[dict]:
     return out
 
 
-def summary(code: str) -> dict:
-    """시가총액·PER 같은 값, 업종, 최근 5거래일 외국인·기관 순매수 (억원, 그날 종가로 계산)."""
+def summary(code: str, with_industry: bool = True) -> dict:
+    """시가총액·PER 같은 값, 업종(with_industry), 최근 5거래일 외국인·기관 순매수 (억원, 그날 종가로 계산)."""
     d = _json(f"{MOBILE}/stock/{code}/integration")
     info = {x["code"]: x["value"] for x in d.get("totalInfos") or []}
     flow = {"days": 0, "foreign": 0.0, "organ": 0.0}
@@ -208,7 +224,7 @@ def summary(code: str) -> dict:
         flow["foreign"] += p * f / 1e8
         flow["organ"] += p * o / 1e8
     ind = None
-    if d.get("industryCode"):
+    if with_industry and d.get("industryCode"):
         try:
             ind = industry(d["industryCode"])
         except Exception as e:

@@ -15,6 +15,7 @@ API (모든 /api 요청에 X-Token 헤더 필요, 응답 JSON)
   GET  /api/ma5?day=&hold=..          5일선 지지 조회 (기본 조건은 webapp/picks/ma5.py 의 PARAMS)
   GET  /api/check?q=이름·코드            종목 하나가 눌림목인지·5일선 지지인지 (조건은 두 조회와 같은 이름)
   GET  /api/analyze/{code}            종목 분석 (주목도, 테마·트렌드, 뉴스, 재무)
+  POST /api/signals {"items":[{"code","name"}]}   순위에 넣는 주목도·테마·뉴스·재무 (60종목까지)
   GET  /api/chart/{code}?count=120&surge_day=   캔들·거래량·OBV·눌림 구간 (mode=ma5 면 5일선 지지)
   POST /api/fixed {"items":[{"code","name"}]}   관심종목(fixed_stocks) 등록
   POST /api/cache/clear               받아 둔 KRX 시세 지우기
@@ -52,7 +53,7 @@ from fastapi.responses import JSONResponse  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 
 from stock_db import SurgeError  # noqa: E402
-from webapp import alerts, analyze, chart as chart_data, core, daily, market, store  # noqa: E402
+from webapp import alerts, analyze, chart as chart_data, core, daily, market, signals, store  # noqa: E402
 from webapp.picks import backtest, check, ma5, pullback as pb_pick, record, top3  # noqa: E402
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -201,6 +202,11 @@ def analyze_one(req: Request, code: str, name: str = Query(default="", max_lengt
         return analyze.run(code, core.load_cfg(), name, req.headers)
     except ValueError as e:
         raise HTTPException(400, str(e))
+
+
+@app.post("/api/signals", dependencies=[Depends(need_token)])
+def signals_of(req: Request, items: list[dict] = Body(..., embed=True)):
+    return {"sigs": signals.load(items, core.load_cfg(), req.headers)}
 
 
 @app.get("/api/backtest", dependencies=[Depends(need_token)])
