@@ -102,6 +102,9 @@ const Stars = {
   // 찜은 두고 알림만 끄고 켬
   muted(code) { return !!(this.meta()[code] || {}).mute; },
   setMute(code, mute) { this.setMeta(code, { mute }); Sync.touch('stars', code); },
+  // 알림 받을 시간대 (HH:MM, 비우면 장중 전체)
+  alertWindow(code) { const m = this.meta()[code] || {}; return { from: m.alertFrom || '', to: m.alertTo || '' }; },
+  setAlertWindow(code, from, to) { this.setMeta(code, { alertFrom: from || '', alertTo: to || '' }); Sync.touch('stars', code); },
 };
 // 종목별 한 줄 메모 (차트 화면 입력 → 목록 카드 표시)
 const Memos = {

@@ -12,7 +12,7 @@ import threading
 import time
 
 import stock_db
-from webapp.fields import is_code
+from webapp.fields import hhmm_to_min, is_code
 
 DIR = stock_db.BASE / "captures" / "webapp_store"
 KEEP = 3                 # 남겨 둘 지난 저장본 수
@@ -90,6 +90,7 @@ def _clean(doc) -> dict:
                 continue
             if kind == "stars":
                 out[kind][code] = {"t": t, "on": bool(v.get("on")), **({"mute": True} if v.get("mute") else {}),       # mute: 찜은 두고 알림만 끔
+                                   **{k: v[k].strip() for k in ("alertFrom", "alertTo") if hhmm_to_min(v.get(k)) is not None},
                                    **{k: str(v.get(k) or "")[:40] for k in ("name", "surge_day", "mode")}}
             else:
                 out[kind][code] = {"t": t, "text": str(v.get("text") or "")[:500]}

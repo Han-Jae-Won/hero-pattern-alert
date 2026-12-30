@@ -1,4 +1,4 @@
-// 기록 화면: 추천 성적표와 지난 추천(서버가 매일 채움) · 가상 매매 · 매매 일지(내가 적음)
+// 기록 화면: 찜한 종목(stars.js) · 추천 성적표와 지난 추천(서버가 매일 채움) · 가상 매매 · 매매 일지(내가 적음)
 const recEl = document.getElementById('record');
 const jrEl = document.getElementById('journal');
 const ppEl = document.getElementById('paper');
@@ -9,11 +9,13 @@ function showTab(t) {
   recEl.hidden = t !== 'record';
   jrEl.hidden = t !== 'journal';
   ppEl.hidden = t !== 'paper';
+  StarView.el.hidden = t !== 'stars';
   history.replaceState(null, '', '#' + t);
   if (t === 'record' && !rec) loadRecord();
-  if (t !== 'record') { drawMine(); loadPrices(); }
+  if (t === 'stars') StarView.open();
+  if (t === 'journal' || t === 'paper') { drawMine(); loadPrices(); }
 }
-function drawMine() { if (!jrEl.hidden) drawJournal(); if (!ppEl.hidden) drawPaper(); }
+function drawMine() { if (!jrEl.hidden) drawJournal(); if (!ppEl.hidden) drawPaper(); if (!StarView.el.hidden) StarView.draw(); }
 document.querySelector('.modes').addEventListener('click', (e) => { const b = e.target.closest('[data-tab]'); if (b) showTab(b.dataset.tab); });
 
 function goChart(x) {
@@ -118,7 +120,7 @@ function drawJournal() {
   const all = Journal.list().filter((v) => !v.paper), open = all.filter((v) => !v.sell).sort((a, b) => (a.buy_day < b.buy_day ? 1 : -1));
   const done = all.filter((v) => v.sell).sort((a, b) => (a.sell_day < b.sell_day ? 1 : -1));
   if (!all.length) {
-    jrEl.innerHTML = `${emptyBox('아직 적은 매매가 없어요. 실제로 산 종목을 적어 두면 어떤 이유로 샀을 때 잘됐는지 볼 수 있어요.', '종목 찾으러 가기', 'find')}<div class="guide"><b>적는 방법</b><ol><li>차트 맨 위 줄을 펼쳐 <b>몇 주 살까</b>를 누르고 <b>매매 일지에 적기</b>를 누르세요.</li>
+    jrEl.innerHTML = `${emptyBox('아직 적은 매매가 없어요. 실제로 산 종목을 적어 두면 어떤 이유로 샀을 때 잘됐는지 볼 수 있어요.', '＋ 첫 매매 적기', 'log')}<div class="guide"><b>이렇게도 적을 수 있어요</b><ol><li><b>찜한 종목</b>이나 차트에서 <b>매매 일지에 적기</b>를 누르면 종목이 채워져요.</li>
       <li>산 이유를 골라 두면, 팔고 나서 어떤 이유로 샀을 때 잘됐는지 볼 수 있어요.</li></ol></div>`;
     return;
   }
@@ -128,6 +130,15 @@ function drawJournal() {
     return rows.length ? `<h3>${title}</h3><table class="bt"><tr><th></th><th>매매</th><th>이긴 비율</th><th>평균</th></tr>${rows.sort((a, b) => b[1].avg - a[1].avg)
       .map(([t, x]) => `<tr><th>${esc(t)}</th><td>${x.n}</td><td>${x.win}%</td><td>${pctTag(x.avg)}</td></tr>`).join('')}</table>` : '';
   };
+  // 끝난 매매는 판 달로 묶고, 최근 두 달만 펴 둠
+  const months = [...new Set(done.map((v) => v.sell_day.slice(0, 7)))];
+  const wonTag = (n) => `<b class="${n > 0 ? 'up' : n < 0 ? 'down' : ''}">${n > 0 ? '+' : ''}${fmt.won(n)}원</b>`;
+  const monthBox = (m, i) => {
+    const l = done.filter((v) => v.sell_day.startsWith(m)), x = jStat(l);
+    return `<details class="tr-month"${i < 2 ? ' open' : ''}><summary>${+m.slice(0, 4)}년 ${+m.slice(5)}월 <span class="muted">${x.n}건 · 이긴 비율 ${x.win}%</span> ${wonTag(x.won)}</summary><ul class="trades">${l.map(row).join('')}</ul></details>`;
+  };
+  const known = open.length && open.every((v) => prices[v.code]);
+  const heldWon = known ? open.reduce((s2, v) => s2 + v.buy * v.qty * Journal.ret(v, prices[v.code]) / 100, 0) : 0;
   const late = done.filter((v) => v.stop && v.sell < v.stop * 0.99);
   const row = (v) => {
     const now = v.sell || prices[v.code], r = Journal.ret(v, now), under = !v.sell && v.stop && now && now <= v.stop;
@@ -138,13 +149,13 @@ function drawJournal() {
       ${v.why ? `<p>${esc(v.why)}</p>` : ''}${v.review ? `<p>돌아보기: ${esc(v.review)}</p>` : ''}
       <div class="tr-acts">${v.sell ? '' : '<button type="button" class="primary small" data-do="sell">팔았어요</button>'}<button type="button" class="ghost small" data-do="edit">고치기</button><button type="button" class="ghost small" data-do="chart">차트</button></div></li>`;
   };
-  jrEl.innerHTML = (done.length ? `<section class="panel rec-sec"><h2>내 성적</h2>
+  jrEl.innerHTML = '<button type="button" class="primary log-new" data-empty="log">＋ 매매 적기</button>' + (done.length ? `<section class="panel rec-sec"><h2>내 성적</h2>
       <div class="rec-nums">${c('끝난 매매', `<b>${s.n}</b>`)}${c('이긴 비율', `<b>${s.win}%</b>`)}${c('평균', pctTag(s.avg))}${c('이겼을 때', pctTag(s.up))}${c('졌을 때', pctTag(s.dn))}${c('번 돈 (원)', `<b class="${s.won > 0 ? 'up' : s.won < 0 ? 'down' : ''}">${s.won > 0 ? '+' : ''}${fmt.won(s.won)}</b>`)}</div>
       ${late.length ? `<div class="provisional"><b>손절이 늦었던 매매 ${late.length}건</b> 정해 둔 손절가보다 낮은 값에 팔았어요.</div>` : ''}
       ${by('산 이유별', TRADE_TAGS, (v, t) => (v.tags || []).includes(t))}${by('산 날의 시장', ['up', 'flat', 'down'], (v, k) => v.market === k, (k) => DIR_TXT[k][1])}
       <p class="hint">세금·수수료 약 ${COST_PCT}%를 뺀 값이에요.${done.length < 20 ? ' 매매가 20건보다 적으면 우연일 수 있어요.' : ''}</p></section>` : '') +
-    (open.length ? `<section class="panel rec-sec"><h2>들고 있는 종목 ${open.length}</h2><ul class="trades">${open.map(row).join('')}</ul></section>` : '') +
-    (done.length ? `<section class="panel rec-sec"><h2>끝난 매매 ${done.length}</h2><ul class="trades">${done.map(row).join('')}</ul></section>` : '');
+    (open.length ? `<section class="panel rec-sec"><h2>들고 있는 종목 ${open.length}</h2>${known ? `<p class="hint">지금 값에 모두 팔면 ${wonTag(heldWon)}</p>` : ''}<ul class="trades">${open.map(row).join('')}</ul></section>` : '') +
+    (done.length ? `<section class="panel rec-sec"><h2>끝난 매매 ${done.length}</h2>${months.map(monthBox).join('')}</section>` : '');
 }
 // ------------------------------------------------------------------ 가상 매매
 function drawPaper() {
@@ -180,7 +191,7 @@ ppEl.addEventListener('click', (e) => {
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-empty]');
   if (!b) return;
-  if (b.dataset.empty === 'record') showTab('record'); else location.replace('index.html#find');
+  if (b.dataset.empty === 'record') showTab('record'); else if (b.dataset.empty === 'log') Journal.edit(null, {}); else location.replace('index.html#find');
 });
 jrEl.addEventListener('click', (e) => {
   const b = e.target.closest('[data-do]');
@@ -190,5 +201,8 @@ jrEl.addEventListener('click', (e) => {
   else Journal.edit(id, { selling: b.dataset.do === 'sell' });
 });
 Journal.onChange = drawMine;
-showTab(['journal', 'paper'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'record');
-Journal.sync().then(() => { if (recEl.hidden) loadPrices(); }).catch(() => {});
+Sync.onChange = () => StarView.refresh();
+showTab(['stars', 'journal', 'paper', 'record'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'stars');
+Sync.run().catch(() => {});
+window.addEventListener('pageshow', (e) => { if (e.persisted) { drawMine(); StarView.refresh(); } });
+Journal.sync().then(() => { if (!jrEl.hidden || !ppEl.hidden) loadPrices(); }).catch(() => {});

@@ -34,7 +34,7 @@ def price_diff(base: float | None, now: float | None) -> dict | None:
     return {"diff": round(diff), "pct": round(diff / base * 100, 1)}
 
 
-def _hhmm_to_min(s: str | None) -> int | None:
+def hhmm_to_min(s: str | None) -> int | None:
     if not s or not isinstance(s, str):
         return None
     m = re.fullmatch(r"(\d{1,2}):(\d{2})", s.strip())
@@ -46,8 +46,8 @@ def _hhmm_to_min(s: str | None) -> int | None:
 
 def in_alert_window(now_hhmm: str, start: str | None = None, end: str | None = None) -> bool:
     """현재 시각(HH:MM)이 종목별 알림 받을 시간대(start~end) 안인지 확인."""
-    cur = _hhmm_to_min(now_hhmm)
-    s, e = _hhmm_to_min(start), _hhmm_to_min(end)
+    cur = hhmm_to_min(now_hhmm)
+    s, e = hhmm_to_min(start), hhmm_to_min(end)
     if cur is None or (s is None and e is None):
         return True
     if s is None:
