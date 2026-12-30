@@ -1,6 +1,7 @@
 """추천 성적표·시장 상황·오늘의 3종목·매매 일지 (가짜 시세): python -m pytest tests"""
 import datetime as dt
 
+import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 from test_webapp import INDEX, PB_CLOSE, SIG, Clock, bar, fill, market, server, store  # noqa: F401
@@ -150,6 +151,37 @@ def test_top3_api_fills_missing(market):  # noqa: F811
     assert c.post("/api/top3", headers=H).json()["top3"]["items"][0]["code"] == "000001"
     saved = c.get("/api/daily", headers=H).json()
     assert saved["top3"]["pool"] == 1 and saved["sent"] == ["가"]
+
+
+# ---------------------------------------------------------------- 코스피 종목 빼기
+def test_only_kosdaq_by_default():
+    assert core.markets({}) == core.markets(core.load_cfg()) == ["KOSDAQ"]
+    assert core.load_cfg()["stock_db"]["markets"] == ["KOSDAQ"]           # stock_db.find_pullback 이 읽는 값
+    assert core.markets({"stock_db": {"markets": ["kospi", "kosdaq"]}}) == ["KOSPI", "KOSDAQ"]
+
+
+def test_saved_kospi_is_hidden(market, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(core, "PICK_MARKETS", ["KOSDAQ"])
+    c = TestClient(server.app)
+    items = [cand("000001", 90), cand("000002", 80, market="KOSDAQ", rank=2)]
+    top = [{**x, "mode": "pb", "modes": ["pb"]} for x in items]
+    store.save("daily", {"day": "2026-12-22", "pb": {"items": items}, "ma5": {"error": "x", "items": []}, "top3": {"items": top}})
+    store.save("record", {"last": "2026-12-22", "days": ["2026-12-22"], "items": [entry(day="2026-12-22", surge_day="", mode="pb"), entry(day="2026-12-22", code="2", market="KOSDAQ", surge_day="", mode="pb")]})
+    got = c.get("/api/daily", headers=H).json()
+    assert [(x["code"], x["rank"]) for x in got["pb"]["items"]] == [("000002", 1)] and got["top3"] is None
+    assert [x["code"] for x in c.post("/api/top3", headers=H).json()["top3"]["items"]] == ["000002"]
+    assert [x["code"] for x in c.get("/api/daily", headers=H).json()["top3"]["items"]] == ["000002"]
+    assert [x["code"] for x in c.get("/api/record", headers=H).json()["kinds"]["pb"]["items"]] == ["2"]
+    assert len(store.load("record")["items"]) == 2 and len(store.load("daily")["pb"]["items"]) == 2       # 저장한 기록은 그대로
+
+
+def test_old_kospi_pick_is_still_followed(market, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(core, "PICK_MARKETS", ["KOSDAQ"])
+    row = {"시가": 105, "고가": 106, "저가": 104, "종가": 105, "등락률": 0.0}
+    monkeypatch.setattr(core, "frame", lambda d, mk: pd.DataFrame([row], index=["1" if mk == "KOSPI" else "2"]))
+    doc = {"last": None, "days": [], "items": [entry(day="2026-12-21"), entry(day="2026-12-21", code="2", market="KOSDAQ")]}
+    record.follow(doc, {}, "2026-12-22", {})
+    assert [len(e["bars"]) for e in doc["items"]] == [1, 1]
 
 
 # ---------------------------------------------------------------- 매매 일지

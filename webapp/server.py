@@ -231,7 +231,7 @@ def state(req: Request, doc: dict = Body(...)):
 @app.get("/api/daily", dependencies=[Depends(need_token), Depends(need_store)])
 def daily_last(req: Request):
     docs = store.load_many(["daily", "cron"], req.headers)
-    return {**(docs["daily"] or {}), "run": docs["cron"]}
+    return {**(daily.only_picked(docs["daily"], core.load_cfg()) or {}), "run": docs["cron"]}
 
 
 @app.post("/api/journal", dependencies=[Depends(need_token), Depends(need_store)])
@@ -241,11 +241,12 @@ def journal(req: Request, doc: dict = Body(...)):
 
 @app.post("/api/top3", dependencies=[Depends(need_token), Depends(need_store)])
 def top3_now(req: Request):
-    doc = store.load("daily", req.headers)
+    cfg = core.load_cfg()
+    doc = daily.only_picked(store.load("daily", req.headers), cfg)
     if not doc:
         return {"day": None, "top3": None}
     if not doc.get("top3") or doc["top3"].get("error"):
-        doc["top3"] = top3.build(core.load_cfg(), doc, req.headers)
+        doc["top3"] = top3.build(cfg, doc, req.headers)
         now = store.load("daily", req.headers)       # 고르는 사이 자동 조회가 새 결과를 저장했으면 덮지 않음
         if now and now["day"] == doc["day"]:
             store.save("daily", {**now, "top3": doc["top3"]}, req.headers)
@@ -254,10 +255,12 @@ def top3_now(req: Request):
 
 @app.get("/api/record", dependencies=[Depends(need_token), Depends(need_store)])
 def record_report(req: Request):
+    cfg = core.load_cfg()
     docs = store.load_many(["record", "daily"], req.headers)
-    doc, last = docs["record"] or record.new_doc(), docs["daily"]
+    doc, last = docs["record"] or record.new_doc(), daily.only_picked(docs["daily"], cfg)
     if last and last["day"] not in doc["days"]:      # 아직 적지 않은 마지막 조회 결과도 같이 보여 줌 (저장은 다음 자동 조회 때)
-        record.add_day(doc, last, market.load(core.load_cfg()))
+        record.add_day(doc, last, market.load(cfg))
+    doc = {**doc, "items": [e for e in doc["items"] if e["market"] in core.markets(cfg)]}     # 기록은 남겨 두고 보여 주지만 않음
     return {**record.report(doc), "error": (last or {}).get("record_error")}
 
 

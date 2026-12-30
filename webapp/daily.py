@@ -27,6 +27,22 @@ def run(cfg: dict | None, headers=None) -> dict:
     return res
 
 
+def only_picked(doc: dict | None, cfg: dict | None) -> dict | None:
+    """저장해 둔 조회 결과에서 이제 고르지 않는 시장의 종목을 뺀다 (시장을 바꾸기 전에 저장한 결과).
+    오늘의 3종목에 그런 종목이 있으면 비워서, 화면이 남은 후보로 다시 골라 달라고 하게 한다."""
+    if not doc:
+        return doc
+    mks, out = core.markets(cfg), dict(doc)
+    for k in ("pb", "ma5"):
+        items = (doc.get(k) or {}).get("items") or []
+        keep = [x for x in items if x["market"] in mks]
+        if len(keep) < len(items):
+            out[k] = {**doc[k], "items": [{**x, "rank": n} for n, x in enumerate(keep, 1)]}
+    if any(x["market"] not in mks for x in (doc.get("top3") or {}).get("items") or []):
+        out["top3"] = None
+    return out
+
+
 def _run(cfg: dict | None, headers=None) -> dict:
     """4시 30분에 한 번, 5시부터 몇 번 더 불린다. 앞에서 실패한 조회와 못 보낸 알림만 다시 한다."""
     day = core._today_kst().isoformat()

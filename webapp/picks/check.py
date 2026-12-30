@@ -13,7 +13,7 @@ from urllib.parse import quote
 
 import stock_db
 from stock_db import norm_code, pb_cfg
-from webapp import core
+from webapp import core, market
 from webapp.fields import typed_code, won
 from webapp.picks import ma5
 from webapp.picks import pullback as pb_pick
@@ -161,9 +161,22 @@ def support(bars: list[dict], p: dict) -> dict:
     return {"match": all(c["ok"] for c in conds), "conds": conds, "buy": x["buy"]}
 
 
-def excluded(cfg: dict | None, code: str, name: str, close: float, day: str, full: bool) -> tuple[list[str], list[str]]:
+def _market_of(code: str) -> str:
+    """코드로 입력했을 때 어느 시장 종목인지. 못 찾으면 빈 글."""
+    try:
+        return next((x["market"] for x in _naver_find(code) if x["code"] == code), "")
+    except Exception as e:
+        logging.warning("%s 시장 확인 실패: %s", code, e)
+        return ""
+
+
+def excluded(cfg: dict | None, code: str, name: str, close: float, day: str, full: bool, mk: str = "") -> tuple[list[str], list[str]]:
     """조회에서 빼는 종목인지: (빼는 이유, 확인하지 못한 것). full 이 아니면 KRX 에 물어야 하는 것은 건너뜀."""
     f, why, unknown = stock_db.fcfg(cfg), [], []
+    if not mk:
+        unknown.append("코스피")
+    elif mk not in core.markets(cfg):
+        why.append(f"{market.NAMES.get(mk, mk)} 종목")
     if stock_db._skip({"name": name}, stock_db.scfg(cfg)):
         why.append("스팩·ETF·ETN·우선주")
     if f["min_price"] > 0 and close < f["min_price"]:
@@ -194,6 +207,7 @@ def run(q: str, cfg: dict | None, over: dict | None = None) -> dict:
     code = norm_code(found[0]["code"])
     bars, _src = core.daily(code, BARS, cfg)
     name = found[0]["name"] or core.stock_name(code, cfg)
+    mk = found[0]["market"] or _market_of(code)
     p = pb_cfg(cfg)
     p.update({k: v for k, v in over.items() if k in pb_pick.PARAM_KEYS})
     p["days"] = max(1, min(p["days"], 20))
@@ -202,8 +216,8 @@ def run(q: str, cfg: dict | None, over: dict | None = None) -> dict:
     m["hold"], m["rise_days"] = max(1, min(m["hold"], 15)), max(0, min(m["rise_days"], 15))      # ma5.search 와 같은 범위
     pb, s5 = pullback(bars, p), support(bars, m)
     last = bars[-1]
-    why, unknown = excluded(cfg, code, name, last["close"], last["time"], pb["match"] or s5["match"])
-    return {"code": code, "name": name, "market": found[0]["market"], "day": last["time"], "close": last["close"],
+    why, unknown = excluded(cfg, code, name, last["close"], last["time"], pb["match"] or s5["match"], mk)
+    return {"code": code, "name": name, "market": mk, "day": last["time"], "close": last["close"],
             "pct": round((last["close"] / bars[-2]["close"] - 1) * 100, 2) if len(bars) > 1 else None,
             "provisional": core.is_provisional(last["time"]), "pb": pb, "ma5": s5,
             "excluded": why, "unknown": unknown, "seconds": round(time.time() - t0, 1)}

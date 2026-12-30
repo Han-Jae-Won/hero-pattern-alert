@@ -90,11 +90,12 @@ def follow(doc: dict, cfg: dict | None, day: str, idx: dict[str, list[dict]]) ->
     at = lambda e: e["bars"][-1][0] if e["bars"] else e["day"]  # noqa: E731
     start = min((at(e) for e in todo), default=day)
     fwd, d = [], dt.date.fromisoformat(start)
+    mks = sorted({*core.markets(cfg), *(e["market"] for e in todo)})     # 이제 고르지 않는 시장의 지난 추천도 끝까지 채움
     while True:
         d = stock_db.next_weekday(d)
         if d.isoformat() > day:
             break
-        frames = {mk: core.frame(d.isoformat(), mk) for mk in core.markets(cfg)}
+        frames = {mk: core.frame(d.isoformat(), mk) for mk in mks}
         got = [f is not None for f in frames.values()]
         if any(got):
             if not all(got):                       # 한 시장만 비면 그 시장 종목을 거래정지로 잘못 보게 됨
