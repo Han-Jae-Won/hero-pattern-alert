@@ -2,6 +2,7 @@
 // ★ 찜 종목 매수가 알림: 앱을 열 때·10분마다 찜 종목 시세를 받아 매수 구간 진입·1차 임박·손절선 이탈을 위에 보여 줌.
 // 상태가 새로 바뀐 종목은 강조하고, 브라우저 알림을 켜 두면 알림도 띄움.
 const alertsEl = document.getElementById('alerts');
+// [색, 화면 글]. 누르면 나오는 도움말은 help.js 의 st_ + 종류
 const ALERT_TXT = { zone: ['zone', '매수 구간'], near: ['wait', '1차 임박'], deep: ['deep', '3차 아래'], broken: ['broken', '손절선 이탈'] };
 let alertBusy = false;
 let alertRows = [];
@@ -92,8 +93,8 @@ function renderAlerts(total = alertCount) {
       <button type="button" class="ghost small" data-al="again" title="다시 확인">↻</button></div>` +
     (alertRows.length ? '<ul>' + alertRows.map((r, k) => {
       const [cls, label] = ALERT_TXT[r.kind];
-      return `<li class="${r.fresh ? 'fresh' : ''}" data-al-i="${k}"><span class="bstat ${cls}">${label}</span>` +
-        `<span class="nm">${esc(r.name)}</span>${r.fresh ? '<span class="new-badge">새 알림</span>' : ''}` +
+      return `<li class="${r.fresh ? 'fresh' : ''}" data-al-i="${k}"><span class="bstat ${cls}" data-help="${'st_' + r.kind}">${label}</span>` +
+        `<span class="nm">${esc(r.name)}</span>${r.fresh ? '<span class="new-badge" data-help="new_alert">새 알림</span>' : ''}` +
         `<span class="px">현재 ${fmt.won(r.close)} · 1차 ${fmt.won(r.b.buy1)}</span></li>`;
     }).join('') + '</ul>' : '') +
     (again.length ? `<details class="al-more"><summary>오늘 되풀이된 알림 ${again.reduce((s, r) => s + r.again, 0)}번 모아 보기</summary><ul class="al-log">${again.map((r) =>
