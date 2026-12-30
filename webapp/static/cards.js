@@ -42,14 +42,6 @@ function rankBadge(x) {
   return `<span class="rk ${cls}" title="${esc(parts)}">${x.rank === 1 ? '★ ' : ''}${label}${sc}</span>`;
 }
 
-function buyBadge(b) {
-  if (!b) return '';
-  if (b.state === 'zone') return `<span class="bstat zone">매수 구간 · 1차 ${fmt.won(b.buy1)}</span>`;
-  if (b.state === 'wait') return `<span class="bstat wait">기다리기 · ${b.gap_b1 != null ? `${b.gap_b1}% 더 내려오면 ` : ''}1차 ${fmt.won(b.buy1)}</span>`;
-  if (b.state === 'deep') return `<span class="bstat deep">주의 · 3차 아래 · 손절 ${fmt.won(b.stop)}</span>`;
-  return `<span class="bstat broken">근거 깨짐 · 손절 ${fmt.won(b.stop)}</span>`;
-}
-
 // 날짜별 조회 결과 종목 (최근 10일). 바로 전 조회일 목록에 없던 종목 = 새로 나온 종목
 const Hist = {
   all() { try { return JSON.parse(localStorage.getItem('pb.hist' + M.key) || '{}') || {}; } catch (_) { return {}; } },

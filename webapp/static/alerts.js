@@ -88,6 +88,7 @@ function renderAlerts(total = alertCount) {
   alertsEl.innerHTML = `<div class="alerts-head">★ 찜 알림 <span class="muted" style="font-weight:400">${total ? `${total}종목${alertRows.length ? '' : ' · 매수가에 온 종목 없음'} · ${new Date().toTimeString().slice(0, 5)}` : '모두 꺼 둠/시간 외'}</span>
       <span class="sp"></span>
       ${canAsk ? '<button type="button" class="ghost small" data-al="perm">🔔 알림 켜기</button>' : ''}
+      <a class="small-txt" href="my.html#stars">모두 보기</a>
       <button type="button" class="ghost small" data-al="again" title="다시 확인">↻</button></div>` +
     (alertRows.length ? '<ul>' + alertRows.map((r, k) => {
       const [cls, label] = ALERT_TXT[r.kind];

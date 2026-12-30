@@ -183,6 +183,18 @@ def check_one(req: Request, q: str = Query(max_length=40)):
         raise HTTPException(400, str(e))
 
 
+@app.get("/api/find", dependencies=[Depends(need_token)])
+def find_stock(q: str = Query(max_length=40)):
+    """종목명이나 코드 → 종목 후보 (매매 일지에 직접 적을 때). 시세는 받지 않아 빠르다."""
+    cfg = core.load_cfg()
+    try:
+        found = check.find(q, cfg)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    items = [{"code": x["code"], "name": x["name"] or core.stock_name(x["code"], cfg)} for x in found]
+    return {"items": [x for x in items if x["name"]]}
+
+
 @app.get("/api/analyze/{code}", dependencies=[Depends(need_token)])
 def analyze_one(req: Request, code: str, name: str = Query(default="", max_length=40)):
     try:

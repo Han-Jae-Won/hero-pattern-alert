@@ -1,0 +1,95 @@
+// 찜한 종목 화면 (기록의 첫 탭): 찜한 종목을 모두 모아 지금 가격과 매수 위치를 보여 줌. 알림을 꺼 둔 종목도 나온다.
+const StarView = {
+  el: document.getElementById('stars'),
+  PAGE: 30,             // 시세를 한 번에 받는 종목 수
+  codes: [],            // 화면에 있는 종목. 찜에서 빼도 나갈 때까지 남겨 두어 되돌릴 수 있게 함
+  info: {},             // 종목별 시세 {close, pct, buy} 또는 {error}
+  limit: 30,
+  busy: false,
+  open() {
+    this.codes = [...Stars.all()].reverse();      // 나중에 찜한 것부터
+    this.limit = this.PAGE;
+    this.draw();
+    this.load();
+  },
+  // 다른 기기에서 찜한 것이 들어왔을 때
+  refresh() {
+    if (this.el.hidden) return;
+    this.codes = [...new Set([...[...Stars.all()].reverse(), ...this.codes])];
+    this.draw();
+    this.load();
+  },
+  async load() {
+    if (this.busy || !Settings.ready) return;
+    const todo = () => this.codes.slice(0, this.limit).find((c) => !this.info[c]);
+    if (!todo()) return;
+    this.busy = true;
+    const one = async () => {
+      for (let c = todo(); c; c = todo()) {
+        this.info[c] = { wait: true };
+        const m = Stars.meta()[c] || {}, q = new URLSearchParams({ count: 60 });
+        if (m.name) q.set('name', m.name);
+        if (m.mode === 'ma5') q.set('mode', 'ma5'); else if (m.surge_day) q.set('surge_day', m.surge_day);
+        try {
+          const d = await api(`/api/chart/${encodeURIComponent(c)}?${q}`), l = d.candles, z = d.pullback || d.support, last = l[l.length - 1];
+          this.info[c] = { name: d.name, day: last.time, close: last.close, pct: l.length > 1 ? (last.close / l[l.length - 2].close - 1) * 100 : null,
+            buy: (z && z.buy) || null, spark: l.slice(-20).map((x) => x.close) };
+        } catch (e) { this.info[c] = { error: e.message }; }
+      }
+    };
+    await Promise.all([one(), one(), one(), one()]);
+    this.busy = false;
+    this.draw();
+  },
+  item(code) {
+    const m = Stars.meta()[code] || {}, r = this.info[code] || {};
+    return { code, name: m.name || r.name || '', mode: m.mode || 'pb', surge_day: m.surge_day || '', close: r.close, buy: r.buy };
+  },
+  // 매수가에 가까운 순서. 시세를 다 받은 뒤에만 바꿔서 받는 동안 자리가 움직이지 않음
+  order(code) {
+    const b = (this.info[code] || {}).buy;
+    if (!b) return 9000;
+    return b.state === 'zone' ? 0 : b.state === 'wait' ? 1 + (b.gap_b1 ?? 50) : b.state === 'deep' ? 500 : 900;
+  },
+  row(code) {
+    const x = this.item(code), r = this.info[code] || {}, on = Stars.has(code), off = Stars.muted(code), memo = Memos.get(code);
+    const held = Journal.list().some((v) => !v.paper && !v.sell && v.code === code);
+    const state = r.error ? `<span class="err">시세를 받지 못했어요</span> <button type="button" class="ghost small" data-star-do="retry">다시</button>`
+      : r.close == null ? (Settings.ready ? '<span class="muted">시세 받는 중…</span>' : '') : r.buy ? buyBadge(r.buy) : '<span class="muted">지금은 매수가를 계산할 자리가 아니에요</span>';
+    return `<li data-star="${esc(code)}"><div class="tr-top star-top"><b>${esc(nameOf(x))}</b>
+        ${r.close == null ? '' : `<span class="star-px">${fmt.won(r.close)}원${pctTag(r.pct)}</span>`}
+        <button type="button" class="star${on ? ' on' : ''}" data-star-do="star" aria-pressed="${on}" aria-label="${on ? '찜에서 빼기' : '다시 찜하기'}">${on ? '★' : '☆'}</button></div>
+      <div class="star-row">${state}${sparkSvg(r.spark)}<span class="tag">${patternBrief(x.mode)[0]}</span>${held ? '<span class="tag surge">들고 있음</span>' : ''}</div>
+      ${memo ? `<div class="card-memo">📝 ${esc(memo)}</div>` : ''}
+      <div class="tr-acts"><button type="button" class="ghost small" data-star-do="chart">차트</button><button type="button" class="ghost small" data-star-do="log">매매 일지에 적기</button>
+        ${on ? `<button type="button" class="bell" data-star-do="bell" aria-pressed="${!off}" aria-label="이 종목 알림 ${off ? '켜기' : '끄기'}">${off ? '🔕' : '🔔'}</button>` : ''}</div></li>`;
+  },
+  draw() {
+    if (!this.codes.length) {
+      this.el.innerHTML = emptyBox('아직 찜한 종목이 없어요. 종목 목록이나 차트에서 ☆ 를 누르면 여기에 모여요.', '종목 찾으러 가기', 'find');
+      return;
+    }
+    const l = this.codes.slice(0, this.limit), more = this.codes.length - l.length, n = this.codes.filter((c) => Stars.has(c)).length;
+    if (!this.busy) l.sort((a, b) => this.order(a) - this.order(b));
+    const days = l.map((c) => (this.info[c] || {}).day).filter(Boolean).sort(), zone = l.filter((c) => ((this.info[c] || {}).buy || {}).state === 'zone').length;
+    this.el.innerHTML = `${Settings.ready ? '' : needSetup}<section class="panel rec-sec"><h2>찜한 종목 ${n}</h2>
+        <p class="hint">${days.length ? `${fmt.md(days[days.length - 1])} 시세 · 매수 구간 ${zone}종목 · 매수가에 가까운 순서` : '매수가에 가까운 순서로 보여 줘요'}
+          <button type="button" class="ghost small" data-star-do="again"${this.busy ? ' disabled' : ''}>↻ 새로 받기</button></p>
+        <ul class="trades">${l.map((c) => this.row(c)).join('')}</ul>
+        ${more ? `<button type="button" class="ghost" data-star-do="more">${more}종목 더 보기</button>` : ''}</section>${riskNote()}`;
+  },
+};
+StarView.el.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-star-do]');
+  if (!b) return;
+  const act = b.dataset.starDo, li = b.closest('[data-star]'), code = li && li.dataset.star, V = StarView;
+  if (act === 'chart') { goChart(V.item(code)); return; }
+  if (act === 'log') { Journal.edit(null, V.item(code)); return; }
+  if (act === 'star') toast(Stars.toggle(code, {}) ? '★ 다시 찜했습니다' : '찜에서 뺐습니다. ☆ 를 누르면 되돌려요', 2000);
+  else if (act === 'bell') { const mute = !Stars.muted(code); Stars.setMute(code, mute); toast(mute ? '🔕 이 종목 알림을 껐습니다' : '🔔 이 종목 알림을 켰습니다', 1600); }
+  else if (act === 'more') V.limit += V.PAGE;
+  else if (act === 'retry') delete V.info[code];
+  else if (act === 'again') V.info = {};
+  V.load();
+  V.draw();
+});

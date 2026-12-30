@@ -21,6 +21,15 @@ function krxTick(price) {
   return 1000;
 }
 
+// 지금 가격이 매수가의 어디쯤인지 색깔 표시
+function buyBadge(b) {
+  if (!b) return '';
+  if (b.state === 'zone') return `<span class="bstat zone">매수 구간 · 1차 ${fmt.won(b.buy1)}</span>`;
+  if (b.state === 'wait') return `<span class="bstat wait">기다리기 · ${b.gap_b1 != null ? `${b.gap_b1}% 더 내려오면 ` : ''}1차 ${fmt.won(b.buy1)}</span>`;
+  if (b.state === 'deep') return `<span class="bstat deep">주의 · 3차 아래 · 손절 ${fmt.won(b.stop)}</span>`;
+  return `<span class="bstat broken">근거 깨짐 · 손절 ${fmt.won(b.stop)}</span>`;
+}
+
 // 3분할 매수가: [1차 = buy1, 2차 = 가운데(호가 단위로 내림), 3차 = buy2]. 화면·복사 모두 이 값을 씀
 function buySplit3(b) {
   if (!b || !b.buy1 || !b.buy2) return null;
@@ -184,7 +193,7 @@ const emptyBox = (why, label, act) => `<div class="empty"><p>${why}</p><button t
 const riskNote = () => `<p class="risk-note">${RISK_NOTE}</p>`;
 if (typeof module !== 'undefined') {
   module.exports = {
-    fmt, esc, nameOf, buySplit3, buySplitText, pickWhen, easyReason, reasonLine,
+    fmt, esc, nameOf, buyBadge, buySplit3, buySplitText, pickWhen, easyReason, reasonLine,
     lossPct, riskOf, riskOk, sparkSvg, priceDiff, staleStatus, pickCopyText, patternBrief, inAlertWindow,
   };
 }

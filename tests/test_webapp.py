@@ -174,6 +174,12 @@ def test_merge_latest_wins_and_keeps_deletes():
         assert {c: v["text"] for c, v in m["memos"].items()} == {"000001": "새"}
 
 
+def test_star_alert_window_is_kept():
+    star = {"t": 10, "on": True, "name": "가", "alertFrom": "09:00", "alertTo": "나쁨"}
+    out = store.merge(None, {"stars": {"000001": star}})["stars"]["000001"]
+    assert out["alertFrom"] == "09:00" and "alertTo" not in out
+
+
 # ---------------------------------------------------------------- 서버·자동 조회
 def test_server_and_daily(market, monkeypatch):
     from fastapi.testclient import TestClient

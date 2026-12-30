@@ -123,6 +123,11 @@ const Journal = {
     const d = this.dlg = formDialog('trade', '매매 일지');
     d.querySelector('.help-body').innerHTML = `<form class="trade-form" novalidate>
       <p class="trade-name"></p>
+      <div class="trade-pick" hidden>
+        <label for="tradeQ">어떤 종목을 샀나요?</label>
+        <div class="check-row"><input id="tradeQ" type="text" placeholder="종목명 또는 코드" maxlength="40" autocomplete="off" enterkeyhint="search"><button type="button" class="ghost" data-trade-find>찾기</button></div>
+        <div class="trade-cand" aria-live="polite"></div>
+      </div>
       <div class="grid2">
         <label>산 날<input type="date" name="buy_day" required></label>
         <label>수량 (주)<input name="qty" inputmode="numeric" autocomplete="off" required></label>
@@ -143,6 +148,14 @@ const Journal = {
     for (const k of ['qty', 'buy', 'stop', 'sell']) moneyInput(f.elements[k]);
     f.elements.sell.addEventListener('input', () => { if (numOf(f.elements.sell) && !f.elements.sell_day.value) f.elements.sell_day.value = todayKST(); });
     f.addEventListener('submit', (e) => { e.preventDefault(); this.save(); });
+    const q = this.q = f.querySelector('#tradeQ');
+    q.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); this.find(); } });
+    f.addEventListener('click', (e) => {
+      const c = e.target.closest('[data-cand]');
+      if (c) this.choose(this.cands[+c.dataset.cand]);
+      else if (e.target.closest('[data-trade-find]')) this.find();
+      else if (e.target.closest('[data-trade-repick]')) this.pick();
+    });
     d.querySelector('[data-trade-del]').onclick = (e) => {
       const b = e.currentTarget;
       if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = '정말 지우기'; return; }
@@ -151,17 +164,56 @@ const Journal = {
       toast('일지에서 지웠습니다');
     };
   },
-  // id 가 있으면 고치기, 없으면 x(종목)로 새로 적기
+  // 종목 고르기: 찜한 종목을 먼저 보여 주고, 없으면 이름으로 찾음
+  pick() {
+    const meta = Stars.meta();
+    this.v = { ...this.v, code: '', name: '' };
+    this.form.querySelector('.trade-name').hidden = true;
+    this.form.querySelector('.trade-pick').hidden = false;
+    this.q.value = '';
+    this.showCands([...Stars.all()].reverse().slice(0, 8).map((code) => ({ code, name: (meta[code] || {}).name || '', mode: (meta[code] || {}).mode || '', surge_day: (meta[code] || {}).surge_day || '' })), '찜한 종목에서 고르기');
+  },
+  showCands(l, title) {
+    this.cands = l;
+    this.form.querySelector('.trade-cand').innerHTML = l.length ? `<small class="muted">${title}</small>${l.map((x, i) => `<button type="button" class="chip" data-cand="${i}">${esc(nameOf(x))}</button>`).join('')}` : '';
+  },
+  async find() {
+    const text = this.q.value.trim(), out = this.form.querySelector('.trade-cand'), my = this.findSeq = (this.findSeq || 0) + 1;
+    if (!text) { this.q.focus(); return; }
+    out.innerHTML = '<small class="muted"><span class="spin"></span> 찾는 중…</small>';
+    let l;
+    try { l = (await api('/api/find?' + new URLSearchParams({ q: text }), { timeout: 20000 })).items; } catch (e) {
+      if (my === this.findSeq) out.innerHTML = `<small class="err">${esc(e.message)}</small>`;
+      return;
+    }
+    if (my !== this.findSeq || this.v.code) return;      // 기다리는 사이 다른 종목을 골랐거나 다시 찾음
+    if (l.length === 1) this.choose(l[0]);
+    else if (l.length) this.showCands(l, '어느 종목인가요?');
+    else out.innerHTML = `<small class="err">'${esc(text)}' 종목을 찾지 못했어요. 이름을 줄이거나 6자리 코드를 넣어 보세요.</small>`;
+  },
+  choose(x) {
+    this.findSeq = (this.findSeq || 0) + 1;
+    this.v = { ...this.v, code: x.code, name: x.name || '', mode: x.mode || '', surge_day: x.surge_day || '' };
+    this.form.querySelector('.trade-err').textContent = '';
+    this.drawName(true);
+  },
+  drawName(repick) {
+    const p = this.form.querySelector('.trade-name');
+    p.hidden = false;
+    p.innerHTML = `<b>${esc(nameOf(this.v))}</b> <span class="muted">${esc(this.v.code)}</span>${repick ? ' <button type="button" class="link" data-trade-repick>다른 종목</button>' : ''}`;
+    this.form.querySelector('.trade-pick').hidden = true;
+  },
+  // id 가 있으면 고치기, 없으면 x(종목)로 새로 적기. x 에 종목이 없으면 창에서 고름
   edit(id, x = {}) {
     if (!this.dlg) this.build();
     const v = id ? this.all()[id] : { code: x.code, name: x.name || '', mode: x.mode || '', surge_day: x.surge_day || '', market: '', target: x.buy ? x.buy.target : null,
-      buy_day: todayKST(), buy: x.price || x.close, qty: x.qty || '', stop: x.buy ? x.buy.stop : '', tags: x.tags || [x.mode === 'ma5' ? '5일선 지지' : '눌림목'] };
+      buy_day: todayKST(), buy: x.price || x.close, qty: x.qty || '', stop: x.buy ? x.buy.stop : '', tags: x.tags || (x.mode ? [x.mode === 'ma5' ? '5일선 지지' : '눌림목'] : []) };
     const f = this.form, set = (k, n) => { f.elements[k].value = n ? Number(n).toLocaleString('ko-KR') : ''; };
     this.id = id || Date.now().toString(36) + Math.random().toString(36).slice(2, 6).padEnd(4, '0');
     this.v = v;
     f.reset();
     f.querySelector('.trade-err').textContent = '';
-    f.querySelector('.trade-name').innerHTML = `<b>${esc(nameOf(v))}</b> <span class="muted">${esc(v.code)}</span>`;
+    if (v.code) this.drawName(false); else this.pick();
     for (const k of ['buy', 'qty', 'stop', 'sell']) set(k, v[k]);
     for (const k of ['buy_day', 'sell_day', 'why', 'review']) f.elements[k].value = v[k] || '';
     f.querySelectorAll('[name=tags]').forEach((c) => { c.checked = (v.tags || []).includes(c.value); });
@@ -176,7 +228,7 @@ const Journal = {
     const f = this.form, err = f.querySelector('.trade-err'), e = f.elements, n = (k) => numOf(e[k]) || null;
     const v = { ...this.v, on: true, buy_day: e.buy_day.value, buy: n('buy'), qty: n('qty'), stop: n('stop'), sell: n('sell'),
       sell_day: e.sell_day.value, why: e.why.value.trim(), review: e.review.value.trim(), tags: [...f.querySelectorAll('[name=tags]:checked')].map((c) => c.value) };
-    err.textContent = !v.buy_day || !v.buy || !v.qty ? '산 날, 수량, 산 가격을 넣어 주세요.'
+    err.textContent = !v.code ? '종목을 골라 주세요. 이름을 넣고 [찾기]를 누르면 돼요.' : !v.buy_day || !v.buy || !v.qty ? '산 날, 수량, 산 가격을 넣어 주세요.'
       : v.sell_day && !v.sell ? '판 가격을 넣어 주세요.' : v.sell_day && v.sell_day < v.buy_day ? '판 날이 산 날보다 빨라요.' : '';
     if (err.textContent) return;
     if (v.sell && !v.sell_day) v.sell_day = todayKST();

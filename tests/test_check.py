@@ -101,3 +101,16 @@ def test_api(one):
     assert r["pb"]["match"] and r["name"] == "가짜1" and r["pb"]["surge_day"] == "2026-12-18"
     assert not any(x["name"] == "OBV 유지" for x in r["pb"]["conds"])
     assert r["ma5"]["conds"][0]["need"] == "3일 이상"
+
+
+def test_find_api(one, monkeypatch):
+    """매매 일지에서 종목 고르기: 이름은 후보로, 코드는 이름을 채워서, 없는 코드는 빈 목록."""
+    from fastapi.testclient import TestClient
+    c, h = TestClient(server.app), {"X-Token": "t"}
+    assert c.get("/api/find", params={"q": "가"}).status_code == 401
+    assert c.get("/api/find", params={"q": " "}, headers=h).status_code == 400
+    monkeypatch.setattr(check, "_naver_find", lambda q: [{"code": "000001", "name": "가나", "market": ""}, {"code": "000002", "name": "가다", "market": ""}])
+    assert [x["code"] for x in c.get("/api/find", params={"q": "가"}, headers=h).json()["items"]] == ["000001", "000002"]
+    monkeypatch.setattr(core, "stock_name", lambda code, cfg: {"000001": "가나"}.get(code, ""))
+    assert c.get("/api/find", params={"q": "000001"}, headers=h).json() == {"items": [{"code": "000001", "name": "가나"}]}
+    assert c.get("/api/find", params={"q": "999999"}, headers=h).json() == {"items": []}

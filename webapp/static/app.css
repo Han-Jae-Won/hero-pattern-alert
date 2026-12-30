@@ -550,7 +550,7 @@ label.al-row { flex-direction: row; align-items: center; justify-content: space-
 .cmp-t td, .cmp-t th { text-align: left; vertical-align: top; word-break: keep-all; overflow-wrap: anywhere; }
 .cmp-t .bstat { display: inline-block; }
 .cmp-t .win { font-weight: 700; } .cmp-t .win::after { content: " ✓"; color: var(--c-green); }
-.modes.three { grid-template-columns: repeat(3, 1fr); } .modes.three button { padding: 6px 2px; font-size: 14px; }
+@media (min-width: 700px) { .modes.four { grid-template-columns: repeat(4, 1fr); } }
 .rec-now { font-weight: 700; } #past { scroll-margin-top: 60px; }
 .rec-sec .bt-list li button { margin-top: 6px; }
 .sw.pick { background: #3b82f6; border-radius: 50%; }
@@ -589,3 +589,10 @@ label.al-row { flex-direction: row; align-items: center; justify-content: space-
 .al-win input[type=time] { width: auto; padding: 3px 6px; font-size: 12px; min-height: 28px; border-radius: 6px; background: var(--bg); border: 1px solid var(--line2); }
 .small-txt { font-size: 11px; }
 
+/* 찜한 종목 · 매매 일지 */
+.star-px { white-space: nowrap; } .star-px b { margin-left: 6px; font-size: 14px; }
+.star-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; font-size: 13px; }
+.trades .star-top { align-items: center; gap: 8px; } .star-top > b { min-width: 0; margin-right: auto; overflow-wrap: anywhere; }
+.log-new { width: 100%; min-height: 46px; margin-bottom: 10px; }
+.tr-month { border-top: 1px solid var(--line); } .tr-month summary { padding: 12px 0; cursor: pointer; font-size: 14px; }
+.trade-pick { margin-bottom: 12px; } .trade-cand { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; } .trade-cand small { flex-basis: 100%; }
