@@ -25,12 +25,13 @@ const Compare = {
     if (this.on) el.firstElementChild.textContent = this.picked.length ? `${this.picked.map(nameOf).join(', ')} 골랐어요. ${this.picked.length < 2 ? '하나 더 누르세요.' : ''}` : '비교할 종목 두 개를 누르세요.';
   },
   // [이름, 보여 줄 값, 견줄 수(없으면 안 견줌), 클수록 좋으면 1 작을수록 좋으면 -1]
-  rows(ma5) {
+  rows(ma5, p, q) {
     const b = (x, k, f = (v) => v) => (x.buy && x.buy[k] != null ? f(x.buy[k]) : null);
     const up = (x) => (x.spark && x.spark.length > 1 ? (x.spark[x.spark.length - 1] / x.spark[0] - 1) * 100 : null);
     const pct = (v) => (v == null ? '-' : fmt.pct(v, false));
     return [
-      ['추천 순위', (x) => `${x.rank}위 (${x.score}점)`, (x) => x.score, 1],
+      ['추천 순위', (x) => `${x.rank}위 (${Math.round(x.score)}점)`, (x) => x.score, 1],
+      ...sigParts(p.sig || q.sig).map(([, name], k) => [name, (x) => { const s = sigParts(x.sig)[k]; return s ? `${s[2]}${s[3] ? ` <small class="muted">${esc(s[3])}</small>` : ''}` : '-'; }]),
       ['최근 흐름', (x) => `${sparkSvg(x.spark)} ${pctTag(up(x))}`],
       ['현재가', (x) => fmt.won(x.close) + '원'],
       ['지금 위치', (x) => buyBadge(x.buy)],
@@ -54,7 +55,7 @@ const Compare = {
     }
     this.pair = [p, q];
     const n = [0, 0];
-    const body = this.rows(mode === 'ma5').map(([t, show, val, dir]) => {
+    const body = this.rows(mode === 'ma5', p, q).map(([t, show, val, dir]) => {
       const v = val ? [val(p), val(q)] : [];
       const win = val && v[0] != null && v[1] != null && Math.abs(v[0] - v[1]) > NEAR * Math.max(Math.abs(v[0]), Math.abs(v[1])) ? ((v[0] - v[1]) * dir > 0 ? 0 : 1) : -1;
       if (win >= 0) n[win]++;

@@ -181,7 +181,7 @@ function setMode(m) {
   activeChip = 'all';
   applyMode();
   btReset();
-  if (last) render(); else if (!showDaily()) { condBox.open = true; showEmpty(); }
+  if (last) { render(); fillSignals(); } else if (!showDaily()) { condBox.open = true; showEmpty(); }
 }
 document.getElementById('findModes').addEventListener('click', (e) => { const b = e.target.closest('button[data-mode]'); if (b) setMode(b.dataset.mode); });
 // 오늘 화면의 [눌림목] [5일선 지지]: 찾기 화면으로 가면서 그 검색기를 고름
@@ -224,6 +224,7 @@ async function search(ev) {
     if (last.items.length && window.innerWidth < 700) condBox.open = false;
     render();
     if (window.innerWidth < 700 && view === 'find') window.scrollTo({ top: 0, behavior: 'smooth' });
+    fillSignals();
   } catch (e) {
     showStatus(esc(e.message) + (e.cancelled ? '' : ' <button type="button" class="ghost small" id="btnRetry">다시 조회</button>'), e.cancelled ? 'warn' : 'err');
     const rb = document.getElementById('btnRetry');

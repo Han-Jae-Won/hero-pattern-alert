@@ -60,7 +60,7 @@ const PAST_DAYS = 5;
 function pastList(items) {
   const days = [...new Set(items.map((x) => x.day))];
   const html = days.map((d) => `<h3>${fmt.md(d)} (${'일월화수목금토'[new Date(d + 'T00:00:00Z').getUTCDay()]}) 장 마감 추천</h3><ul class="bt-list">${items.map((x, i) => (x.day !== d ? '' : `<li data-rec="${i}" tabindex="0" role="button">
-      <span><b>${esc(nameOf(x))}</b> <span class="muted">${x.rank}위 · ${x.score}점</span><small>${fmt.won(x.close)}원${x.last && x.now != null ? ` → ${fmt.md(x.now_day)} ${fmt.won(x.last)}원` : ''}</small>
+      <span><b>${esc(nameOf(x))}</b> <span class="muted">${x.rank}위 · ${Math.round(x.score)}점</span><small>${fmt.won(x.close)}원${x.last && x.now != null ? ` → ${fmt.md(x.now_day)} ${fmt.won(x.last)}원` : ''}</small>
         <small>${x.res ? `${RES_TXT[x.res.result]}${x.res.ret != null ? ' ' + fmt.pct(x.res.ret) : ''}` : '다음 거래일부터 확인'}</small>
         ${x.last ? (Journal.held(x.code) ? '<span class="tag">가상으로 담음</span>' : `<button type="button" class="ghost small" data-pick="${i}">가상으로 담기</button>`) : ''}</span>
       <span class="rec-r"><span class="rec-now"><small class="muted">${x.last ? '지금까지' : '20일 뒤'}</small>${pctTag(x.now)}</span>${[5, 10, 20].map((n) => `<span><small class="muted">${n}일</small>${pctTag(x.r[n])}</span>`).join('')}</span></li>`)).join('')}</ul>`);

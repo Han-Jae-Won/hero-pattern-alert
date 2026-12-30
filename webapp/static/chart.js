@@ -116,7 +116,7 @@ function currentRankItem() {
 
 function setTitle(n) {
   const cur = currentRankItem();
-  const rk = cur && cur.rank ? `<span class="rk ${cur.rank === 1 ? 'r1' : cur.rank === 2 ? 'r2' : cur.rank === 3 ? 'r3' : 'rn'}">${cur.rank <= 3 ? `${cur.rank}순위` : `${cur.rank}위`}${cur.score != null ? ` <small>${cur.score}점</small>` : ''}</span> ` : '';
+  const rk = cur && cur.rank ? `<span class="rk ${cur.rank === 1 ? 'r1' : cur.rank === 2 ? 'r2' : cur.rank === 3 ? 'r3' : 'rn'}">${cur.rank <= 3 ? `${cur.rank}순위` : `${cur.rank}위`}${cur.score != null ? ` <small>${Math.round(cur.score)}점</small>` : ''}</span> ` : '';
   document.getElementById('title').innerHTML = `${rk}<span class="t-name">${esc(n || code)}</span> <small class="muted">${esc(code)}</small>`;
   document.title = `${cur && cur.rank ? `[${cur.rank}순위] ` : ''}${n || code} 차트`;
 }
@@ -406,12 +406,27 @@ function chartUrl(c, n, sd, fresh = false) {
   return `/api/chart/${encodeURIComponent(c)}?${q}`;
 }
 
+// 주목도·테마·뉴스·재무 한 줄: 목록에서 확인한 것이 있으면 그대로, 없으면 차트와 따로 받음
+async function drawSigs() {
+  const el = document.getElementById('sigs'), my = code, cur = currentRankItem();
+  const show = (sig) => { el.hidden = !sig; el.innerHTML = sig ? sigChips({ code: my, name, sig }, window.innerWidth >= 700) : ''; };
+  const have = Signals.all()[my];
+  const sig = Signals.fresh(have) ? have : cur && cur.sig;
+  if (sig) { show(sig); return; }
+  el.hidden = false;
+  el.innerHTML = '<span class="muted"><span class="spin"></span> 주목도·테마·뉴스·재무 확인 중…</span>';
+  let got = null;
+  try { got = (await Signals.get([{ code: my, name }]))[my]; } catch (_) { /* 아래에서 감춤. 분석 버튼은 그대로 있음 */ }
+  if (my === code) show(got);
+}
+
 async function load(fresh = false) {
   const my = ++seq;
   const el = document.getElementById('sumLine');
   setTitle(name);
   syncMetaControls();
   updateNav();
+  drawSigs();
   el.innerHTML = `<span class="spin"></span> ${fresh ? '최신 시세 불러오는 중…' : '불러오는 중…'}`;
   try {
     const d = await api(chartUrl(code, name, surgeDay, fresh), { timeout: 30000 });

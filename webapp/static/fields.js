@@ -95,6 +95,36 @@ function riskOf(x) {
 // 고른 위험(cap)까지 보여 줄 종목인지
 const riskOk = (x, cap) => Object.keys(RISKS).indexOf(riskOf(x)) <= Object.keys(RISKS).indexOf(cap in RISKS ? cap : 'high');
 
+// ------------------------------------------------------------------ 순위에 넣는 네 가지 (서버 webapp/signals.py 와 같은 식)
+// 추천 점수 = 검색기 점수 60% + 주목도·테마·뉴스·재무 10점씩(sig.add). 확인하지 못했으면 절반인 20
+const baseScore = (x) => (x.base_score != null ? x.base_score : x.score);
+const sigScore = (x, sig) => Math.round((baseScore(x) * 0.6 + (sig ? sig.add : 20)) * 10) / 10;
+function rankBySig(items, sigs) {
+  return items.map((x) => { const sig = sigs[x.code] || x.sig || null; return { ...x, sig, base_score: baseScore(x), score: sigScore(x, sig) }; })
+    .sort((a, b) => b.score - a.score).map((x, k) => ({ ...x, rank: k + 1 }));
+}
+// [열쇠, 이름, 한 마디, 자세한 값, 색(good·mid·low·none)]
+function sigParts(sig) {
+  if (!sig) return [];
+  const { attention: a, theme: t, news: n, finance: f } = sig;
+  const cls = (pt) => (pt == null ? 'none' : pt >= 7 ? 'good' : pt >= 4 ? 'mid' : 'low');
+  const themeCls = !t.known ? 'none' : !t.rank ? 'low' : t.rank <= t.total * 0.2 ? 'good' : t.rank <= t.total * 0.5 ? 'mid' : 'low';
+  return [
+    ['attention', '주목도', { high: '높음', mid: '보통', low: '낮음' }[a.level] || '모름', a.seen ? `${a.met}/${a.seen}` : '', { high: 'good', mid: 'mid', low: 'low' }[a.level] || 'none'],
+    ['theme', '테마', { good: '강함', mid: '보통', low: t.rank ? '약함' : '없음', none: '모름' }[themeCls], t.rank ? `${t.name} ${t.rank}위/${t.total}` : '', themeCls],
+    ['news', '뉴스', n.pt == null ? '모름' : n.bad ? '조심' : n.pt >= 7 ? '많음' : n.recent ? '적음' : '없음', n.recent ? `7일 ${n.recent}건${n.more ? ' 이상' : ''}` : '', n.bad ? 'bad' : cls(n.pt)],
+    ['finance', '재무', f.pt == null ? '모름' : { good: '좋음', mid: '보통', low: '약함' }[cls(f.pt)], f.seen ? `${f.met}/${f.seen}` : '', cls(f.pt)],
+  ];
+}
+// 네 가지를 한 줄로. 누르면 [분석] 창 (analysis.js 가 data-analyze 를 받음)
+function sigChips(x, full) {
+  const l = sigParts(x.sig);
+  if (!l.length) return '';
+  return `<button type="button" class="sigs" data-analyze="${esc(x.code)}" data-name="${esc(x.name || '')}" title="누르면 자세한 분석">` +
+    (x.sig.alert ? `<span class="sg bad">${esc(x.sig.alert)}</span>` : '') +
+    l.map(([, name, word, more, c]) => `<span class="sg ${c}">${name} <b>${word}</b>${full && more ? ` <small>${esc(more)}</small>` : ''}</span>`).join('') + '</button>';
+}
+
 // ------------------------------------------------------------------ 이름 옆 작은 그래프 (최근 종가)
 function sparkSvg(vals) {
   if (!vals || vals.length < 2) return '';
@@ -194,6 +224,6 @@ const riskNote = () => `<p class="risk-note">${RISK_NOTE}</p>`;
 if (typeof module !== 'undefined') {
   module.exports = {
     fmt, esc, nameOf, buyBadge, buySplit3, buySplitText, pickWhen, easyReason, reasonLine,
-    lossPct, riskOf, riskOk, sparkSvg, priceDiff, staleStatus, pickCopyText, patternBrief, inAlertWindow,
+    sigScore, rankBySig, sigParts, sigChips, lossPct, riskOf, riskOk, sparkSvg, priceDiff, staleStatus, pickCopyText, patternBrief, inAlertWindow,
   };
 }

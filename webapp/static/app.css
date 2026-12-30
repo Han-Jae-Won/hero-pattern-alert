@@ -259,7 +259,7 @@ dialog label { margin-bottom: 10px; }
   .chart-page .nav { order: 4; margin-right: auto; gap: 6px; }
   .chart-page .nav button { min-width: 44px; }
   .chart-page .ranges { order: 5; margin-left: auto; }
-  .cards { grid-template-columns: 1fr; }
+  .cards { grid-template-columns: minmax(0, 1fr); }
   .legend { gap: 10px; }
   .legend .keys { display: none; }
   .buy .levels { gap: 4px; }
@@ -598,3 +598,12 @@ label.al-row { flex-direction: row; align-items: center; justify-content: space-
 .tr-month { border-top: 1px solid var(--line); } .tr-month summary { padding: 12px 0; cursor: pointer; font-size: 14px; }
 .trade-pick { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 0 8px; margin-bottom: 12px; } .trade-pick[hidden] { display: none; } .sheet .help-body .trade-pick label { margin: 0; } .trade-pick .trade-cand { grid-column: 1 / -1; } .trade-cand { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; } .trade-cand small { flex-basis: 100%; }
 .memo-text { white-space: pre-line; overflow-wrap: anywhere; font-size: 14px; }
+
+/* 순위에 넣는 네 가지: 주목도·테마·뉴스·재무 한 줄 */
+.sigs { display: flex; flex-wrap: wrap; gap: 4px 6px; width: 100%; margin-top: 8px; padding: 0; background: none; border: 0; text-align: left; cursor: pointer; }
+.sg { font-size: 12px; padding: 2px 8px; border-radius: 6px; background: var(--chip); color: var(--text2); }
+.sg b { font-weight: 600; } .sg small { font-size: 11px; opacity: .85; }
+.sg.good b { color: var(--c-green); } .sg.mid b { color: var(--c-yellow); } .sg.bad, .sg.bad b { color: var(--c-orange); } .sg.none b, .sg.low b { color: var(--muted); }
+.sig-note { margin-bottom: 6px; font-size: 13px; color: var(--text2); word-break: keep-all; }
+.sig-bar { padding: 6px 12px; border-bottom: 1px solid var(--line); font-size: 12px; }
+.sig-bar .sigs { margin: 0; }
