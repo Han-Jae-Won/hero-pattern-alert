@@ -110,6 +110,9 @@ const Stars = {
 const Memos = {
   all() { try { return JSON.parse(localStorage.getItem('pb.memos') || '{}') || {}; } catch (_) { return {}; } },
   get(code) { return this.all()[code] || ''; },
+  // 종목과 상관없는 메모는 종목코드 대신 note-… 로 적음
+  isNote(key) { return key.startsWith('note-'); },
+  newNote() { return 'note-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6).padEnd(4, '0'); },
   set(code, text) {
     const m = this.all();
     const t = (text || '').trim();

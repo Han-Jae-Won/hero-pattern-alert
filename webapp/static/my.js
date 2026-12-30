@@ -1,4 +1,4 @@
-// 기록 화면: 찜한 종목(stars.js) · 추천 성적표와 지난 추천(서버가 매일 채움) · 가상 매매 · 매매 일지(내가 적음)
+// 기록 화면: 찜한 종목(stars.js) · 메모(memo.js) · 추천 성적표와 지난 추천(서버가 매일 채움) · 가상 매매 · 매매 일지(내가 적음)
 const recEl = document.getElementById('record');
 const jrEl = document.getElementById('journal');
 const ppEl = document.getElementById('paper');
@@ -10,12 +10,14 @@ function showTab(t) {
   jrEl.hidden = t !== 'journal';
   ppEl.hidden = t !== 'paper';
   StarView.el.hidden = t !== 'stars';
+  MemoView.el.hidden = t !== 'memo';
   history.replaceState(null, '', '#' + t);
   if (t === 'record' && !rec) loadRecord();
   if (t === 'stars') StarView.open();
+  if (t === 'memo') MemoView.draw();
   if (t === 'journal' || t === 'paper') { drawMine(); loadPrices(); }
 }
-function drawMine() { if (!jrEl.hidden) drawJournal(); if (!ppEl.hidden) drawPaper(); if (!StarView.el.hidden) StarView.draw(); }
+function drawMine() { if (!jrEl.hidden) drawJournal(); if (!ppEl.hidden) drawPaper(); if (!StarView.el.hidden) StarView.draw(); if (!MemoView.el.hidden) MemoView.draw(); }
 document.querySelector('.modes').addEventListener('click', (e) => { const b = e.target.closest('[data-tab]'); if (b) showTab(b.dataset.tab); });
 
 function goChart(x) {
@@ -191,7 +193,7 @@ ppEl.addEventListener('click', (e) => {
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-empty]');
   if (!b) return;
-  if (b.dataset.empty === 'record') showTab('record'); else if (b.dataset.empty === 'log') Journal.edit(null, {}); else location.replace('index.html#find');
+  if (b.dataset.empty === 'record') showTab('record'); else if (b.dataset.empty === 'log') Journal.edit(null, {}); else if (b.dataset.empty === 'memo') MemoBox.open('', '', drawMine); else location.replace('index.html#find');
 });
 jrEl.addEventListener('click', (e) => {
   const b = e.target.closest('[data-do]');
@@ -201,8 +203,8 @@ jrEl.addEventListener('click', (e) => {
   else Journal.edit(id, { selling: b.dataset.do === 'sell' });
 });
 Journal.onChange = drawMine;
-Sync.onChange = () => StarView.refresh();
-showTab(['stars', 'journal', 'paper', 'record'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'stars');
+Sync.onChange = () => { StarView.refresh(); drawMine(); };
+showTab(['stars', 'journal', 'memo', 'paper', 'record'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'stars');
 Sync.run().catch(() => {});
 window.addEventListener('pageshow', (e) => { if (e.persisted) { drawMine(); StarView.refresh(); } });
 Journal.sync().then(() => { if (!jrEl.hidden || !ppEl.hidden) loadPrices(); }).catch(() => {});

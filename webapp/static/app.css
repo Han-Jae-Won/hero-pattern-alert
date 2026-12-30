@@ -194,7 +194,7 @@ dialog label { margin-bottom: 10px; }
 .ranges button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
 .chart-page .info { padding: 8px 12px; align-items: center; }
 .memo-bar { display: flex; gap: 8px; align-items: center; padding: 6px 12px 8px; border-top: 1px solid var(--line); }
-.memo-bar input { flex: 1; padding: 6px 10px; font-size: 13px; }
+.memo-bar textarea { flex: 1; padding: 6px 10px; font-size: 13px; resize: none; field-sizing: content; max-height: 110px; }
 .chart-wrap { flex: 1; min-height: 0; position: relative; }
 .chart { position: absolute; inset: 0; }
 .ohlc-bar { display: flex; align-items: center; gap: 8px; padding: 5px 12px; border-bottom: 1px solid var(--line); }
@@ -239,7 +239,7 @@ dialog label { margin-bottom: 10px; }
 /* 휴대폰: 누르기 쉽게 (손가락 크기 40px 이상), 글자 16px 이상이라 입력할 때 화면이 확대되지 않음 */
 @media (pointer: coarse) {
   input:not([type=checkbox]), select { font-size: 16px; min-height: 40px; }
-  .memo-bar input { font-size: 15px; min-height: 36px; }
+  .memo-bar textarea { font-size: 15px; min-height: 36px; }
   .primary, .ghost { min-height: 42px; }
   .small { min-height: 32px; }
   .nav button, .ranges button { min-height: 34px; min-width: 34px; }
@@ -550,7 +550,8 @@ label.al-row { flex-direction: row; align-items: center; justify-content: space-
 .cmp-t td, .cmp-t th { text-align: left; vertical-align: top; word-break: keep-all; overflow-wrap: anywhere; }
 .cmp-t .bstat { display: inline-block; }
 .cmp-t .win { font-weight: 700; } .cmp-t .win::after { content: " ✓"; color: var(--c-green); }
-@media (min-width: 700px) { .modes.four { grid-template-columns: repeat(4, 1fr); } }
+.modes.five { grid-template-columns: repeat(6, 1fr); } .modes.five button { grid-column: span 2; padding: 6px 2px; font-size: 14px; } .modes.five button:nth-child(n+4) { grid-column: span 3; }
+@media (min-width: 700px) { .modes.five { grid-template-columns: repeat(5, 1fr); } .modes.five button:nth-child(n) { grid-column: auto; } }
 .rec-now { font-weight: 700; } #past { scroll-margin-top: 60px; }
 .rec-sec .bt-list li button { margin-top: 6px; }
 .sw.pick { background: #3b82f6; border-radius: 50%; }
@@ -595,4 +596,5 @@ label.al-row { flex-direction: row; align-items: center; justify-content: space-
 .trades .star-top { align-items: center; gap: 8px; } .star-top > b { min-width: 0; margin-right: auto; overflow-wrap: anywhere; }
 .log-new { width: 100%; min-height: 46px; margin-bottom: 10px; }
 .tr-month { border-top: 1px solid var(--line); } .tr-month summary { padding: 12px 0; cursor: pointer; font-size: 14px; }
-.trade-pick { margin-bottom: 12px; } .trade-cand { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; } .trade-cand small { flex-basis: 100%; }
+.trade-pick { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 0 8px; margin-bottom: 12px; } .trade-pick[hidden] { display: none; } .sheet .help-body .trade-pick label { margin: 0; } .trade-pick .trade-cand { grid-column: 1 / -1; } .trade-cand { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; } .trade-cand small { flex-basis: 100%; }
+.memo-text { white-space: pre-line; overflow-wrap: anywhere; font-size: 14px; }

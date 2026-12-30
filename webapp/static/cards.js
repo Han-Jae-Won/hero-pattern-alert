@@ -387,12 +387,7 @@ results.addEventListener('click', (e) => {
     e.stopPropagation();
     const x = shown[+mb.dataset.memoBtn];
     if (!x) return;
-    const prev = Memos.get(x.code);
-    const next = prompt(`${nameOf(x)} 짧은 메모 (비우면 삭제)`, prev);
-    if (next === null) return;
-    Memos.set(x.code, next);
-    render();
-    toast(next.trim() ? '메모를 저장했습니다' : '메모를 지웠습니다', 1500);
+    MemoBox.open(x.code, x.name, render);
     return;
   }
   const cb = e.target.closest('button[data-split]');
