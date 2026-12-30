@@ -386,7 +386,8 @@ dialog.help[open] { display: flex; flex-direction: column; }
 .help-body details { border-bottom: 1px solid var(--line); }
 .help-body summary { padding: 11px 0; color: var(--text); font-weight: 600; }
 .help-body b.up { color: var(--up); } .help-body b.down { color: var(--down); } .help-body b.surge { color: var(--c-amber); }
-.help.one .help-tabs { display: none; }
+.help.one .help-tabs, .help.one .help-find { display: none; }
+.help-find { padding: 0 16px 10px; } .help-find input { width: 100%; font-size: 16px; }
 .help-pic { display: block; width: 100%; max-width: 440px; margin: 4px auto 8px; background: var(--bg); border-radius: 10px; }
 .help-pic .p-zone { fill: rgba(34,197,94,.22); }
 .help-pic line { stroke-width: 1; } .help-pic .p-buy { stroke: #22c55e; }
@@ -524,6 +525,8 @@ a.primary { display: inline-block; margin-top: 12px; text-decoration: none; }
 .spark.down polyline { stroke: var(--down); } .spark.down circle { fill: var(--down); }
 .t3-h { align-items: center; } .t3-h .spark { margin-right: auto; }
 .term { text-decoration: underline dotted; text-underline-offset: 3px; text-decoration-color: var(--line3); cursor: pointer; padding: 5px 0; }
+.alerts .bstat { white-space: nowrap; flex: none; }
+.bstat[data-help], .new-badge[data-help] { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
 .term:hover { text-decoration-color: currentColor; }
 .risk { font-size: 12px; color: var(--muted); cursor: pointer; } .risk.high { color: var(--c-orange); } .risk.low { color: var(--c-teal); }
 .risk-note { margin: 12px 2px 4px; font-size: 12px; color: var(--muted); word-break: keep-all; }
@@ -553,7 +556,7 @@ label.al-row { flex-direction: row; align-items: center; justify-content: space-
 .cmp-bar { position: sticky; top: calc(97px + env(safe-area-inset-top)); z-index: 4; display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; padding: 8px 12px;
   background: var(--panel); border: 1px solid var(--accent); border-radius: 10px; font-size: 13px; }
 .cmp-bar button { flex: none; }
-.comparing .term, .comparing .risk { pointer-events: none; }
+.comparing .term, .comparing .risk, .comparing .card [data-help] { pointer-events: none; }
 .card.cmp-on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .cmp-t { table-layout: fixed; white-space: normal; } .cmp-t th:first-child { width: 27%; } .cmp-t tr:first-child th { font-size: 14px; font-weight: 700; color: var(--text); }
 .cmp-t td, .cmp-t th { text-align: left; vertical-align: top; word-break: keep-all; overflow-wrap: anywhere; }

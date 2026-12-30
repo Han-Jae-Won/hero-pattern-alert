@@ -13,7 +13,7 @@ function showView(v) {
     if (a.dataset.view === v) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   });
   history.replaceState(null, '', '#' + v);
-  document.getElementById('btnHelp').dataset.help = { today: 'start', find: 'find', check: 'where' }[v];
+  document.getElementById('btnHelp').dataset.help = { today: 'start', find: 'find', check: 'check' }[v];
 }
 showView(view);
 document.addEventListener('click', (e) => {

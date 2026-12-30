@@ -136,7 +136,7 @@ function render() {
   const newTxt = fr ? ` · <span title="${esc(fr.prevDay)} 조회와 비교">새로 <b>${fr.codes.size}</b></span>` : '';
   const st = staleStatus(r);
   const checkedBar = st ? `<div class="checked-bar${st.stale ? ' stale' : ''}">` +
-    `<span>${st.stale ? '⚠️ 오래된 정보 · ' : '🕒 '}가격 마지막 확인 <b>${esc(st.atText)}</b>${st.ageText ? ` <small>(${esc(st.ageText)})</small>` : ''}</span>` +
+    `<span>${st.stale ? '⚠️ <span class="term" role="button" tabindex="0" data-help="stale">오래된 정보</span> · ' : '🕒 '}가격 마지막 확인 <b>${esc(st.atText)}</b>${st.ageText ? ` <small>(${esc(st.ageText)})</small>` : ''}</span>` +
     (st.stale ? `<button type="button" class="ghost small" data-act="again">↻ 최신 가격 확인</button>` : '') +
     `</div>` : '';
   showStatus(checkedBar + Signals.note(r) +
@@ -145,7 +145,7 @@ function render() {
     (how ? ` <span class="muted">(${how})</span>` : '') +
     ` <span class="status-acts">${detail ? '<button type="button" class="ghost small" data-act="cond">조건 바꾸기</button>' : ''}` +
     `<button type="button" class="ghost small" data-act="again">↻ 다시 조회</button></span>` +
-    (r.provisional ? `<div class="provisional"><b>장중 잠정</b> 오늘 거래량이 아직 다 쌓이지 않아, 장이 끝나면 빠지는 종목이 있을 수 있어요.` +
+    (r.provisional ? `<div class="provisional"><b class="term" role="button" tabindex="0" data-help="provisional">장중 잠정</b> 오늘 거래량이 아직 다 쌓이지 않아, 장이 끝나면 빠지는 종목이 있을 수 있어요.` +
       ` <button type="button" class="ghost small" data-act="prev">직전 거래일 마감으로 보기</button></div>` : ''));
   renderDaily();
   tools.hidden = !r.items.length;
@@ -219,7 +219,7 @@ function render() {
         <span class="top-l">
           ${rankBadge(x)}
           <span class="name">${esc(nameOf(x))}</span>
-          ${!isSeen ? '<span class="new-badge fresh-badge">새 추천</span>' : ''}
+          ${!isSeen ? '<span class="new-badge fresh-badge" data-help="new_pick">새 추천</span>' : ''}
         </span>
         <span class="top-r toss-px">
           <span class="close">${fmt.won(x.close)}원</span>

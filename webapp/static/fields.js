@@ -24,10 +24,10 @@ function krxTick(price) {
 // 지금 가격이 매수가의 어디쯤인지 색깔 표시
 function buyBadge(b) {
   if (!b) return '';
-  if (b.state === 'zone') return `<span class="bstat zone">매수 구간 · 1차 ${fmt.won(b.buy1)}</span>`;
-  if (b.state === 'wait') return `<span class="bstat wait">기다리기 · ${b.gap_b1 != null ? `${b.gap_b1}% 더 내려오면 ` : ''}1차 ${fmt.won(b.buy1)}</span>`;
-  if (b.state === 'deep') return `<span class="bstat deep">주의 · 3차 아래 · 손절 ${fmt.won(b.stop)}</span>`;
-  return `<span class="bstat broken">근거 깨짐 · 손절 ${fmt.won(b.stop)}</span>`;
+  if (b.state === 'zone') return `<span class="bstat zone" data-help="st_zone">매수 구간 · 1차 ${fmt.won(b.buy1)}</span>`;
+  if (b.state === 'wait') return `<span class="bstat wait" data-help="st_wait">기다리기 · ${b.gap_b1 != null ? `${b.gap_b1}% 더 내려오면 ` : ''}1차 ${fmt.won(b.buy1)}</span>`;
+  if (b.state === 'deep') return `<span class="bstat deep" data-help="st_deep">주의 · 3차 아래 · 손절 ${fmt.won(b.stop)}</span>`;
+  return `<span class="bstat broken" data-help="st_broken">근거 깨짐 · 손절 ${fmt.won(b.stop)}</span>`;
 }
 
 // 3분할 매수가: [1차 = buy1, 2차 = 가운데(호가 단위로 내림), 3차 = buy2]. 화면·복사 모두 이 값을 씀
