@@ -600,3 +600,4 @@ label.al-row { flex-direction: row; align-items: center; justify-content: space-
 .memo-text { white-space: pre-line; overflow-wrap: anywhere; font-size: 14px; }
 .toast.act { pointer-events: auto; } .toast button { margin-left: 12px; padding: 6px 4px; background: none; border: 0; color: var(--c-blue); font: inherit; font-weight: 700; cursor: pointer; }
 .toast.act:not(.show) { pointer-events: none; }
+.star-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; } .star-head h2 { margin: 0; }
