@@ -243,7 +243,8 @@ document.addEventListener('click', (e) => {
 });
 
 let _toastTimer = null;
-function toast(msg, ms = 2000) {
+// act: {label, run} 을 주면 글 옆에 단추를 붙임 (되돌리기 등)
+function toast(msg, ms = 2000, act = null) {
   let el = document.getElementById('pbToast');
   if (!el) {
     el = document.createElement('div');
@@ -252,6 +253,14 @@ function toast(msg, ms = 2000) {
     document.body.appendChild(el);
   }
   el.textContent = msg;
+  el.classList.toggle('act', !!act);
+  if (act) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = act.label;
+    b.onclick = () => { el.classList.remove('show'); act.run(); };
+    el.append(b);
+  }
   el.classList.add('show');
   clearTimeout(_toastTimer);
   _toastTimer = setTimeout(() => el.classList.remove('show'), ms);

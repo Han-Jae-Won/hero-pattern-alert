@@ -607,3 +607,6 @@ label.al-row { flex-direction: row; align-items: center; justify-content: space-
 .tr-month { border-top: 1px solid var(--line); } .tr-month summary { padding: 12px 0; cursor: pointer; font-size: 14px; }
 .trade-pick { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 0 8px; margin-bottom: 12px; } .trade-pick[hidden] { display: none; } .sheet .help-body .trade-pick label { margin: 0; } .trade-pick .trade-cand { grid-column: 1 / -1; } .trade-cand { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; } .trade-cand small { flex-basis: 100%; }
 .memo-text { white-space: pre-line; overflow-wrap: anywhere; font-size: 14px; }
+.toast.act { pointer-events: auto; } .toast button { margin-left: 12px; padding: 6px 4px; background: none; border: 0; color: var(--c-blue); font: inherit; font-weight: 700; cursor: pointer; }
+.toast.act:not(.show) { pointer-events: none; }
+.star-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; } .star-head h2 { margin: 0; }
