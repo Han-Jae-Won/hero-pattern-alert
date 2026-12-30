@@ -30,6 +30,21 @@ test('추천 이유는 쉬운 말로, 매수 구간은 다른 이유가 없을 �
   assert.equal(F.reasonLine({}, true), '');
 });
 
+test('네 가지를 넣은 순위: 확인하지 못한 종목은 절반(20점), 두 번 넣어도 같음', () => {
+  const sig = (add) => ({ add });
+  const once = F.rankBySig([{ code: 'a', score: 90, rank: 1 }, { code: 'b', score: 80, rank: 2 }, { code: 'c', score: 70, rank: 3 }], { a: sig(5), b: sig(35) });
+  assert.deepEqual(once.map((x) => [x.code, x.score, x.rank]), [['b', 83, 1], ['c', 62, 2], ['a', 59, 3]]);
+  assert.deepEqual(F.rankBySig(once, {}).map((x) => x.score), [83, 62, 59]);
+});
+
+test('네 가지 표시: 모르는 것과 조심할 뉴스를 구분', () => {
+  const sig = { alert: '', attention: { level: 'high', met: 5, seen: 6 }, theme: { known: true, rank: 3, total: 100, name: '<반도체>' },
+    news: { pt: 0, recent: 9, bad: '횡령' }, finance: { pt: null, met: 0, seen: 0 } };
+  assert.deepEqual(F.sigParts(sig).map((p) => [p[1], p[2], p[4]]), [['주목도', '높음', 'good'], ['테마', '강함', 'good'], ['뉴스', '조심', 'bad'], ['재무', '모름', 'none']]);
+  assert.match(F.sigChips({ code: '000001', sig }, true), /&lt;반도체&gt; 3위\/100/);
+  assert.equal(F.sigChips({ code: '000001' }), '');
+});
+
 test('위험 정도: 손절가까지 5%·10% 에서 나뉨', () => {
   assert.equal(F.riskOf(stock(10000, 9500)), 'low');
   assert.equal(F.riskOf(stock(10000, 9400)), 'mid');

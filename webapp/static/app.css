@@ -259,7 +259,7 @@ dialog label { margin-bottom: 10px; }
   .chart-page .nav { order: 4; margin-right: auto; gap: 6px; }
   .chart-page .nav button { min-width: 44px; }
   .chart-page .ranges { order: 5; margin-left: auto; }
-  .cards { grid-template-columns: 1fr; }
+  .cards { grid-template-columns: minmax(0, 1fr); }
   .legend { gap: 10px; }
   .legend .keys { display: none; }
   .buy .levels { gap: 4px; }
@@ -506,6 +506,15 @@ a.primary { display: inline-block; margin-top: 12px; text-decoration: none; }
 .go-title { margin: 16px 2px 8px; font-size: 15px; }
 #goModes button { color: var(--text); min-height: 60px; justify-content: center; }
 .go-n { font-size: 12px; font-weight: 600; color: var(--c-blue); }
+
+/* 순위에 넣는 네 가지: 주목도·테마·뉴스·재무 한 줄 */
+.sigs { display: flex; flex-wrap: wrap; gap: 4px 6px; width: 100%; margin-top: 8px; padding: 0; background: none; border: 0; text-align: left; cursor: pointer; }
+.sg { font-size: 12px; padding: 2px 8px; border-radius: 6px; background: var(--chip); color: var(--text2); }
+.sg b { font-weight: 600; } .sg small { font-size: 11px; opacity: .85; }
+.sg.good b { color: var(--c-green); } .sg.mid b { color: var(--c-yellow); } .sg.bad, .sg.bad b { color: var(--c-orange); } .sg.none b, .sg.low b { color: var(--muted); }
+.sig-note { margin-bottom: 6px; font-size: 13px; color: var(--text2); word-break: keep-all; }
+.sig-bar { padding: 6px 12px; border-bottom: 1px solid var(--line); font-size: 12px; }
+.sig-bar .sigs { margin: 0; }
 
 /* 추천한 때와 이유 한 줄 · 작은 그래프 · 어려운 말 · 위험 · 주의 문구 */
 .pick-line { display: block; margin-top: 4px; font-size: 13px; line-height: 1.6; color: var(--text2); word-break: keep-all; }

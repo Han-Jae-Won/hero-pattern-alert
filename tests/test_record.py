@@ -3,9 +3,9 @@ import datetime as dt
 
 import pytest
 from fastapi.testclient import TestClient
-from test_webapp import ANALYSIS, INDEX, PB_CLOSE, Clock, bar, fill, market, server, store  # noqa: F401
+from test_webapp import INDEX, PB_CLOSE, SIG, Clock, bar, fill, market, server, store  # noqa: F401
 
-from webapp import analyze, core, daily, naver
+from webapp import core, daily, naver, signals
 from webapp import market as mkt
 from webapp.picks import ma5, pullback, record, top3
 
@@ -131,18 +131,15 @@ def test_top3(monkeypatch):
     found = {"day": "2026-12-22", "pb": {"items": [cand("1", 90), cand("2", 99, "wait", 5.0), cand("3", 70, "wait", 1.5), cand("4", 95, "broken"), cand("6", 60)]},
              "ma5": {"items": [cand("3", 80), cand("5", 88)]}}
     assert [(x["code"], x["mode"], len(x["modes"])) for x in top3.candidates(found)] == \
-        [("1", "pb", 1), ("5", "ma5", 1), ("3", "ma5", 2), ("6", "pb", 1)]
+        [("1", "pb", 1), ("3", "ma5", 2), ("5", "ma5", 1), ("6", "pb", 1)]
     monkeypatch.setattr(mkt, "load", lambda cfg: {"KOSPI": [{"time": f"{k:03d}", "close": 200 - k} for k in range(80)]})
 
-    def run(code, cfg, name="", headers=None):
-        if code == "6":
-            raise RuntimeError("끊김")
-        return {**ANALYSIS, "alert": "투자경고" if code == "1" else ""}
-    monkeypatch.setattr(analyze, "run", run)
+    monkeypatch.setattr(signals, "load", lambda items, cfg, headers=None: {
+        x["code"]: {**SIG, "alert": "투자경고" if x["code"] == "1" else ""} for x in items if x["code"] != "6"})
     r = top3.build({}, found)
     assert [x["code"] for x in r["items"]] == ["3", "5", "6"] and [x["rank"] for x in r["items"]] == [1, 2, 3]
     x = r["items"][0]
-    assert x["score"] == 73.0 and "두 검색기" in x["why"]
+    assert x["score"] == 78.0 and "테마·트렌드, 뉴스 점수가 높아요" in x["why"] and "두 검색기" in x["why"]
     assert x["caution"].startswith("코스피 지수가 내리는") and "확인하지 못했어요" in r["items"][2]["caution"]
 
 

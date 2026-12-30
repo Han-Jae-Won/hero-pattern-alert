@@ -303,11 +303,28 @@ def remember_result(key, res: dict) -> None:
     _RESULTS[key] = (time.time(), res)
 
 
+# ------------------------------------------------------------------ 네이버 요청
+_HTTP: list = []
+
+
+def http_get(url: str, timeout: float = 15) -> bytes:
+    """네이버 자료 받기. 연결을 이어서 다시 쓴다: 종목 수십 개를 한꺼번에 볼 때 요청마다 새로 연결하면 몇 배 느리고 중간에 끊긴다."""
+    if not _HTTP:
+        import requests
+        s = requests.Session()
+        s.headers["User-Agent"] = stock_db.UA
+        s.mount("https://", requests.adapters.HTTPAdapter(pool_maxsize=16, max_retries=1))
+        _HTTP.append(s)
+    r = _HTTP[0].get(url, timeout=timeout)
+    r.raise_for_status()
+    return r.content
+
+
 # ------------------------------------------------------------------ 종목 일봉
 def _naver_daily(code: str, count: int) -> list[dict]:
     """네이버 증권 차트 자료 (일봉, 수정주가). 키 필요 없음."""
     url = f"https://fchart.stock.naver.com/sise.nhn?symbol={code}&timeframe=day&count={count}&requestType=0"
-    xml = stock_db._get(url).decode("euc-kr", "replace")
+    xml = http_get(url).decode("euc-kr", "replace")
     out = []
     for d in re.findall(r'<item data="([^"]+)"', xml):
         p = d.split("|")

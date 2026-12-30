@@ -9,7 +9,7 @@ from __future__ import annotations
 import datetime as dt
 import logging
 
-from webapp import alerts, core, naver, store
+from webapp import alerts, core, naver, signals, store
 from webapp.picks import ma5, pullback, record, top3
 
 
@@ -66,6 +66,15 @@ def _run(cfg: dict | None, headers=None) -> dict:
                 naver.index(headers, refresh=True)   # [분석] 에 쓰는 테마별 종목 표
             except Exception as e:
                 logging.warning("테마 표 만들기 실패: %s", e)
+        try:                                         # 주목도·테마·뉴스·재무를 넣은 순위. 못 받으면 검색기 점수 순서 그대로
+            each = [doc[k]["items"][:signals.MAX] for k in fixed]
+            sigs = {}
+            for items in each:
+                sigs.update(signals.load(items, cfg, headers))
+            for k in fixed:
+                doc[k] = signals.attach(doc[k], sigs)
+        except Exception as e:
+            logging.warning("순위에 넣을 자료 실패: %s", e)
         if fixed:
             # 새로 성공한 조회가 있으면 보냄. 앞 글을 모두 받았으면 빠졌던 검색기만 (같은 종목을 두 번 알리지 않게)
             had = [n for n, _ in alerts.channels(cfg)]

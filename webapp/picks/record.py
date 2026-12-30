@@ -46,7 +46,7 @@ def add_day(doc: dict, daily: dict, idx: dict[str, list[dict]]) -> int:
             s = market.state(idx.get(x["market"], []), day)
             doc["items"].append({
                 "k": k, "day": day, "code": x["code"], "name": x["name"], "market": x["market"], "rank": x["rank"],
-                "score": x["score"], "close": x["close"], "since": since, "surge_day": x.get("surge_day") or "",
+                "score": x["score"], "base": x.get("base_score"), "add": (x.get("sig") or {}).get("add"), "close": x["close"], "since": since, "surge_day": x.get("surge_day") or "",
                 "mode": x.get("mode") or k, "mk": s and s["state"],
                 "buy": {f: b[f] for f in ("buy1", "buy2", "stop", "target", "state")}, "bars": [], "r": {}, "m": {}, "res": None})
             n += 1
@@ -182,9 +182,14 @@ def stat(items: list[dict]) -> dict:
 
 def groups(items: list[dict]) -> list[dict]:
     """조건별로 나눈 성적: 추천 점수, 추천할 때 가격 위치, 시장 흐름."""
-    ranked = sorted(items, key=lambda e: -e["score"])
-    half = (len(ranked) + 1) // 2
-    out = [("점수", [("점수 높은 절반", ranked[:half]), ("점수 낮은 절반", ranked[half:])]),
+    def halves(l, key, name):
+        ranked = sorted(l, key=lambda e: -key(e))
+        half = (len(ranked) + 1) // 2
+        return [(f"{name} 높은 절반", ranked[:half]), (f"{name} 낮은 절반", ranked[half:])]
+    # 네 가지(add)를 넣기 전에 적은 추천도 있어서, 검색기 점수(base)와 네 가지 점수를 따로 비교
+    base = lambda e: e["score"] if e.get("base") is None else e["base"]  # noqa: E731
+    out = [("점수", halves(items, base, "점수")),
+           ("주목도·테마·뉴스·재무", halves([e for e in items if e.get("add") is not None], lambda e: e["add"], "합친 점수")),
            ("추천할 때 위치", [("매수 구간", [e for e in items if e["buy"]["state"] == "zone"]),
                          ("기다리기", [e for e in items if e["buy"]["state"] == "wait"]),
                          ("주의 (3차 아래)", [e for e in items if e["buy"]["state"] == "deep"])]),

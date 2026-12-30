@@ -5,8 +5,7 @@ import json
 import pytest
 from test_webapp import Clock  # noqa: F401  (WEBAPP_TOKEN 도 여기서 정해짐)
 
-import stock_db
-from webapp import analyze, core, naver, server, store
+from webapp import analyze, core, naver, server, signals, store
 
 
 def theme(no, name, rank, pct):
@@ -49,7 +48,7 @@ def web(monkeypatch, tmp_path):
                     raise pages[k]
                 return json.dumps(pages[k]).encode()
         raise AssertionError(url)
-    monkeypatch.setattr(stock_db, "_get", get)
+    monkeypatch.setattr(core, "http_get", get)
     monkeypatch.setattr(store, "DIR", tmp_path / "store")
     monkeypatch.setattr(core.dt, "datetime", Clock)
     monkeypatch.setattr(Clock, "at", dt.datetime(2026, 12, 24, 10, 0, tzinfo=core.KST))
@@ -111,6 +110,36 @@ def test_index_is_kept_and_refreshed(web, monkeypatch):
     assert naver.index(refresh=True)["codes"]                                # 못 만들면 있던 것
     monkeypatch.setattr(naver, "build_index", lambda: {"at": first + 1, "codes": {}})
     assert naver.index(refresh=True)["at"] == first + 1
+
+
+def test_signals(web, monkeypatch):
+    """순위에 넣는 네 가지: 뉴스·테마는 주목도에서 두 번 세지 않고, 못 받은 항목은 절반."""
+    signals._CACHE.clear()
+    signals._FIN.clear()
+    s = signals.load([{"code": "000001", "name": "가짜전자"}, {"code": "../x"}], {})["000001"]
+    assert s["attention"] == {"pt": 10.0, "level": "high", "met": 5, "seen": 6}         # 검색·거래대금·수급·최고가 넷 다 맞음
+    assert (s["theme"]["pt"], s["theme"]["rank"], s["theme"]["trend"]) == (7, 1, "up")      # 테마 둘 중 1위 = 상위 절반 3 + 상승 4
+    assert (s["news"]["pt"], s["news"]["recent"], s["alert"]) == (10, 6, "투자주의")
+    assert (s["finance"]["met"], s["finance"]["seen"]) == (3, 4) and s["finance"]["bad"] == ["부채비율"]
+    assert s["add"] == 34.5
+    signals._CACHE.clear()
+    signals._FIN.clear()
+    web["detail/news"] = web["finance/annual"] = OSError("막힘")
+    s = signals.load([{"code": "000001", "name": "가짜전자"}], {})["000001"]
+    assert s["news"]["pt"] is None and s["finance"]["pt"] is None and s["add"] == 27 and not signals._CACHE
+
+
+def test_bad_news_title():
+    assert signals.bad_title(["가짜전자 신제품", "가짜전자 대표 횡령 혐의"]) == "가짜전자 대표 횡령 혐의"
+    assert signals.bad_title(["가짜전자 유상증자 철회", "가짜전자 상장폐지 우려 해소"]) == ""
+
+
+def test_attach_reranks_without_touching_original():
+    res = {"day": "d", "items": [{"code": "1", "score": 90, "rank": 1}, {"code": "2", "score": 80, "rank": 2}, {"code": "3", "score": 70, "rank": 3}]}
+    out = signals.attach(res, {"1": {"add": 5}, "2": {"add": 35}})
+    assert [(x["code"], x["score"], x["base_score"], x["rank"]) for x in out["items"]] == [("2", 83.0, 80, 1), ("3", 62.0, 70, 2), ("1", 59.0, 90, 3)]
+    assert res["items"][0]["score"] == 90 and [x["score"] for x in signals.attach(out, {"1": {"add": 5}, "2": {"add": 35}})["items"]] == [83.0, 62.0, 59.0]
+    assert signals.attach(res, {}) is res
 
 
 def test_bad_code_and_route():
