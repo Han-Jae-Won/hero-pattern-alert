@@ -196,6 +196,14 @@ def guard_login() -> None:
     wrapper.__wrapped__ = login
     auth.login_krx = wrapper
 
+    build = auth.build_krx_session         # 로그인하기 전에 로그인 화면부터 두 번 여는 함수. 쉬는 동안은 이것도 건너뜀
+
+    def session_or_none(*args, **kw):
+        if _LOGIN["why"] and time.time() - _LOGIN["at"] < LOGIN_WAIT:
+            return None
+        return build(*args, **kw)
+    auth.build_krx_session = session_or_none
+
 
 def clear_cache() -> int:
     n = 0

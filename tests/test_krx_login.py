@@ -19,7 +19,7 @@ URL = "https://data.krx.co.kr/login"
 @pytest.fixture
 def krx(monkeypatch):
     """body: 로그인 주소가 돌려줄 글, calls: 로그인한 횟수"""
-    state = types.SimpleNamespace(body="", calls=0)
+    state = types.SimpleNamespace(body="", calls=0, opened=0)
 
     class Adapter(requests.adapters.BaseAdapter):
         def send(self, request, **kw):
@@ -37,6 +37,11 @@ def krx(monkeypatch):
 
     auth = types.ModuleType("pykrx.website.comm.auth")
     auth.LOGIN_URL, auth.login_krx = URL, login_krx
+
+    def build_krx_session(login_id="id", login_pw="pw"):
+        state.opened += 1                                    # 로그인 화면 열기
+        return "세션" if auth.login_krx(login_id, login_pw, requests.Session()) else None
+    auth.build_krx_session = build_krx_session
     comm = types.ModuleType("pykrx.website.comm")
     comm.auth = auth
     for name, mod in (("pykrx", types.ModuleType("pykrx")), ("pykrx.website", types.ModuleType("pykrx.website")),
@@ -45,6 +50,7 @@ def krx(monkeypatch):
     monkeypatch.setattr(core, "_LOGIN", {"at": 0.0, "why": ""})
     core.guard_login()
     state.login = lambda: auth.login_krx("id", "pw", requests.Session())
+    state.build = lambda: auth.build_krx_session("id", "pw")
     return state
 
 
@@ -65,3 +71,12 @@ def test_login_again_after_wait(krx):
     krx.body = json.dumps({"_error_code": "CD001"})
     assert krx.login() is True and krx.login() is True
     assert krx.calls == 3 and not core._LOGIN["why"]
+
+
+def test_login_page_is_not_opened_while_waiting(krx):
+    krx.body = json.dumps({"_error_code": "CD005"})
+    assert [krx.build() for _ in range(5)] == [None] * 5
+    assert krx.opened == krx.calls == 1
+    core._LOGIN["at"] -= core.LOGIN_WAIT + 1
+    krx.body = json.dumps({"_error_code": "CD001"})
+    assert krx.build() == "세션"
