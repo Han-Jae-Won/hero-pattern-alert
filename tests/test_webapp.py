@@ -174,6 +174,12 @@ def test_merge_latest_wins_and_keeps_deletes():
         assert {c: v["text"] for c, v in m["memos"].items()} == {"000001": "새"}
 
 
+def test_memo_without_stock_is_kept():
+    memos = {"note-abc123xy": {"t": 5, "text": "생각"}, "note-!": {"t": 5, "text": "나쁨"}}
+    out = store.merge(None, {"memos": memos, "stars": {"note-abc123xy": {"t": 5, "on": True}}})
+    assert out == {"stars": {}, "memos": {"note-abc123xy": {"t": 5, "text": "생각"}}}
+
+
 def test_star_alert_window_is_kept():
     star = {"t": 10, "on": True, "name": "가", "alertFrom": "09:00", "alertTo": "나쁨"}
     out = store.merge(None, {"stars": {"000001": star}})["stars"]["000001"]

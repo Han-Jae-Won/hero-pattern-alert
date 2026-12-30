@@ -60,8 +60,8 @@ const StarView = {
         ${r.close == null ? '' : `<span class="star-px">${fmt.won(r.close)}원${pctTag(r.pct)}</span>`}
         <button type="button" class="star${on ? ' on' : ''}" data-star-do="star" aria-pressed="${on}" aria-label="${on ? '찜에서 빼기' : '다시 찜하기'}">${on ? '★' : '☆'}</button></div>
       <div class="star-row">${state}${sparkSvg(r.spark)}<span class="tag">${patternBrief(x.mode)[0]}</span>${held ? '<span class="tag surge">들고 있음</span>' : ''}</div>
-      ${memo ? `<div class="card-memo">📝 ${esc(memo)}</div>` : ''}
-      <div class="tr-acts"><button type="button" class="ghost small" data-star-do="chart">차트</button><button type="button" class="ghost small" data-star-do="log">매매 일지에 적기</button>
+      ${memo ? `<p class="memo-text">📝 ${esc(memo)}</p>` : ''}
+      <div class="tr-acts"><button type="button" class="ghost small" data-star-do="chart">차트</button><button type="button" class="ghost small" data-star-do="log">매매 일지에 적기</button><button type="button" class="ghost small" data-star-do="memo">${memo ? '메모 고치기' : '메모'}</button>
         ${on ? `<button type="button" class="bell" data-star-do="bell" aria-pressed="${!off}" aria-label="이 종목 알림 ${off ? '켜기' : '끄기'}">${off ? '🔕' : '🔔'}</button>` : ''}</div></li>`;
   },
   draw() {
@@ -85,6 +85,7 @@ StarView.el.addEventListener('click', (e) => {
   const act = b.dataset.starDo, li = b.closest('[data-star]'), code = li && li.dataset.star, V = StarView;
   if (act === 'chart') { goChart(V.item(code)); return; }
   if (act === 'log') { Journal.edit(null, V.item(code)); return; }
+  if (act === 'memo') { MemoBox.open(code, V.item(code).name, drawMine); return; }
   if (act === 'star') toast(Stars.toggle(code, {}) ? '★ 다시 찜했습니다' : '찜에서 뺐습니다. ☆ 를 누르면 되돌려요', 2000);
   else if (act === 'bell') { const mute = !Stars.muted(code); Stars.setMute(code, mute); toast(mute ? '🔕 이 종목 알림을 껐습니다' : '🔔 이 종목 알림을 켰습니다', 1600); }
   else if (act === 'more') V.limit += V.PAGE;

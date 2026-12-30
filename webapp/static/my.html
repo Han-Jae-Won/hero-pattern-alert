@@ -15,13 +15,15 @@
     <button class="icon help-btn" data-help="record" title="도움말" aria-label="도움말">?</button>
   </header>
   <main class="wrap">
-    <nav class="modes four" aria-label="화면 고르기">
-      <button type="button" data-tab="stars">★ 찜한 종목<small>지금 가격과 매수 위치</small></button>
-      <button type="button" data-tab="journal">매매 일지<small>내가 사고판 기록</small></button>
+    <nav class="modes five" aria-label="화면 고르기">
+      <button type="button" data-tab="stars">★ 찜한 종목<small>지금 가격</small></button>
+      <button type="button" data-tab="journal">매매 일지<small>사고판 기록</small></button>
+      <button type="button" data-tab="memo">메모<small>적어 둔 것</small></button>
       <button type="button" data-tab="paper">가상 매매<small>돈 없이 골라 보기</small></button>
       <button type="button" data-tab="record">추천 성적표<small>지난 추천과 결과</small></button>
     </nav>
     <section id="stars" hidden></section>
+    <section id="memo" hidden></section>
     <section id="record" hidden></section>
     <section id="paper" hidden></section>
     <section id="journal" hidden></section>
@@ -36,6 +38,7 @@
   <script src="common.js"></script>
   <script src="help.js"></script>
   <script src="trade.js"></script>
+  <script src="memo.js"></script>
   <script src="stars.js"></script>
   <script src="my.js"></script>
 </body>

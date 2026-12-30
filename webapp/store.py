@@ -75,6 +75,9 @@ def save(name: str, doc: dict, headers=None) -> None:
 # ------------------------------------------------------------------ 찜·메모 합치기
 # 종목마다 마지막으로 바꾼 시각 t(ms) 를 같이 저장해서, 기기마다 다르면 나중에 바꾼 쪽을 따른다.
 # 찜을 뺀 것(on: false)과 지운 메모(text: "")도 남겨 둬야 다른 기기에서 되살아나지 않는다.
+_NOTE = re.compile(r"note-[0-9a-z]{6,20}")      # 종목과 상관없이 적은 메모
+
+
 def _clean(doc) -> dict:
     out = {"stars": {}, "memos": {}}
     doc = doc if isinstance(doc, dict) else {}
@@ -82,7 +85,7 @@ def _clean(doc) -> dict:
     for kind in out:
         src = doc.get(kind)
         for code, v in list((src if isinstance(src, dict) else {}).items())[:2000]:
-            if not isinstance(v, dict) or not is_code(code):
+            if not isinstance(v, dict) or not (is_code(code) or kind == "memos" and _NOTE.fullmatch(str(code))):
                 continue
             try:
                 t = max(0, min(int(v.get("t") or 0), now))
