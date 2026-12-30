@@ -85,7 +85,7 @@ def test_rr_depends_on_price():
 
 def test_daily_ranks_with_signals(market):
     """장 마감 자동 조회 결과에는 네 가지가 붙은 순위가 저장되고, 같은 조건 조회는 검색기 점수 그대로."""
-    fill(market, PB_CLOSE, [100] * 13 + [1000, 300, 20])
+    fill(market, [10000] * 13 + [12000, 11300, 11400], [100] * 13 + [1000, 30, 40])
     daily.run({})
     x = store.load("daily")["pb"]["items"][0]
     raw = pullback.search({}, "2026-12-22", {})["items"][0]
