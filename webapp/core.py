@@ -28,6 +28,7 @@ MEM_MAX = 240             # 날짜·시장 240개 (과거 성적 확인은 두 �
 PREFETCH_WORKERS = 4      # KRX 시세를 동시에 받을 개수
 _CHARTS: dict = {}        # 종목 일봉: (code, count) → (받은 시각, bars, 출처)
 CHART_TTL = 300
+PICK_MARKETS = ["KOSDAQ"]    # 종목을 고를 시장. 코스피는 뺌 (다시 넣으려면 config stock_db.markets: [KOSPI, KOSDAQ])
 
 
 def load_cfg() -> dict:
@@ -35,8 +36,13 @@ def load_cfg() -> dict:
         p = BASE / name
         if p.exists():
             with open(p, encoding="utf-8") as f:
-                return yaml.safe_load(f) or {}
-    return {}
+                return _with_markets(yaml.safe_load(f) or {})
+    return _with_markets({})
+
+
+def _with_markets(cfg: dict) -> dict:
+    """시장을 따로 정하지 않았으면 PICK_MARKETS 로. stock_db 의 조회 함수(PC 프로그램과 같이 씀)도 이 값을 읽는다."""
+    return {**cfg, "stock_db": {**scfg(cfg), "markets": scfg(cfg).get("markets") or PICK_MARKETS}}
 
 
 def wcfg(cfg: dict | None) -> dict:
@@ -442,4 +448,5 @@ def add_fixed(cfg: dict | None, items: list[dict]) -> tuple[int, int]:
 
 
 def markets(cfg: dict | None) -> list[str]:
-    return [str(m).upper() for m in (scfg(cfg).get("markets") or ["KOSPI", "KOSDAQ"])]
+    """종목을 고를 시장 (찜·일지·차트에는 쓰지 않음)."""
+    return [str(m).upper() for m in (scfg(cfg).get("markets") or PICK_MARKETS)]

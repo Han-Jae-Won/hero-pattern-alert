@@ -114,8 +114,7 @@ function renderChips(items, seen, stars, fresh) {
     ...(fresh ? [['new', '🆕 새로', (x) => fresh.codes.has(x.code)]] : []),
     ['star', '★ 찜', (x) => stars.has(x.code)],
     ['unseen', '안 봄', (x) => !seen.has(x.code)],
-    ['KOSPI', '코스피', (x) => x.market === 'KOSPI'],
-    ['KOSDAQ', '코스닥', (x) => x.market === 'KOSDAQ'],
+    ...(new Set(items.map((x) => x.market)).size > 1 ? [['KOSPI', '코스피', (x) => x.market === 'KOSPI'], ['KOSDAQ', '코스닥', (x) => x.market === 'KOSDAQ']] : []),
   ];
   if (!defs.some(([k]) => k === activeChip)) activeChip = 'all';
   chipsEl.hidden = !items.length;

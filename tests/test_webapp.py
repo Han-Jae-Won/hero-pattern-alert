@@ -55,7 +55,7 @@ def market(monkeypatch, tmp_path):
     monkeypatch.setattr(core.dt, "datetime", Clock)
     monkeypatch.setattr(core, "_KRX_READY", [])
     monkeypatch.setattr(Clock, "at", dt.datetime(2026, 12, 22, 17, 0, tzinfo=core.KST))
-    monkeypatch.setattr(core, "markets", lambda cfg: ["KOSPI"])
+    monkeypatch.setattr(core, "PICK_MARKETS", ["KOSPI"])
     monkeypatch.setattr(mkt, "bars", lambda mk: INDEX)
     monkeypatch.setattr(signals, "load", lambda items, cfg, headers=None: {x["code"]: SIG for x in items})
     core.clear_cache()

@@ -57,9 +57,9 @@ def state(rows: list[dict], day: str | None = None) -> dict | None:
 
 
 def load(cfg: dict | None) -> dict[str, list[dict]]:
-    """{시장: 지수 일봉}. 못 받은 시장은 빼고 돌려준다."""
+    """{시장: 지수 일봉}. 못 받은 시장은 빼고 돌려준다. 종목을 고르지 않는 시장도 넣는다 (장 분위기와 지난 추천의 비교에 씀)."""
     out = {}
-    for mk in core.markets(cfg):
+    for mk in NAMES:
         try:
             out[mk] = bars(mk)
         except Exception as e:

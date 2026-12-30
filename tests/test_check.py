@@ -18,6 +18,7 @@ def bars_of(frames, code):
 def one(market, monkeypatch):  # noqa: F811
     monkeypatch.setattr(core, "_daily", lambda code, count, cfg: (bars_of(market, code), "가짜"))
     monkeypatch.setattr(core, "stock_name", lambda code, cfg: "가짜" + code[-1])
+    monkeypatch.setattr(check, "_market_of", lambda code: "KOSPI")          # 가짜 시장은 KOSPI 하나 (test_webapp 의 market)
     monkeypatch.setattr(stock_db, "managed_codes", lambda cfg: set())
     monkeypatch.setattr(stock_db, "deficit_codes", lambda cfg, day: set())
     return market
@@ -64,6 +65,16 @@ def test_excluded_reasons(one, monkeypatch):
     monkeypatch.setattr(stock_db, "deficit_codes", fail)
     r = check.run("000001", {}, over)
     assert r["pb"]["match"] and r["excluded"] == ["관리종목"] and r["unknown"] == ["적자"]
+
+
+def test_other_market_is_excluded(one, monkeypatch):
+    fill(one, PB_CLOSE, [100] * 13 + [1000, 300, 20])
+    monkeypatch.setattr(core, "markets", lambda cfg: ["KOSDAQ"])
+    r = check.run("000001", {})
+    assert r["market"] == "KOSPI" and r["excluded"] == ["코스피 종목"]
+    monkeypatch.setattr(check, "_market_of", lambda code: "")
+    r = check.run("000001", {})
+    assert r["excluded"] == [] and r["unknown"] == ["코스피"]
 
 
 def test_find(monkeypatch):
