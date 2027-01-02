@@ -330,3 +330,7 @@ def test_chart_pattern_reason_panel_is_large_and_clear():
     assert "추천한 날" in js and "data-focus-day" in js
     assert ".pattern-reason {" in css and "font-size: 18px" in css
     assert ".pattern-points button" in css and "min-height: 52px" in css
+    # 근거 칸이 길어 휴대폰에서 차트 높이가 0으로 눌리면 날짜를 눌러도 차트가 안 보인다.
+    assert ".chart-page {" in css and "overflow-y: auto" in css
+    assert ".chart-wrap {" in css and "min-height: 420px" in css
+    assert "scrollIntoView" in js and "idx - Math.floor(count / 2)" in js

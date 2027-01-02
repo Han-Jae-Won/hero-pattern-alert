@@ -184,7 +184,8 @@ dialog label { margin-bottom: 10px; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 
 /* 차트 화면 */
-.chart-page { display: flex; flex-direction: column; height: 100vh; height: 100dvh; overflow: hidden; }
+.chart-page { display: flex; flex-direction: column; height: 100vh; height: 100dvh; overflow-y: auto; }
+.chart-page > * { flex: none; }
 .chart-acts { display: flex; align-items: center; gap: 2px; }
 .chart-acts .icon { font-size: 18px; padding: 4px 6px; }
 .naver-link { font-weight: 800; font-size: 14px !important; color: #22c55e !important; border: 1px solid rgba(34,197,94,.4) !important;
@@ -195,7 +196,8 @@ dialog label { margin-bottom: 10px; }
 .chart-page .info { padding: 8px 12px; align-items: center; }
 .memo-bar { display: flex; gap: 8px; align-items: center; padding: 6px 12px 8px; border-top: 1px solid var(--line); }
 .memo-bar textarea { flex: 1; padding: 6px 10px; font-size: 13px; resize: none; field-sizing: content; max-height: 110px; }
-.chart-wrap { flex: 1; min-height: 0; position: relative; }
+/* 근거 칸이 길어도 차트 높이가 0으로 눌리지 않게 최소 높이를 지킨다. */
+.chart-wrap { flex: 1 0 420px; min-height: 420px; position: relative; }
 .chart { position: absolute; inset: 0; }
 .ohlc-bar { display: flex; align-items: center; gap: 8px; padding: 5px 12px; border-bottom: 1px solid var(--line); }
 .ohlc-bar button { flex: none; }
@@ -214,6 +216,7 @@ dialog label { margin-bottom: 10px; }
   justify-content: center; gap: 1px; padding: 8px 12px; border: 1px solid var(--line2); border-radius: 10px;
   background: var(--panel); color: var(--text); font-size: 18px; line-height: 1.35; text-align: left; cursor: pointer; }
 .pattern-points button:active { transform: scale(.99); }
+.pattern-points button.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .pattern-points em { font-style: normal; font-size: 18px; font-weight: 700; color: var(--muted); }
 .pattern-reason ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; }
 .pattern-reason li { overflow-wrap: anywhere; }
