@@ -317,3 +317,16 @@ def test_watch(market, monkeypatch):
     assert at(22, 11, 15)["new"] == 0 and len(a.got) == 1    # 나갔다 들어와도 하루 한 번
     assert at(23, 10)["zone"] == 0                           # 오늘 시세가 아직 없음
     assert "skipped" in at(25, 10)                           # 휴장일
+
+
+def test_chart_pattern_reason_panel_is_large_and_clear():
+    root = Path(__file__).resolve().parent.parent / "webapp" / "static"
+    html = (root / "chart.html").read_text(encoding="utf-8")
+    js = (root / "chart.js").read_text(encoding="utf-8")
+    css = (root / "app.css").read_text(encoding="utf-8")
+    assert 'id="patternReason"' in html
+    assert "패턴과 추천 근거" in html
+    assert "눌림목 패턴" in js and "5일선 지지 패턴" in js
+    assert "추천한 날" in js and "data-focus-day" in js
+    assert ".pattern-reason {" in css and "font-size: 18px" in css
+    assert ".pattern-points button" in css and "min-height: 52px" in css

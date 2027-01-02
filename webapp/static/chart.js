@@ -185,6 +185,50 @@ function whyView(z) {
       : `1차 ${fmt.won(z.buy.buy1)}원은 급등으로 오른 폭에서 38%쯤, 3차 ${fmt.won(z.buy.buy2)}원은 절반쯤 내려온 값이고, 2차는 그 가운데예요. 손절가 ${fmt.won(z.buy.stop)}원은 급등 전 종가예요.`}</li>` : '');
 }
 
+// 차트 바로 위 큰 글자 근거 칸: 패턴명·날짜·가격·추천 이유를 한눈에 보고, 날짜 단추로 그 지점을 봄
+function candleAt(d, day) {
+  return day && d && d.candles ? d.candles.find((c) => c.time === day) : null;
+}
+function reasonPanel(d) {
+  const el = document.getElementById('patternReason');
+  if (!el || !d) return;
+  const p = d.pullback, s = d.support, z = p || s;
+  const pick = candleAt(d, pickDay);
+  const points = [];
+  if (p) {
+    const surge = candleAt(d, p.surge_day);
+    points.push({ day: p.surge_day, label: '급등일', text: `${fmt.md(p.surge_day)} ${fmt.pct(p.surge_pct)}${surge ? ` · 종가 ${fmt.won(surge.close)}원` : ''}` });
+    points.push({ day: p.high_day, label: '고점', text: `${fmt.md(p.high_day)} · ${fmt.won(p.high)}원` });
+  }
+  if (s && s.start_day) {
+    const start = candleAt(d, s.start_day);
+    points.push({ day: s.start_day, label: '지지 시작', text: `${fmt.md(s.start_day)}${start ? ` · 종가 ${fmt.won(start.close)}원` : ''}` });
+  }
+  if (pick) points.push({ day: pickDay, label: '추천한 날', text: `${fmt.md(pickDay)} · 종가 ${fmt.won(pick.close)}원` });
+
+  const title = p ? '눌림목 패턴' : s ? '5일선 지지 패턴' : '패턴 근거';
+  const now = p
+    ? `지금 ${fmt.won(p.close)}원 · 고점보다 ${p.drop}% 내려온 자리예요.`
+    : s
+      ? `지금 ${fmt.won(s.close)}원 · 5일선 ${fmt.won(s.ma5)}원보다 ${fmt.pct(s.gap)} 자리예요.`
+      : '최근 구간에서 뚜렷한 패턴 근거를 찾지 못했어요.';
+  const good = ((z && z.why) || []).filter((x) => x.ok).slice(0, 3);
+  const reasons = good.length
+    ? `<ul>${good.map((x) => `<li>✓ ${termText(x.text)}</li>`).join('')}</ul>`
+    : '<p class="pattern-empty">아직 맞는 근거가 적어요. 위 매수 근거를 펼쳐 확인하세요.</p>';
+  el.hidden = false;
+  el.innerHTML = `<div class="pattern-head"><strong>${title}</strong><span>${now}</span></div>` +
+    (points.length ? `<div class="pattern-points">${points.map((x) =>
+      `<button type="button" data-focus-day="${esc(x.day)}"><em>${x.label}</em><span>${esc(x.text)}</span></button>`).join('')}</div>` : '') +
+    reasons;
+}
+document.getElementById('patternReason').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-focus-day]');
+  if (!btn || !chart || !lastData) return;
+  applyRange(btn.dataset.focusDay);
+  toast(`${fmt.md(btn.dataset.focusDay)} 지점을 차트에서 보여줍니다`, 1400);
+});
+
 // 캔들 뒤에 매수 구간(초록 띠)과 손절선을 그림. 가격 이름표는 오른쪽 축에 (캔들을 가리지 않게)
 class PlanLayer {
   constructor(series, b, light) { this.s = series; this.b = b; this.light = light; }
@@ -224,6 +268,7 @@ function summary(d) {
 function info(d) {
   summary(d);
   buyPanel(d);
+  reasonPanel(d);
   const p = d.pullback;
   const el = document.getElementById('info');
   const s = d.support;
@@ -297,17 +342,23 @@ function draw(d) {
   }
   const marks = [];
   if (p) {
-    marks.push({ time: p.surge_day, position: 'belowBar', shape: 'arrowUp', color: SURGE, text: `급등 ${fmt.md(p.surge_day)} ${fmt.pct(p.surge_pct)}` });
+    const surgeCandle = candleAt(d, p.surge_day);
+    marks.push({ time: p.surge_day, position: 'belowBar', shape: 'arrowUp', color: SURGE,
+      text: `급등 ${fmt.md(p.surge_day)} ${fmt.pct(p.surge_pct)}${surgeCandle ? ` ${fmt.won(surgeCandle.close)}원` : ''}` });
     if (opt.zone || !p.buy) {
       candle.createPriceLine({ price: p.zone_top, color: ZONE, lineStyle: LC.LineStyle.SparseDotted, lineWidth: 1, title: '눌림 상단', axisLabelVisible: false });
       candle.createPriceLine({ price: p.zone_bottom, color: ZONE, lineStyle: LC.LineStyle.SparseDotted, lineWidth: 1, title: '눌림 하단', axisLabelVisible: false });
     }
   }
   // 추천이 나온 자리: 점과 발견한 날짜 표시 (그날 봉이 없으면 표시하지 않음)
-  if (pickDay && d.candles.some((c) => c.time === pickDay)) marks.push({ time: pickDay, position: 'belowBar', shape: 'circle', color: PICK, text: `추천 ${fmt.md(pickDay)}` });
+  const pickCandle = candleAt(d, pickDay);
+  if (pickCandle) marks.push({ time: pickDay, position: 'belowBar', shape: 'circle', color: PICK,
+    text: `추천 ${fmt.md(pickDay)} ${fmt.won(pickCandle.close)}원` });
   const s5 = d.support;
   if (s5) {
-    if (s5.hold) marks.push({ time: s5.start_day, position: 'belowBar', shape: 'arrowUp', color: ZONE, text: `지지 시작 ${fmt.md(s5.start_day)}` });
+    const supportCandle = candleAt(d, s5.start_day);
+    if (s5.hold) marks.push({ time: s5.start_day, position: 'belowBar', shape: 'arrowUp', color: ZONE,
+      text: `지지 시작 ${fmt.md(s5.start_day)}${supportCandle ? ` ${fmt.won(supportCandle.close)}원` : ''}` });
     else marks.push({ time: d.candles[bars - 1].time, position: 'aboveBar', shape: 'arrowDown', color: STOP, text: '5일선 아래' });
   }
   // 화면에 보이는 구간의 최고가·최저가 표시 (증권사 차트처럼). 밀거나 확대하면 다시 계산
