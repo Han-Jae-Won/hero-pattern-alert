@@ -95,13 +95,16 @@ function applyRange(focusDay = '') {
   if (!chart || !bars) return;
   const ts = chart.timeScale();
   if (count >= bars) { ts.fitContent(); return; }
-  let from = bars - count;
   if (focusDay && lastData && lastData.candles) {
     const idx = lastData.candles.findIndex((c) => c.time === focusDay);
-    if (idx >= 0 && idx < from + 3) {
-      from = Math.max(0, idx - 5);
+    if (idx >= 0) {
+      // 누른 날짜가 왼쪽 끝에 붙지 않게, 보이는 구간 가운데쯤에 둔다.
+      const from = Math.max(0, Math.min(idx - Math.floor(count / 2), bars - count));
+      ts.setVisibleLogicalRange({ from, to: from + count - 1 + RIGHT });
+      return;
     }
   }
+  const from = bars - count;
   ts.setVisibleLogicalRange({ from, to: bars - 1 + Math.max(RIGHT, (bars - from) * 0.12) });
 }
 document.querySelectorAll('.ranges button').forEach((b) => {
@@ -225,7 +228,15 @@ function reasonPanel(d) {
 document.getElementById('patternReason').addEventListener('click', (e) => {
   const btn = e.target.closest('button[data-focus-day]');
   if (!btn || !chart || !lastData) return;
+  document.querySelectorAll('#patternReason button[data-focus-day]').forEach((x) => {
+    x.classList.toggle('on', x === btn);
+    x.setAttribute('aria-pressed', x === btn ? 'true' : 'false');
+  });
   applyRange(btn.dataset.focusDay);
+  // 근거 칸이 길어 차트가 아래에 있을 수 있으니, 날짜를 누르면 차트 자리로 화면을 옮긴다.
+  requestAnimationFrame(() => {
+    document.querySelector('.chart-wrap').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
   toast(`${fmt.md(btn.dataset.focusDay)} 지점을 차트에서 보여줍니다`, 1400);
 });
 
